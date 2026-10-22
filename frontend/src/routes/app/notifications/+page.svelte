@@ -80,6 +80,8 @@
   }
 </script>
 
+<h1 class="sr-only">알림</h1>
+
 <div class="flex items-center justify-between">
   <div class="flex gap-2">
     <Button variant={onlyUnread ? "ghost" : "secondary"} size="sm" onclick={() => (onlyUnread = false)}>

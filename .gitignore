@@ -43,4 +43,10 @@ tests/smoke/*
 !tests/smoke/scene-line-draft-contract.cjs
 !tests/smoke/timeline-export-contract.cjs
 !tests/smoke/guest-reading-lifecycle-contract.cjs
+!tests/smoke/confirm-dialog-contract.cjs
+!tests/smoke/ui-standard-contract.cjs
 PRD.md
+
+# Storybook
+storybook-static/
+*storybook.log

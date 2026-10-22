@@ -8,6 +8,7 @@
   import { Input } from "$lib/components/ui/input";
   import { Label } from "$lib/components/ui/label";
   import { Skeleton } from "$lib/components/ui/skeleton";
+  import { ErrorPanel } from "$lib/components/ui/error-panel";
   import { apiRequest, ApiError } from "$lib/api/client";
   import { CAST_ASSIGNMENT_KIND_LABELS } from "$lib/domain/labels";
   import PlusIcon from "@lucide/svelte/icons/plus";
@@ -275,10 +276,7 @@
   </div>
 
   {#if forbidden}
-    <section class="bg-card mt-2 rounded-2xl border p-8 text-center" role="alert">
-      <h2 class="font-semibold">이 화면을 관리할 권한이 없어요</h2>
-      <p class="text-muted-foreground mt-2 text-sm">캐스팅은 제작진만 편집할 수 있어요.</p>
-    </section>
+    <ErrorPanel class="mt-2" title="이 화면을 관리할 권한이 없어요" message="캐스팅은 제작진만 편집할 수 있어요." />
   {:else if !loading && looksDuplicated}
     <div class="border-border/60 bg-muted/40 text-muted-foreground mt-1 flex items-start gap-2 rounded-xl border px-4 py-2.5 text-sm">
       <GitMergeIcon class="text-foreground mt-0.5 size-4 shrink-0" />

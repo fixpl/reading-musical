@@ -351,7 +351,7 @@
       {user.name.slice(0, 2)}
     </span>
     <div class="min-w-0">
-      <p class="flex flex-wrap items-center gap-1.5 text-lg font-bold tracking-tight">
+      <h1 class="flex flex-wrap items-center gap-1.5 text-lg font-bold tracking-tight">
         {user.name}
         {#if user.platformRole !== "MEMBER"}
           <Badge variant="outline">운영자</Badge>
@@ -362,7 +362,7 @@
         <Badge variant={user.profileComplete ? "secondary" : "outline"}>
           프로필 {user.profileComplete ? "완성" : "미완성"}
         </Badge>
-      </p>
+      </h1>
       <p class="text-muted-foreground text-sm">{user.email}</p>
     </div>
     {#if user.platformRole === "MEMBER"}

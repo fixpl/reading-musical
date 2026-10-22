@@ -5,6 +5,7 @@
   import { Button } from "$lib/components/ui/button";
   import { Input } from "$lib/components/ui/input";
   import { Textarea } from "$lib/components/ui/textarea";
+  import { ConfirmDialog, type ConfirmAsk } from "$lib/components/ui/confirm-dialog";
   import { apiRequest } from "$lib/api/client";
   import { peek, remember } from "$lib/api/swr";
   import { PHASE_LABELS, formatDateTime } from "$lib/domain/labels";
@@ -31,6 +32,7 @@
   let error = $state("");
   let filter = $state<"all" | "mine" | "waiting" | "blocked" | "late">("all");
   let busyId = $state<string | null>(null);
+  let confirmation: { ask: ConfirmAsk };
   let adding = $state<Record<string, { label: string; due: string }>>({});
 
   let editing = $state<Item | null>(null);
@@ -67,8 +69,9 @@
   async function decide(item: Item, decision: "APPROVED" | "REJECTED") {
     let reviewNote: string | undefined;
     if (decision === "REJECTED") {
-      reviewNote = window.prompt("반려하는 이유를 적어 주세요.")?.trim();
-      if (!reviewNote) return;
+      const answer = await confirmation.ask({ title: "반려하기", description: "반려하는 이유를 적어 주세요.", confirmLabel: "반려하기", destructive: true, reason: { label: "반려 이유", required: true } });
+      reviewNote = answer.reason?.trim();
+      if (!answer.confirmed || !reviewNote) return;
     }
     await act(item.id, () => apiRequest(`/productions/${pid}/checklist/items/${item.id}/approve`, { method: "POST", body: JSON.stringify({ decision, reviewNote }) }), decision === "APPROVED" ? "승인했습니다." : "반려했습니다.");
   }
@@ -94,8 +97,9 @@
     editing = null;
   }
   async function remove(item: Item) {
-    const reason = window.prompt(`“${item.label}” 항목을 지웁니다. 지우는 이유를 적어 주세요(기록에 남아요).`)?.trim();
-    if (!reason) return;
+    const answer = await confirmation.ask({ title: "항목 지우기", description: `“${item.label}” 항목을 지웁니다. 지우는 이유를 적어 주세요(기록에 남아요).`, confirmLabel: "지우기", destructive: true, reason: { label: "지우는 이유", required: true } });
+    const reason = answer.reason?.trim();
+    if (!answer.confirmed || !reason) return;
     await act(item.id, () => apiRequest(`/productions/${pid}/checklist/items/${item.id}?force=true`, { method: "DELETE", body: JSON.stringify({ reason }) }), "지웠습니다.");
     if (editing?.id === item.id) editing = null;
   }
@@ -200,3 +204,4 @@
     </Dialog.Content>
   </Dialog.Root>
 {/if}
+<ConfirmDialog bind:this={confirmation} />

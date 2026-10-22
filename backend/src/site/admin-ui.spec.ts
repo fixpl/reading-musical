@@ -121,9 +121,11 @@ describe("admin component wiring contracts (not a browser or DB save test)", () 
     expect(method).toContain('sequence !== policySequence'); expect(method).not.toContain('draft = {');
   });
   it("uses non-destructive close defaults and explicit labels", () => {
-    const confirm = read("lib/components/admin/ConfirmAction.svelte");
+    // 확인 창 본체는 ui/confirm-dialog로 옮겼고 admin/ConfirmAction은 얇은 래퍼다.
+    expect(read("lib/components/admin/ConfirmAction.svelte")).toContain('$lib/components/ui/confirm-dialog');
+    const confirm = read("lib/components/ui/confirm-dialog/confirm-dialog.svelte");
     expect(confirm).toContain('AlertDialog.Title'); expect(confirm).toContain('AlertDialog.Description');
-    expect(confirm).toContain('settle(false)'); expect(confirm).toContain('resolve?.(false)');
+    expect(confirm).toContain('settle(false)'); expect(confirm).toContain('resolve?.({ confirmed: false })');
     expect(confirm).toContain('<AlertDialog.Cancel'); expect(confirm).toContain('<AlertDialog.Action');
     expect(settings).toContain('bind:value={() => kind,');
     expect(faq).not.toContain('onOpenChange={(value) =>');

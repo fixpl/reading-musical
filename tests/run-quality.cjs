@@ -69,7 +69,9 @@ try {
     run(path.join(root, 'tests/smoke/community-realtime-contract.cjs'), [], root, 'community realtime invalidation regression');
     run(path.join(root, 'tests/smoke/performance-timeline-contract.cjs'), [], root, 'performance timeline regression');
     run(path.join(root, 'tests/smoke/timeline-export-contract.cjs'), [], root, 'timeline video export regression');
+    run(path.join(root, 'tests/smoke/confirm-dialog-contract.cjs'), [], root, 'confirm dialog contract regression');
     run(path.join(root, 'tests/smoke/local-dev-contract.mjs'), [], root, 'local launcher safety regression');
+    run(path.join(root, 'tests/smoke/ui-standard-contract.cjs'), [], root, 'ui standard components regression');
   }
   console.log(`\n[quality:${task}] PASS`);
 } catch (error) {

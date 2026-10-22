@@ -8,6 +8,7 @@
   import { Input } from "$lib/components/ui/input";
   import { Label } from "$lib/components/ui/label";
   import { Skeleton } from "$lib/components/ui/skeleton";
+  import { ErrorPanel } from "$lib/components/ui/error-panel";
   import { ApiError, apiRequest } from "$lib/api/client";
   import { listMyProductions, type MyProduction } from "$lib/api/productions";
   import { EVENT_TYPE_LABELS, formatDateTime } from "$lib/domain/labels";
@@ -477,11 +478,7 @@
   {#if loading}
     <Skeleton class="mt-2 h-[480px] w-full rounded-2xl" />
   {:else if loadError}
-    <div class="bg-card mt-2 flex flex-col items-center gap-3 rounded-2xl p-8 text-center" role="alert">
-      <p class="text-sm font-semibold">일정을 불러오지 못했어요</p>
-      <p class="text-muted-foreground text-xs">{loadError}</p>
-      <Button size="sm" variant="outline" onclick={() => load()}>다시 시도</Button>
-    </div>
+    <ErrorPanel class="mt-2" title="일정을 불러오지 못했어요" message={loadError} onRetry={() => load()} />
   {:else}
     {#if view === "calendar"}
     <div class="mt-2 grid gap-4 lg:grid-cols-[minmax(0,1fr)_330px]">

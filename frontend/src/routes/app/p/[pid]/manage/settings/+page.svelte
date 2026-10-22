@@ -8,6 +8,7 @@
   import { Input } from "$lib/components/ui/input";
   import { Label } from "$lib/components/ui/label";
   import { Skeleton } from "$lib/components/ui/skeleton";
+  import { ErrorPanel } from "$lib/components/ui/error-panel";
   import { ApiError, apiRequest } from "$lib/api/client";
   import { PHASE_LABELS, VISIBILITY_LABELS } from "$lib/domain/labels";
 
@@ -137,16 +138,9 @@
   {#if loading}
     <Skeleton class="mt-2 h-96 w-full rounded-2xl" />
   {:else if loadError}
-    <section class="bg-card mt-2 rounded-2xl border p-8 text-center" role="alert">
-      <h2 class="font-semibold">공연 정보를 불러오지 못했어요</h2>
-      <p class="text-muted-foreground mt-2 text-sm">잠시 후 다시 시도해 주세요.</p>
-      <Button class="mt-4" variant="outline" onclick={() => load(pid)}>다시 시도</Button>
-    </section>
+    <ErrorPanel class="mt-2" title="공연 정보를 불러오지 못했어요" message="잠시 후 다시 시도해 주세요." onRetry={() => load(pid)} />
   {:else if !canManage}
-    <section class="bg-card mt-2 rounded-2xl border p-8 text-center" role="alert">
-      <h2 class="font-semibold">이 화면을 관리할 권한이 없어요</h2>
-      <p class="text-muted-foreground mt-2 text-sm">공연 설정은 제작진만 편집할 수 있어요.</p>
-    </section>
+    <ErrorPanel class="mt-2" title="이 화면을 관리할 권한이 없어요" message="공연 설정은 제작진만 편집할 수 있어요." />
   {:else if production}
     <Card.Root class="mt-2">
       <Card.Content>
