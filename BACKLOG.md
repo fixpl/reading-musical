@@ -4,6 +4,30 @@
 
 ## TODO
 
+2026-10-23 사용자 요청 — 3차 사이클 (5시간 한도 초기화 뒤 새 세션에서 실행). 순서: B-41·B-42 감사(병렬) → B-40 구현 → 감사로 나온 카드 + B-39 수정.
+
+### B-40 [high] 연습 타임라인(대본+영상)을 MP4로 내려받기
+- 위치: `FE/routes/app/p/[pid]/live/+page.svelte`(연습·진행 재생 화면), `FE/lib/domain/rehearsal-timeline.ts`·`composition.ts`(시간 계산·`mediaOwner`), 백엔드 자료 제공 `BE/assets/assets.controller.ts`
+- 요구: 연습 화면에서 보이는 것(배경 영상·이미지 + 현재 대사/화자 자막 + 장면 제목 + 음악)을 MP4 파일로 저장.
+- 방식(지휘자 결정): 브라우저에서 실시간 녹화. 서버 렌더링(ffmpeg)은 이번 범위 밖.
+  1. 연습 화면에 "MP4로 저장" 버튼 → 다이얼로그: 범위(현재 장면 / 현재 막 / 전체 / 시작·끝 지정), 해상도 1280×720 기본·1920×1080 선택, 자막 포함 여부. "선택한 길이만큼 실시간으로 녹화해요. 녹화 중에는 이 탭을 앞에 두세요" 안내와 예상 소요 시간 표시.
+  2. 순수 로직은 `FE/lib/domain/timeline-export.ts`로 분리: 범위→시작·끝 ms, 시각 t의 자막(화자·대사)·장면 제목·배경 미디어, MIME 선택. 기존 `buildCompositionRehearsal`/`mediaAt` 계산을 재사용해 연습 화면과 시간이 같게 한다(중복 계산 금지).
+  3. 렌더러 컴포넌트 `FE/lib/components/app/timeline-export-dialog.svelte`: 화면 밖 canvas에 매 프레임 배경(영상은 숨긴 `<video crossOrigin="anonymous">`를 해당 시각으로 맞춰 재생, 이미지는 `<img crossOrigin="anonymous">`)과 자막을 그림. 음악·영상 소리는 `AudioContext.createMediaElementSource` → `MediaStreamDestination`. `canvas.captureStream(30)` 영상 트랙 + 오디오 트랙을 `MediaRecorder`로 녹화.
+  4. MIME은 `MediaRecorder.isTypeSupported`로 `video/mp4;codecs=avc1.42E01E,mp4a.40.2` → `video/mp4` 순서로 시도하고, 둘 다 안 되면 `video/webm;codecs=vp9,opus`로 저장하면서 "이 브라우저는 MP4 녹화를 지원하지 않아 WebM으로 저장했어요(Chrome·Edge 최신, Safari 권장)"라고 안내.
+  5. 진행률(경과/전체)·취소 버튼, 완료 시 `<공연명>_<범위>.mp4` 다운로드. 탭이 숨겨지면(`visibilitychange`) 일시정지 경고. 정리 시 모든 media·AudioContext·트랙 해제.
+  6. CORS: canvas가 오염되면(`SecurityError`) "영상 서버의 CORS 설정이 필요해요" 오류를 보여 준다. 로컬 자료 제공 경로가 `CORS_ORIGINS`에 대해 `Access-Control-Allow-Origin`을 돌려주는지 확인하고 없으면 추가한다. R2 버킷 CORS(GET, `APP_PUBLIC_URL` 허용)는 운영 설정이므로 `SITE_OPERATIONS.md`에 절차만 추가한다.
+- 완료: `timeline-export.ts` 회귀 스크립트(`tests/smoke/timeline-export-contract.cjs`, 기존 `*-contract.cjs` 방식)를 `tests/run-quality.cjs` test 목록에 등록, svelte-check 통과, 로컬에서 1분 범위 녹화 파일이 재생되는지 브라우저로 확인.
+
+### B-41 [med] 대본 관리 기능·UI/UX 감사 (auditor)
+- 범위: `FE/routes/app/p/[pid]/script`, `FE/routes/app/p/[pid]/manage/script*`, `FE/lib/components/app/{script-register,scene-line-editor,section-reference-viewer,composition-*}.svelte`, `BE/scripts/*`
+- 관점: (1) 리딩뮤지컬 대본 관리에 빠진 기능 — 버전 비교·되돌리기, 배역별 대사 필터·하이라이트, 대사 검색, 인쇄/PDF 내보내기, 수정 이력(누가·언제), 장면 복제·이동, 주석·메모 공유 범위 (2) 모바일 낭독 가독성(글자 크기 조절, 다크 모드 대비), 편집 중 이탈 경고, 저장 상태 표시, 빈 상태·오류 안내 (3) 접근성.
+- 출력: 기존 감사 형식 + "빠진 기능" 항목은 `[feature]` 태그와 구현 난이도(S/M/L).
+
+### B-42 [med] 일정 관리 기능·UI/UX 감사 (auditor)
+- 범위: `FE/routes/app/schedule`, `FE/routes/app/p/[pid]/schedule`, `FE/lib/domain/schedule-calendar.ts`, `BE/schedule/*`
+- 관점: (1) 빠진 기능 — 반복 일정, 출석 응답 마감·리마인더 노출, 충돌 안내 가독성, 캘린더 구독(ICS) 안내, 일정 복제, 장소·준비물 필드 (2) 모바일 달력 조작(스와이프·주/월 전환·오늘로), 시간 입력 편의, 하루종일·시간대 표시, 참석 현황 한눈에 보기 (3) 접근성·존댓말.
+- 출력: B-41과 같은 형식.
+
 - B-39 [low] productions.service.ts acceptInvitation이 PENDING 확인과 상태 갱신을 트랜잭션 없이 나눠 수행 → 동시 수락 시 둘 다 통과(멤버십 upsert라 영향 작음). updateMany({id,status:PENDING}) count 선점으로 변경.
 
 ## DONE

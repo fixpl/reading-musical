@@ -12,7 +12,8 @@
 | 1단계 커밋 정리 | **완료 (2026-10-23)** — DB·백엔드 2·프론트·도구·문서·작업체계 7개 커밋. 작업 트리 깨끗함 |
 | 이번 세션 수정 | B-01~B-38 완료 (`BACKLOG.md` DONE 참고) |
 | 품질 게이트 | `npm run check` 통과(svelte-check 0 오류·0 경고), `npm run test` 58 suite / 449 test 통과 |
-| 다음 단계 | **2단계 화면 확인** |
+| 캡처 정리 | 완료 — `artifacts/`·`.playwright-mcp/`·`dogfood-output/`·`docs/qa/screenshots`(1.4GB)를 휴지통 `reading-musical-captures-2026-10-23`로 이동(복구 가능) |
+| 다음 단계 | **3차 사이클**: B-41·B-42 감사 → B-40 MP4 내보내기 → 감사 카드·B-39 수정 → 2단계 화면 확인 |
 | 미확인 | 실제 앱 화면 동작(브라우저 확인 안 함), 운영 배포 |
 | 남은 카드 | B-39 [low] 초대 동시 수락 |
 
@@ -120,6 +121,19 @@ Claude Code: `/fix-cycle audit`. 이미 고친 항목(`BACKLOG.md` DONE)은 감�
 - 사용자 화면 문구는 `~해요`체, 삭제는 확인 후 실행, 삭제된 옛 라우트 링크는 되살리지 않는다.
 
 ## 6. 새 세션 시작 문장 (복사해서 사용)
+
+3차 사이클(2026-10-23 사용자 요청):
+
+```
+HANDOFF.md와 BACKLOG.md를 읽고 3차 사이클을 진행해줘.
+1) auditor 2개로 B-41(대본 관리)·B-42(일정 관리)를 병렬 감사하고 결과를 카드로 추가
+2) fixer로 B-40(MP4 내보내기)을 구현 — 카드의 설계를 그대로 따를 것
+3) 감사 카드와 B-39를 fixer로 수정, 끝나면 npm run check·test 후 커밋(push 안 함)
+4) 마지막으로 2단계 화면 확인 목록과 MP4 1분 녹화를 브라우저로 확인
+시작 전에 sh scripts/agent-snapshot.sh save, 끝나면 HANDOFF.md 1절과 BACKLOG.md 갱신.
+```
+
+일반:
 
 ```
 HANDOFF.md를 읽고 <N>단계를 진행해줘. 3절의 결정 사항 중 정해지지 않은 것은 먼저 물어봐.
