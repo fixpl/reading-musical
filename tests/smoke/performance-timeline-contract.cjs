@@ -6,6 +6,7 @@ const root = path.resolve(__dirname, '../..');
 const contract = require(path.join(root, 'backend/dist/src/ai/ai-contract.js'));
 const { RolesGuard } = require(path.join(root, 'backend/dist/src/common/guards/roles.guard.js'));
 const { PLATFORM_ROLES_KEY } = require(path.join(root, 'backend/dist/src/common/decorators/platform-roles.decorator.js'));
+const { PRODUCTION_ROLES_KEY } = require(path.join(root, 'backend/dist/src/common/decorators/production-roles.decorator.js'));
 const ts = require(path.join(root, 'backend/node_modules/typescript'));
 const compiled = ts.transpileModule(fs.readFileSync(path.join(root, 'frontend/src/lib/domain/performance-timeline.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } });
 const helper = { exports: {} };
@@ -90,15 +91,18 @@ async function main() {
   const automatic = buildPerformanceTimeline([], [{ id: 'untimed', trackId: 'track', sceneId: null, cueNumber: '2', content: '자동' }]);
   assert.equal(automatic.items[0].estimated, true);
   let callerOrganization = 'other';
-  const reflector = { getAllAndOverride: (key) => key === PLATFORM_ROLES_KEY ? ['SUPER_ADMIN', 'ORG_ADMIN'] : ['ACTOR'] };
+  const reflector = {
+    get: () => 'productions',
+    getAllAndOverride: (key) => key === PLATFORM_ROLES_KEY ? ['SUPER_ADMIN', 'ORG_ADMIN'] : key === PRODUCTION_ROLES_KEY ? ['ACTOR'] : undefined
+  };
   const prisma = { production: { findUnique: async () => ({ organizationId: 'production-org' }) }, user: { findUnique: async () => ({ organizationId: callerOrganization }) }, membership: { findFirst: async () => null } };
   const guard = new RolesGuard(reflector, prisma);
   const context = (role) => ({ getHandler() {}, getClass() {}, switchToHttp: () => ({ getRequest: () => ({ user: { id: 'user', platformRole: role }, params: { productionId: 'production' } }) }) });
-  await assert.rejects(guard.canActivate(context('ORG_ADMIN')), (error) => error.getStatus() === 403);
+  await assert.rejects(guard.canActivate(context('ORG_ADMIN')), (error) => typeof error.getStatus === 'function' && error.getStatus() === 403);
   callerOrganization = 'production-org';
   assert.equal(await guard.canActivate(context('ORG_ADMIN')), true);
   assert.equal(await guard.canActivate(context('SUPER_ADMIN')), true);
-  await assert.rejects(guard.canActivate(context('MEMBER')), (error) => error.getStatus() === 403);
+  await assert.rejects(guard.canActivate(context('MEMBER')), (error) => typeof error.getStatus === 'function' && error.getStatus() === 403);
   // Syntax compilation only: no Vite config, dotenv files, server, or browser is loaded.
   // This does not replace Svelte type checking or a production bundle.
   const { compile } = require(require.resolve('svelte/compiler', { paths: [path.join(root, 'frontend')] }));
@@ -107,7 +111,8 @@ async function main() {
     'frontend/src/routes/app/schedule/+page.svelte',
     'frontend/src/routes/app/p/[pid]/live/+page.svelte',
     'frontend/src/routes/+page.svelte',
-    'frontend/src/lib/components/landing/ProductPreview.svelte',
+    'frontend/src/lib/components/landing/HeroDemo.svelte',
+    'frontend/src/lib/components/landing/MyProductionsBoard.svelte',
     'frontend/src/lib/components/landing/InquiryForm.svelte'
   ];
   for (const relative of svelteFiles) {
