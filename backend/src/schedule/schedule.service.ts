@@ -30,6 +30,13 @@ const FULL_EDIT_ROLES: ProductionRole[] = [ProductionRole.PRODUCER, ProductionRo
 const EDIT_ROLES: ProductionRole[] = [...FULL_EDIT_ROLES, ProductionRole.MUSIC_DIRECTOR];
 // 일정 "등록"은 배우·스태프도 가능 — 공연 멤버 전원과 공유되는 스케줄을 만들 수 있다.
 const CREATE_ROLES: ProductionRole[] = [...EDIT_ROLES, ProductionRole.ACTOR, ProductionRole.STAFF];
+const EVENT_TYPE_LABELS: Record<EventType, string> = {
+  READING: "리딩",
+  MUSIC_PRACTICE: "음악연습",
+  REHEARSAL: "리허설",
+  ENSEMBLE: "전체연습",
+  PERFORMANCE: "공연"
+};
 const STAGE_NOTE_STAFF_DISCIPLINES: StaffDiscipline[] = [
   StaffDiscipline.STAGE_CREW,
   StaffDiscipline.PROPS,
@@ -235,8 +242,14 @@ export class ScheduleService {
       attendeeMembershipIds ? this.assertMembershipIds(productionId, attendeeMembershipIds) : Promise.resolve()
     ]);
     const targetAttendanceIds = attendeeMembershipIds ?? event.attendances.map((attendance) => attendance.membershipId);
-    const conflicts = await this.findConflicts(productionId, targetAttendanceIds, range, eventId);
-    this.assertNoConflictsWithoutOverride(conflicts, dto.overrideReason);
+    const timeChanged =
+      range.startAt.getTime() !== event.startAt.getTime() || range.endAt.getTime() !== event.endAt.getTime();
+    const currentAttendanceIds = new Set(event.attendances.map((attendance) => attendance.membershipId));
+    const attendeesChanged = attendeeMembershipIds !== undefined &&
+      (attendeeMembershipIds.length !== currentAttendanceIds.size || attendeeMembershipIds.some((id) => !currentAttendanceIds.has(id)));
+    const checkConflicts = timeChanged || attendeesChanged;
+    const conflicts = checkConflicts ? await this.findConflicts(productionId, targetAttendanceIds, range, eventId) : [];
+    if (checkConflicts) this.assertNoConflictsWithoutOverride(conflicts, dto.overrideReason);
 
     const updated = await this.prisma.$transaction(async (tx) => {
       if (sceneIds) {
@@ -258,8 +271,10 @@ export class ScheduleService {
           await tx.attendance.upsert({
             where: { eventId_membershipId: { eventId, membershipId } },
             update: {
-              forced: hasConflict,
-              forcedReason: hasConflict ? dto.overrideReason?.trim() || null : null
+              ...(checkConflicts ? {
+                forced: hasConflict,
+                forcedReason: hasConflict ? dto.overrideReason?.trim() || null : null
+              } : {})
             },
             create: {
               eventId,
@@ -271,8 +286,6 @@ export class ScheduleService {
           });
         }
       } else {
-        const timeChanged =
-          range.startAt.getTime() !== event.startAt.getTime() || range.endAt.getTime() !== event.endAt.getTime();
         if (timeChanged) {
           // 시간이 바뀌어 충돌이 해소된 참석자의 강제 배정 표시를 정리한다.
           const conflictedIds = [...new Set(conflicts.map((conflict) => conflict.membershipId))];
@@ -290,6 +303,13 @@ export class ScheduleService {
           }
         }
       }
+      if (timeChanged) {
+        // 기존 참석 의사는 이전 시간에 대한 응답이므로 변경된 시간에 다시 확인한다.
+        await tx.attendance.updateMany({
+          where: { eventId, status: { in: [AttendanceStatus.ACCEPTED, AttendanceStatus.TENTATIVE] } },
+          data: { status: AttendanceStatus.INVITED }
+        });
+      }
 
       return tx.scheduleEvent.update({
         where: { id: eventId },
@@ -305,7 +325,7 @@ export class ScheduleService {
       });
     }, { timeout: 20000 });
     if (dto.notifyMembers !== false) {
-      await this.createScheduleEventNotifications(updated, user, "updated", true);
+      await this.createScheduleEventNotifications(updated, user, "updated", true, undefined, timeChanged);
     }
     if (conflicts.length && dto.overrideReason?.trim()) {
       await this.handleForcedAttendances({
@@ -451,7 +471,7 @@ export class ScheduleService {
           await tx.attendance.upsert({
             where: { eventId_membershipId: { eventId, membershipId: entry.membershipId } },
             update: {
-              status: entry.status ?? dto.status ?? AttendanceStatus.INVITED,
+              status: entry.status ?? dto.status,
               forced: hasConflict,
               forcedReason: hasConflict ? dto.overrideReason?.trim() || null : null
             },
@@ -481,7 +501,7 @@ export class ScheduleService {
   }
 
   async suggest(productionId: string, user: RequestUser, query: { sceneIds?: string; musicCueIds?: string; startAt?: string; endAt?: string }) {
-    await this.assertMembership(productionId, user, VIEW_ROLES);
+    await this.assertMembership(productionId, user, CREATE_ROLES);
     const sceneIds = this.splitIds(query.sceneIds);
     const musicCueIds = this.splitIds(query.musicCueIds);
     await Promise.all([this.assertScenes(productionId, sceneIds), this.assertMusicCues(productionId, musicCueIds)]);
@@ -595,7 +615,7 @@ export class ScheduleService {
       "PRODID:-//Reading Musical//Personal Schedule//KO",
       "CALSCALE:GREGORIAN",
       "METHOD:PUBLISH",
-      "X-WR-CALNAME:Reading Musical 내 스케줄",
+      "X-WR-CALNAME:아트브릿지 내 일정",
       "X-WR-TIMEZONE:Asia/Seoul"
     ];
 
@@ -604,7 +624,7 @@ export class ScheduleService {
       const productionTitle = event.production?.title ?? "아트브릿지";
       const description = [
         `공연: ${productionTitle}`,
-        `일정 유형: ${event.type}`,
+        `일정 유형: ${EVENT_TYPE_LABELS[event.type]}`,
         `출석 상태: ${this.attendanceStatusLabel(attendance.status)}`,
         attendance.forced ? `강제 배정: ${attendance.forcedReason || "사유 없음"}` : null,
         event.meetingUrl ? `회의 링크: ${event.meetingUrl}` : null
@@ -663,6 +683,7 @@ export class ScheduleService {
       where: {
         status: { in: [AttendanceStatus.INVITED, AttendanceStatus.TENTATIVE] },
         event: {
+          production: { deletedAt: null },
           startAt: { gt: now, lte: windowEnd }
         }
       },
@@ -780,7 +801,8 @@ export class ScheduleService {
     actor: RequestUser,
     kind: ScheduleNotificationKind,
     sendEmail: boolean,
-    reason?: string
+    reason?: string,
+    attendanceReset = false
   ) {
     const recipients = this.scheduleNotificationRecipients(event, actor.id);
     if (!recipients.length) {
@@ -788,7 +810,7 @@ export class ScheduleService {
     }
 
     const type = `schedule.event_${kind}`;
-    const payload = this.scheduleNotificationPayload(event, actor, kind, reason);
+    const payload = this.scheduleNotificationPayload(event, actor, kind, reason, attendanceReset);
     await this.notifications.createNotifications(
       recipients.map((recipient) => ({
         productionId: event.productionId,
@@ -810,7 +832,7 @@ export class ScheduleService {
           toEmail: recipient.email,
           subject: this.scheduleEmailSubject(event, kind),
           templateKey: this.scheduleEmailTemplateKey(event, kind),
-          bodyText: this.scheduleEmailBody(event, actor, kind, recipient.name, reason),
+          bodyText: this.scheduleEmailBody(event, actor, kind, recipient.name, reason, attendanceReset),
           metadata: {
             eventId: event.id,
             eventTitle: event.title,
@@ -963,7 +985,7 @@ export class ScheduleService {
     return [
       `${input.recipientName}님,`,
       "",
-      `${input.productionTitle} 공연의 일정에 강제 배정되었습니다.`,
+      `${input.productionTitle} 공연의 일정에 강제 배정됐어요.`,
       "",
       `일정: ${input.eventTitle}`,
       `처리자: ${input.actorName}`,
@@ -1025,10 +1047,10 @@ export class ScheduleService {
     return [
       `${recipientName}님,`,
       "",
-      `${event.production.title} 공연의 일정 참석 응답이 필요합니다.`,
+      `${event.production.title} 공연의 일정 참석 응답이 필요해요.`,
       "",
       `일정: ${event.title}`,
-      `유형: ${event.type}`,
+      `유형: ${EVENT_TYPE_LABELS[event.type]}`,
       `현재 응답: ${this.attendanceStatusLabel(attendance.status)}`,
       `시간: ${this.formatKoreanDateTime(event.startAt)} - ${this.formatKoreanDateTime(event.endAt)}`,
       event.location ? `장소: ${event.location}` : null,
@@ -1056,7 +1078,7 @@ export class ScheduleService {
     return [...byUserId.values()];
   }
 
-  private scheduleNotificationPayload(event: ScheduleEventForNotification, actor: RequestUser, kind: ScheduleNotificationKind, reason?: string) {
+  private scheduleNotificationPayload(event: ScheduleEventForNotification, actor: RequestUser, kind: ScheduleNotificationKind, reason?: string, attendanceReset = false) {
     return {
       eventId: event.id,
       eventTitle: event.title,
@@ -1069,7 +1091,7 @@ export class ScheduleService {
       actorName: actor.name,
       reason: reason || null,
       title: this.scheduleNotificationTitle(kind, event.title),
-      message: this.scheduleNotificationMessage(kind, event, reason)
+      message: this.scheduleNotificationMessage(kind, event, reason, attendanceReset)
     } satisfies Prisma.InputJsonObject;
   }
 
@@ -1079,10 +1101,11 @@ export class ScheduleService {
     return `일정 취소: ${eventTitle}`;
   }
 
-  private scheduleNotificationMessage(kind: ScheduleNotificationKind, event: ScheduleEventForNotification, reason?: string) {
+  private scheduleNotificationMessage(kind: ScheduleNotificationKind, event: ScheduleEventForNotification, reason?: string, attendanceReset = false) {
     const prefix = kind === "created" ? "새 일정이 등록됐어요." : kind === "updated" ? "일정이 변경됐어요." : "일정이 취소됐어요.";
     const reasonText = kind === "canceled" && reason ? ` 사유: ${reason}` : "";
-    return `${prefix} ${this.formatKoreanDateTime(event.startAt)} - ${this.formatKoreanDateTime(event.endAt)}${reasonText}`;
+    const responseText = attendanceReset ? " 시간이 바뀌었으니 다시 응답해 주세요." : "";
+    return `${prefix} ${this.formatKoreanDateTime(event.startAt)} - ${this.formatKoreanDateTime(event.endAt)}${reasonText}${responseText}`;
   }
 
   private scheduleEmailTemplateKey(event: ScheduleEventForNotification, kind: ScheduleNotificationKind) {
@@ -1107,13 +1130,14 @@ export class ScheduleService {
     actor: RequestUser,
     kind: ScheduleNotificationKind,
     recipientName: string,
-    reason?: string
+    reason?: string,
+    attendanceReset = false
   ) {
     const action = kind === "created" ? "등록" : kind === "canceled" ? "취소" : "변경";
     const leadingMessage =
       kind === "created" && event.type === EventType.READING
-        ? `${event.production.title} 공연의 리딩 일정이 등록되었습니다. 참석 가능 여부를 확인해 주세요.`
-        : `${event.production.title} 공연의 일정이 ${action}되었습니다.`;
+        ? `${event.production.title} 공연의 리딩 일정이 등록됐어요. 참석 가능 여부를 확인해 주세요.`
+        : `${event.production.title} 공연의 일정이 ${action}됐어요.`;
     const closingMessage =
       kind === "created" && event.type === EventType.READING
         ? "내 스케줄에서 참석 여부를 응답하고, 연결된 대본 장면과 음악 큐를 확인해 주세요."
@@ -1124,12 +1148,13 @@ export class ScheduleService {
       leadingMessage,
       "",
       `일정: ${event.title}`,
-      `유형: ${event.type}`,
+      `유형: ${EVENT_TYPE_LABELS[event.type]}`,
       `시간: ${this.formatKoreanDateTime(event.startAt)} - ${this.formatKoreanDateTime(event.endAt)}`,
       event.location ? `장소: ${event.location}` : null,
       event.meetingUrl ? `회의 링크: ${event.meetingUrl}` : null,
       `처리자: ${actor.name}`,
       kind === "canceled" && reason ? `취소 사유: ${reason}` : null,
+      attendanceReset ? "일정 시간이 바뀌었으니 다시 응답해 주세요." : null,
       "",
       closingMessage
     ]
@@ -1170,12 +1195,20 @@ export class ScheduleService {
 
   private foldIcsLine(line: string) {
     const chunks: string[] = [];
-    let remaining = line;
-    while (remaining.length > 75) {
-      chunks.push(remaining.slice(0, 75));
-      remaining = ` ${remaining.slice(75)}`;
+    let chunk = "";
+    let byteLength = 0;
+    // 한글·이모지를 자르지 않으며 줄 시작 공백도 75옥텟 제한에 포함한다.
+    for (const character of line) {
+      const characterBytes = Buffer.byteLength(character, "utf8");
+      if (byteLength + characterBytes > 75) {
+        chunks.push(chunk);
+        chunk = " ";
+        byteLength = 1;
+      }
+      chunk += character;
+      byteLength += characterBytes;
     }
-    chunks.push(remaining);
+    chunks.push(chunk);
     return chunks;
   }
 
@@ -1373,7 +1406,7 @@ export class ScheduleService {
   private async assertScenes(productionId: string, sceneIds: string[]) {
     const uniqueIds = [...new Set(sceneIds)];
     if (!uniqueIds.length) return;
-    const count = await this.prisma.scene.count({ where: { id: { in: uniqueIds }, act: { script: { productionId } } } });
+    const count = await this.prisma.scene.count({ where: { id: { in: uniqueIds }, act: { script: { productionId, deletedAt: null } } } });
     if (count !== uniqueIds.length) {
       throw new BadRequestException("이 공연에 속하지 않는 장면이 포함되어 있어요");
     }
@@ -1438,7 +1471,7 @@ export class ScheduleService {
 
   private getProductionScenes(productionId: string) {
     return this.prisma.scene.findMany({
-      where: { act: { script: { productionId } } },
+      where: { act: { script: { productionId, deletedAt: null } } },
       orderBy: [{ act: { order: "asc" } }, { order: "asc" }],
       include: { act: { select: { id: true, title: true, order: true, script: { select: { id: true, title: true } } } } }
     });

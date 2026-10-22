@@ -40,4 +40,6 @@ tests/smoke/*
 !tests/smoke/rehearsal-lanes-contract.cjs
 !tests/smoke/community-realtime-contract.cjs
 !tests/smoke/production-cache-contract.cjs
+!tests/smoke/scene-line-draft-contract.cjs
+!tests/smoke/timeline-export-contract.cjs
 PRD.md

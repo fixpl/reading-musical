@@ -13,6 +13,7 @@
   import { getMyProduction, isProductionStaff } from "$lib/api/productions";
   import { EVENT_TYPE_LABELS, formatDateTime } from "$lib/domain/labels";
   import { groupCalendarDays } from "$lib/domain/schedule-calendar";
+  import { groupScheduleConflicts, meetingHttpUrl, scheduleAttendanceSummary, type ScheduleConflict } from "$lib/domain/schedule-display";
   import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import PlusIcon from "@lucide/svelte/icons/plus";
@@ -32,6 +33,7 @@
     startAt: string;
     endAt: string;
     location: string | null;
+    meetingUrl: string | null;
     attendances: Attendance[];
   };
 
@@ -56,16 +58,10 @@
   let addStart = $state("19:00");
   let addEnd = $state("21:00");
   let addLocation = $state("");
+  let addMeetingUrl = $state("");
   let addSaving = $state(false);
 
-  type ConflictItem = {
-    userName: string;
-    type: "AVAILABILITY" | "EVENT";
-    reason: string;
-    startAt: string;
-    endAt: string;
-  };
-  let conflicts = $state<ConflictItem[] | null>(null);
+  let conflicts = $state<ScheduleConflict[] | null>(null);
   let overrideReason = $state("");
   let canOverride = $state(true);
   let expanded = $state<Set<string>>(new Set());
@@ -110,16 +106,12 @@
     return event.attendances.find((attendance) => attendance.membership.user?.id === me?.id) ?? null;
   }
 
-  function acceptedCount(event: WorkspaceEvent) {
-    return event.attendances.filter((attendance) => attendance.status === "ACCEPTED").length;
-  }
-
   function attendanceGroups(event: WorkspaceEvent) {
-    const groups: Record<string, string[]> = { ACCEPTED: [], DECLINED: [], INVITED: [] };
+    const groups: Record<string, string[]> = { ACCEPTED: [], DECLINED: [], TENTATIVE: [], INVITED: [] };
     for (const attendance of event.attendances) {
       const name = attendance.membership.user?.name;
       if (!name) continue;
-      const key = attendance.status === "ACCEPTED" || attendance.status === "DECLINED" ? attendance.status : "INVITED";
+      const key = attendance.status in groups ? attendance.status : "INVITED";
       groups[key].push(name);
     }
     return groups;
@@ -129,6 +121,7 @@
     const status = myAttendance(event)?.status;
     if (status === "ACCEPTED") return "bg-primary/15 text-primary";
     if (status === "DECLINED") return "bg-muted text-muted-foreground line-through";
+    if (status === "TENTATIVE") return "bg-amber-500/15 text-amber-700 dark:text-amber-300";
     return "border-border text-muted-foreground border bg-transparent";
   }
 
@@ -170,6 +163,7 @@
     const next = new Date(calYear, calMonth + delta, 1);
     calYear = next.getFullYear();
     calMonth = next.getMonth();
+    selectedKey = dayKey(next);
   }
 
   const nextEvent = $derived(upcoming.find((event) => dayKey(new Date(event.startAt)) !== selectedKey) ?? null);
@@ -192,11 +186,35 @@
     addTitle = "";
     addType = "REHEARSAL";
     addLocation = "";
+    addMeetingUrl = "";
     addDate = dateKey ?? selectedKey ?? "";
     addEndDate = addDate;
     addStart = "19:00";
     addEnd = "21:00";
     addOpen = true;
+  }
+
+  function duplicateEvent(event: WorkspaceEvent) {
+    openAdd();
+    addTitle = event.title;
+    addType = event.type;
+    addLocation = event.location ?? "";
+    addMeetingUrl = event.meetingUrl ?? "";
+    addStart = timeText(event.startAt);
+    addEnd = timeText(event.endAt);
+    addDate = "";
+    addEndDate = "";
+  }
+
+  const timeText = (iso: string) =>
+    new Date(iso).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false });
+
+  async function reloadAfterSave() {
+    try {
+      await reloadEvents();
+    } catch {
+      toast.error("목록을 새로고침하지 못했어요");
+    }
   }
 
   async function reloadEvents() {
@@ -213,6 +231,10 @@
       toast.error("종료가 시작보다 빨라요. 날짜와 시간을 확인해 주세요.");
       return;
     }
+    if (addMeetingUrl.trim() && !meetingHttpUrl(addMeetingUrl)) {
+      toast.error("회의 링크는 http 또는 https 주소로 입력해 주세요.");
+      return;
+    }
     addSaving = true;
     try {
       await apiRequest(`/productions/${pid}/events`, {
@@ -223,17 +245,18 @@
           startAt: startAt.toISOString(),
           endAt: endAt.toISOString(),
           location: addLocation.trim() || undefined,
+          meetingUrl: addMeetingUrl.trim() || undefined,
           overrideReason: conflicts && overrideReason.trim() ? overrideReason.trim() : undefined
         })
       });
-      toast.success("일정을 등록했습니다. 참여자에게 알림이 갑니다.");
+      toast.success("일정을 등록했어요. 참여자에게 알림이 가요.");
       addOpen = false;
       clearConflicts();
-      await reloadEvents();
+      await reloadAfterSave();
     } catch (error) {
       // 충돌(409): 안 되는 사람 명단을 보여주고, 사유를 받아 강행할 수 있게 한다.
       if (error instanceof ApiError && error.status === 409) {
-        const details = error.details as { conflicts?: ConflictItem[]; canOverride?: boolean } | undefined;
+        const details = error.details as { conflicts?: ScheduleConflict[]; canOverride?: boolean } | undefined;
         if (details?.conflicts?.length) {
           conflicts = details.conflicts;
           canOverride = details.canOverride !== false;
@@ -241,7 +264,7 @@
           return;
         }
       }
-      toast.error(error instanceof Error ? error.message : "일정을 등록하지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "일정을 등록하지 못했어요");
     } finally {
       addSaving = false;
     }
@@ -255,12 +278,12 @@
         method: "DELETE",
         body: JSON.stringify({ reason: deleteReason.trim() })
       });
-      toast.success("일정을 취소했습니다. 참여자에게 알림이 갑니다.");
+      toast.success("일정을 취소했어요. 참여자에게 알림이 가요.");
       deleteTarget = null;
       deleteReason = "";
-      await reloadEvents();
+      await reloadAfterSave();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "일정을 삭제하지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "일정을 삭제하지 못했어요");
     } finally {
       deleting = false;
     }
@@ -295,7 +318,7 @@
     return () => controller.abort();
   });
 
-  async function respond(event: WorkspaceEvent, status: "ACCEPTED" | "DECLINED") {
+  async function respond(event: WorkspaceEvent, status: "ACCEPTED" | "DECLINED" | "TENTATIVE") {
     responding = event.id;
     try {
       await apiRequest(`/productions/${pid}/events/${event.id}/attendance`, {
@@ -313,7 +336,7 @@
           : item
       );
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "응답하지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "응답하지 못했어요");
     } finally {
       responding = null;
     }
@@ -323,32 +346,19 @@
 {#snippet respondButtons(event: WorkspaceEvent)}
   {@const mine = myAttendance(event)}
   {#if mine}
-    <div class="mt-3 flex gap-2">
-      {#if mine.status === "ACCEPTED"}
-        <Badge variant="secondary" class="px-3 py-1.5">참석 예정</Badge>
-        <Button variant="ghost" size="sm" disabled={responding === event.id} onclick={() => respond(event, "DECLINED")}>
-          변경
-        </Button>
-      {:else if mine.status === "DECLINED"}
-        <Badge variant="outline" class="px-3 py-1.5">불참</Badge>
-        <Button variant="ghost" size="sm" disabled={responding === event.id} onclick={() => respond(event, "ACCEPTED")}>
-          변경
-        </Button>
-      {:else}
-        <Button size="sm" class="flex-1" disabled={responding === event.id} onclick={() => respond(event, "ACCEPTED")}>
-          참석
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          class="flex-1"
-          disabled={responding === event.id}
-          onclick={() => respond(event, "DECLINED")}
-        >
-          불참
-        </Button>
-      {/if}
+    <div class="mt-3 flex flex-wrap items-center gap-2">
+      <Badge variant="outline">{mine.status === "ACCEPTED" ? "참석 예정" : mine.status === "DECLINED" ? "불참" : mine.status === "TENTATIVE" ? "미정" : "미응답"}</Badge>
+      <Button size="sm" variant={mine.status === "ACCEPTED" ? "secondary" : "outline"} disabled={responding === event.id || mine.status === "ACCEPTED"} onclick={() => respond(event, "ACCEPTED")}>참석</Button>
+      <Button size="sm" variant="outline" disabled={responding === event.id || mine.status === "DECLINED"} onclick={() => respond(event, "DECLINED")}>불참</Button>
+      <Button size="sm" variant="outline" disabled={responding === event.id || mine.status === "TENTATIVE"} onclick={() => respond(event, "TENTATIVE")}>미정</Button>
     </div>
+  {/if}
+{/snippet}
+
+{#snippet eventDetails(event: WorkspaceEvent)}
+  {@const meetingUrl = meetingHttpUrl(event.meetingUrl)}
+  {#if meetingUrl}
+    <a href={meetingUrl} target="_blank" rel="noopener noreferrer" class="text-primary mt-2 block text-sm underline underline-offset-4">회의 링크 열기</a>
   {/if}
 {/snippet}
 
@@ -362,9 +372,10 @@
       {expanded.has(event.id) ? "참석 현황 접기" : "참석 현황 보기"}
     </button>
     {#if canManage}
+      <button type="button" class="text-muted-foreground hover:text-foreground ms-auto text-xs" onclick={() => duplicateEvent(event)}>복제</button>
       <button
         type="button"
-        class="text-muted-foreground hover:text-destructive ms-auto inline-flex items-center gap-1 text-xs"
+        class="text-muted-foreground hover:text-destructive inline-flex items-center gap-1 text-xs"
         onclick={() => {
           deleteTarget = event;
           deleteReason = "";
@@ -385,6 +396,10 @@
       <p>
         <span class="text-destructive font-medium">불참 {groups.DECLINED.length}</span>
         <span class="text-muted-foreground"> — {groups.DECLINED.join(", ") || "없음"}</span>
+      </p>
+      <p>
+        <span class="font-medium">미정 {groups.TENTATIVE.length}</span>
+        <span class="text-muted-foreground"> — {groups.TENTATIVE.join(", ") || "없음"}</span>
       </p>
       <p>
         <span class="font-medium">미응답 {groups.INVITED.length}</span>
@@ -451,10 +466,10 @@
           <p class="text-lg font-bold">{calYear}년 {calMonth + 1}월</p>
           <div class="ms-auto flex items-center gap-1">
             <Button variant="outline" size="sm" class="h-7 px-2.5 text-xs" onclick={goToday}>오늘</Button>
-            <Button variant="ghost" size="icon" class="size-7" onclick={() => moveMonth(-1)} aria-label="이전 달">
+            <Button variant="ghost" size="icon" class="size-11" onclick={() => moveMonth(-1)} aria-label="이전 달">
               <ChevronLeftIcon class="size-4" />
             </Button>
-            <Button variant="ghost" size="icon" class="size-7" onclick={() => moveMonth(1)} aria-label="다음 달">
+            <Button variant="ghost" size="icon" class="size-11" onclick={() => moveMonth(1)} aria-label="다음 달">
               <ChevronRightIcon class="size-4" />
             </Button>
           </div>
@@ -472,6 +487,8 @@
               class="border-border/40 flex min-h-16 flex-col items-stretch gap-0.5 border-e border-b p-1 text-start transition-colors sm:min-h-20
                 {cell.inMonth ? 'hover:bg-accent/50' : 'bg-muted/30 text-muted-foreground/50'}
                 {selectedKey === cell.key ? 'bg-primary/5 ring-primary/40 ring-1 ring-inset' : ''}"
+              aria-label={`${Number(cell.key.split("-")[1])}월 ${cell.day}일, 일정 ${cell.events.length}개`}
+              aria-pressed={selectedKey === cell.key}
               onclick={() => (selectedKey = cell.key)}
             >
               <span
@@ -495,6 +512,7 @@
         <div class="text-muted-foreground mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs">
           <span><span class="bg-primary/15 text-primary rounded-sm px-1.5 py-0.5 font-medium">일정</span> 참석</span>
           <span><span class="border-border rounded-sm border px-1.5 py-0.5">일정</span> 응답 대기</span>
+          <span><span class="rounded-sm bg-amber-500/15 px-1.5 py-0.5 text-amber-700 dark:text-amber-300">일정</span> 미정</span>
           <span><span class="bg-muted text-muted-foreground rounded-sm px-1.5 py-0.5 line-through">일정</span> 불참</span>
         </div>
       </div>
@@ -507,7 +525,7 @@
         </p>
 
         {#if selectedEvents.length === 0}
-          <p class="text-muted-foreground mt-3 text-sm">이 날은 일정이 없습니다.</p>
+          <p class="text-muted-foreground mt-3 text-sm">이 날은 일정이 없어요.</p>
           {#if nextEvent}
             <Button variant="outline" size="sm" class="mt-3 min-h-11 w-full justify-start" onclick={() => jumpTo(nextEvent)}>
               다음 일정 · {new Date(nextEvent.startAt).getMonth() + 1}월 {new Date(nextEvent.startAt).getDate()}일 {nextEvent.title}
@@ -517,19 +535,20 @@
           <div class="mt-3 grid gap-2.5">
             {#each selectedEvents as event (event.id)}
               <div class="border-border/60 rounded-xl border px-3.5 py-3">
-                <div class="flex items-center gap-2">
+                <div class="flex flex-wrap items-center gap-2">
                   <Badge variant="outline" class="shrink-0 text-xs">
                     {EVENT_TYPE_LABELS[event.type] ?? event.type}
                   </Badge>
                   <span class="truncate text-sm font-semibold">{event.title}</span>
+                  <Badge variant="secondary" class="whitespace-normal text-[10px]">{scheduleAttendanceSummary(event.attendances)}</Badge>
                 </div>
                 <p class="text-muted-foreground mt-1 text-xs">
                   {formatDateTime(event.startAt)} ~ {formatDateTime(event.endAt)}
                   {#if event.location}
                     · {event.location}
                   {/if}
-                  · 참석 {acceptedCount(event)}명
                 </p>
+                {@render eventDetails(event)}
                 {@render respondButtons(event)}
                 {@render attendanceRoster(event)}
               </div>
@@ -547,8 +566,8 @@
     </div>
   {:else if events.length === 0}
     <div class="bg-card mt-4 rounded-2xl px-6 py-14 text-center">
-      <p class="font-semibold">등록된 일정이 없습니다</p>
-      <p class="text-muted-foreground mt-1 text-sm">리딩과 연습 일정이 잡히면 알림으로 알려드립니다.</p>
+      <p class="font-semibold">등록된 일정이 없어요</p>
+      <p class="text-muted-foreground mt-1 text-sm">리딩과 연습 일정이 잡히면 알림으로 알려줘요.</p>
     </div>
   {:else}
     <!-- 목록 보기 -->
@@ -559,14 +578,15 @@
             <div class="flex flex-wrap items-center gap-2">
               <Badge variant="outline">{EVENT_TYPE_LABELS[event.type] ?? event.type}</Badge>
               <span class="font-semibold">{event.title}</span>
+              <Badge variant="secondary" class="whitespace-normal text-[10px]">{scheduleAttendanceSummary(event.attendances)}</Badge>
             </div>
             <p class="text-muted-foreground mt-1 text-sm">
               {formatDateTime(event.startAt)} ~ {formatDateTime(event.endAt)}
               {#if event.location}
                 · {event.location}
               {/if}
-              · 참석 {acceptedCount(event)}명
             </p>
+            {@render eventDetails(event)}
             {@render respondButtons(event)}
             {@render attendanceRoster(event)}
           </div>
@@ -582,9 +602,12 @@
             <Badge variant="outline" class="shrink-0">{EVENT_TYPE_LABELS[event.type] ?? event.type}</Badge>
             <div class="min-w-0 flex-1">
               <p class="truncate text-sm font-medium">{event.title}</p>
+              <Badge variant="secondary" class="whitespace-normal text-[10px]">{scheduleAttendanceSummary(event.attendances)}</Badge>
+              {@render eventDetails(event)}
               <p class="text-muted-foreground text-xs">{formatDateTime(event.startAt)} ~ {formatDateTime(event.endAt)}</p>
             </div>
             {#if canManage}
+              <Button variant="ghost" size="sm" onclick={() => duplicateEvent(event)}>복제</Button>
               <button
                 type="button"
                 class="text-muted-foreground hover:text-destructive shrink-0"
@@ -609,7 +632,7 @@
   <Dialog.Content class="sm:max-w-md">
     <Dialog.Header>
       <Dialog.Title>일정 추가</Dialog.Title>
-      <Dialog.Description>등록하면 참여자 전원에게 출석 요청 알림이 갑니다.</Dialog.Description>
+      <Dialog.Description>등록하면 참여자 전원에게 출석 요청 알림이 가요.</Dialog.Description>
     </Dialog.Header>
     <form class="grid gap-4" onsubmit={createEvent}>
       <div class="grid gap-2">
@@ -618,9 +641,9 @@
       </div>
       <div class="grid grid-cols-2 gap-3">
         <div class="grid gap-2">
-          <Label>유형</Label>
+          <Label for="evType">유형</Label>
           <Select.Root type="single" bind:value={addType}>
-            <Select.Trigger class="w-full">{EVENT_TYPE_LABELS[addType] ?? addType}</Select.Trigger>
+            <Select.Trigger id="evType" class="w-full">{EVENT_TYPE_LABELS[addType] ?? addType}</Select.Trigger>
             <Select.Content>
               {#each Object.entries(EVENT_TYPE_LABELS) as [value, label] (value)}
                 <Select.Item {value} {label} />
@@ -649,16 +672,21 @@
         <Label for="evLocation">장소</Label>
         <Input id="evLocation" bind:value={addLocation} maxlength={120} placeholder="예: 합정 연습실 B 또는 Zoom" />
       </div>
+      <div class="grid gap-2">
+        <Label for="evMeetingUrl">회의 링크 (선택)</Label>
+        <Input id="evMeetingUrl" type="url" bind:value={addMeetingUrl} maxlength={1000} placeholder="https://..." />
+      </div>
       {#if conflicts}
         <div class="border-destructive/30 bg-destructive/5 grid gap-2 rounded-xl border px-4 py-3">
           <p class="text-destructive text-sm font-semibold">이 시간에 안 되는 사람이 있어요</p>
           <ul class="grid gap-1 text-sm">
-            {#each conflicts as conflict, index (index)}
+            {#each groupScheduleConflicts(conflicts) as conflict (conflict.key)}
               <li>
                 <span class="font-medium">{conflict.userName}</span>
-                <span class="text-muted-foreground">
-                  — {conflict.type === "AVAILABILITY" ? "개인 일정" : "다른 공연 일정"}{conflict.reason ? `: ${conflict.reason}` : ""}
-                </span>
+                <span class="text-muted-foreground"> — {conflict.labels.join(" · ")}</span>
+                {#each conflict.details as detail (detail)}
+                  <span class="text-muted-foreground block text-xs">{detail}</span>
+                {/each}
               </li>
             {/each}
           </ul>
@@ -704,7 +732,7 @@
     <Dialog.Header>
       <Dialog.Title>일정을 취소할까요?</Dialog.Title>
       <Dialog.Description>
-        “{deleteTarget?.title}” 일정을 삭제하면 참여자에게 취소 알림이 가고, 출석 응답도 모두 사라집니다.
+        “{deleteTarget?.title}” 일정을 삭제하면 참여자에게 취소 알림이 가고, 출석 응답도 모두 사라져요.
       </Dialog.Description>
     </Dialog.Header>
     <div class="grid gap-2">

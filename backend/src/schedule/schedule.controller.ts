@@ -131,6 +131,7 @@ export class ProductionScheduleController {
   }
 
   @Get("schedule/suggest")
+  @ProductionRoles(...SCHEDULE_CREATE_ROLES)
   suggest(
     @Param("pid") productionId: string,
     @Query("sceneIds") sceneIds: string | undefined,

@@ -10,6 +10,7 @@
   import { buildCompositionRehearsal, isMyRehearsalItem, isPseudoSpeaker } from "$lib/domain/rehearsal-timeline";
   import RehearsalRecord from "$lib/components/app/rehearsal-record.svelte";
   import RehearsalMemos from "$lib/components/app/rehearsal-memos.svelte";
+  import TimelineExportDialog from "$lib/components/app/timeline-export-dialog.svelte";
   import type { CommunityPost } from "$lib/api/community";
 
   type Board = { production: { id: string; title: string; backgroundAsset?: TimelineAsset | null }; tracks: Array<{ id: string; name: string }>; scenes: TimelineScene[]; cues: TimelineCue[]; characters?: Array<{ id: string; name: string }>; viewer: { canManageTracks: boolean; editableTrackIds: string[]; myCharacterIds: string[]; myTrackIds?: string[] } };
@@ -59,6 +60,7 @@
   let uploading = $state(false);
   // 장·막 구성(장면별 악보·반주)을 연습 화면에 함께 보여준다 — 없어도 연습 진행에는 지장 없음.
   let compositionSections = $state<CompositionSection[]>([]);
+  let exporting = $state(false);
 
   const scripts = $derived([...(compositionSections.length ? [{ id: "composition", title: "장·막 구성 · 최신 입력 대본" }] : []), ...new Map((board?.scenes ?? []).map((scene) => [scene.act.scriptId ?? "legacy", { id: scene.act.scriptId ?? "legacy", title: scene.act.script?.title ?? "대본" }])).values()]);
   const fromComposition = $derived(selectedScript === "composition");
@@ -117,6 +119,7 @@
   const scoreClip = $derived(mediaAt(compositionSections, sceneSection, "SCORE", mediaTimelineMs));
   const musicClip = $derived(mediaAt(compositionSections, sceneSection, "MUSIC", mediaTimelineMs));
   const musicTime = $derived(musicClip ? sourceTimeSeconds(musicClip, mediaTimelineMs, Infinity) : 0);
+  const exportSource = $derived({ sections: compositionSections, items: timeline.items, scenes, fromComposition, totalMs: timeline.totalMs, defaultBackground: board?.production.backgroundAsset ?? null });
   const SCORE_IMAGE_MIME = ["image/png", "image/jpeg", "image/webp"];
 
   // 배경은 장·막 구성이 우선, 없으면 기존 큐 배경·공연 기본 배경 순으로 대체한다.
@@ -440,6 +443,7 @@
             <div class="grid grid-cols-3 gap-2"><Button variant="outline" class="min-h-11" onclick={() => step(-1)}>이전 대사</Button><Button class="min-h-11" onclick={togglePlay}>{playing ? "일시정지" : "연습 재생"}</Button><Button variant="outline" class="min-h-11" onclick={() => step(1)}>다음 대사</Button></div>
             <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm"><label class="flex min-h-11 items-center gap-2"><input type="checkbox" bind:checked={repeat} />구간 반복</label><label class="flex min-h-11 items-center gap-2"><input type="checkbox" bind:checked={sound} />소리</label><label class="ms-auto flex items-center gap-2">속도<select class="bg-background min-h-11 rounded-lg border px-2" bind:value={speed}>{#each [0.5, 0.75, 1, 1.25, 1.5] as rate (rate)}<option value={rate}>{rate}×</option>{/each}</select></label></div>
             <div class="grid grid-cols-2 gap-2"><Button variant="outline" class="min-h-11" onclick={() => memoComposer?.start()}>이 시점에 메모</Button><Button variant="outline" class="min-h-11" onclick={project}>전체화면</Button></div>
+            <Button variant="outline" class="min-h-11 w-full" disabled={!timeline.totalMs} onclick={() => { playing = false; exporting = true; }}>MP4로 저장</Button>
           </div>
           {#if mediaError}<div role="alert" class="text-destructive space-y-2 rounded-xl border p-3 text-sm"><p>{mediaError}</p><Button variant="outline" onclick={() => { mediaEnabled = false; mediaError = ""; }}>미디어 없이 대본 연습</Button></div>{/if}
           {#if !mediaEnabled}<Button variant="outline" onclick={() => { mediaEnabled = true; mediaError = ""; }}>미디어 다시 사용</Button>{/if}
@@ -533,6 +537,7 @@
       <details class="bg-card rounded-2xl border p-4"><summary class="min-h-11 cursor-pointer text-sm font-semibold">내 연습 기록 · 완료 표시 · 이어서 연습</summary><div class="mt-3"><RehearsalRecord {pid} source={selectedScript} positionMs={nowMs} unitKey={selectedScene ? `${fromComposition ? "section" : "scene"}:${selectedScene}` : "overview"} unitTitle={scenes.find((scene) => scene.id === selectedScene)?.title ?? "전체 공연"} onresume={(time) => { playing = false; seek(time); selectedScene = fromComposition ? activeSection(compositionSections, nowMs)?.id ?? "" : timeline.items.find((item) => item.sceneId && item.startMs <= nowMs && nowMs < item.startMs + item.durationMs)?.sceneId ?? ""; }} ondirty={(dirty) => personalDirty = dirty} /></div></details>
       <p class="text-muted-foreground text-sm">공연 전체 흐름을 트랙별로 보려면 <a class="text-primary underline underline-offset-2" href={`/app/p/${pid}/cuesheet`}>큐시트 타임라인</a>을 이용하세요.</p>
     {/if}
+    {#if exporting}<TimelineExportDialog source={exportSource} {nowMs} productionTitle={board.production.title} onClose={() => exporting = false} />{/if}
     {#if editing}
       <section class="bg-card fixed inset-x-3 bottom-20 z-40 mx-auto max-h-[78dvh] max-w-lg overflow-y-auto rounded-2xl border p-5 shadow-xl" aria-label="시간표 편집">
         <div class="flex items-center justify-between gap-2"><h2 class="font-bold">{editing.kind === "line" ? "대사" : "큐"} 시간 수정</h2><Button variant="ghost" disabled={saving || uploading} onclick={() => editing = null}>닫기</Button></div>

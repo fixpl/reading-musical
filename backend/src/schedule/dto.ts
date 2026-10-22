@@ -13,6 +13,7 @@ import {
   IsString,
   IsUrl,
   IsUUID,
+  MaxLength,
   MinLength,
   ValidateNested
 } from "class-validator";
@@ -22,6 +23,7 @@ export class CreateScheduleEventDto {
   @Transform(({ value }) => typeof value === "string" ? value.trim() : value)
   @IsString()
   @MinLength(1)
+  @MaxLength(120)
   title!: string;
 
   @ApiPropertyOptional({ enum: EventType })
@@ -45,11 +47,13 @@ export class CreateScheduleEventDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
+  @MaxLength(120)
   location?: string | null;
 
   @ApiPropertyOptional({ description: "PRD payload compatibility alias for location" })
   @IsOptional()
   @IsString()
+  @MaxLength(120)
   venue?: string | null;
 
   @ApiPropertyOptional()
@@ -84,6 +88,7 @@ export class CreateScheduleEventDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
+  @MaxLength(500)
   overrideReason?: string | null;
 
   @ApiPropertyOptional({ default: true })
@@ -98,6 +103,7 @@ export class DeleteScheduleEventDto {
   @ApiProperty()
   @IsString()
   @MinLength(1)
+  @MaxLength(500)
   reason!: string;
 }
 
@@ -162,6 +168,7 @@ export class UpsertAttendanceDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
+  @MaxLength(500)
   overrideReason?: string | null;
 }
 
@@ -169,6 +176,7 @@ export class CreateAvailabilityDto {
   @ApiPropertyOptional({ description: "본인에게만 보이는 개인 일정 제목" })
   @IsOptional()
   @IsString()
+  @MaxLength(120)
   title?: string | null;
 
   @ApiProperty()
@@ -187,6 +195,7 @@ export class CreateAvailabilityDto {
   @ApiPropertyOptional({ description: "본인에게만 보이는 개인 메모" })
   @IsOptional()
   @IsString()
+  @MaxLength(500)
   reason?: string | null;
 }
 

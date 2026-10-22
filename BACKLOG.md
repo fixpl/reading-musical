@@ -4,7 +4,37 @@
 
 ## TODO
 
-2026-10-23 사용자 요청 — 3차 사이클 (5시간 한도 초기화 뒤 새 세션에서 실행). 순서: B-41·B-42 감사(병렬) → B-40 구현 → 감사로 나온 카드 + B-39 수정.
+3차 사이클 카드 B-39~B-59 구현 완료. 전체 check·test·build가 통과했어요. 코드 커밋 후 브라우저 검증 결과를 아래에 이어 기록해요.
+
+## 보류 (이번 사이클 제외 — 사용자 결정·큰 작업)
+
+- 스키마 변경 필요(승인 전 금지): 반복 일정(recurrence/groupId), 출석 응답 마감 `ScheduleEvent.rsvpDueAt`+"다시 알림", `ScheduleEvent.notes`(준비물).
+- [feature][M] 일정 수정 UI(PATCH는 있음), 참석자 선택·장면/음악 연결·suggest 활용, 모바일 달력 스와이프·주간 스트립, 시간 입력 편의(종료 자동 이동·빠른 선택).
+- [feature][M] 대본 버전 저장·비교·되돌리기 UI(선행: B-43), 줄 주석·메모 UI와 공유 범위, 막·장면 이름 변경/삭제/이동/복제 API+UI.
+- [feature][S] 수정 이력(ActivityLog 재사용, 스키마 변경 없음), 낭독 설정 확장(줄 간격·고대비·wakeLock), 편집 저장 상태 배지·모두 저장.
+- 결정 필요: 제작진 메모(`※` 줄·NOTE 블록)를 서버에서 GUEST·ACTOR에게 숨길지(현재는 FE 체크박스만), 구간 복제·가져오기가 `sourceSceneId`/`sourceScriptId`를 복사해 한쪽 수정 시 다른 쪽이 DIVERGED/덮어쓰기되는 문제의 처리 방식, 가져온 대사에 `characterId` 자동 연결, 일정 응답을 끝난 일정에서 막을지, getMySchedule 기간 제한(from/to), 개인 일정 하루종일 저장 방식(23:59→다음 날 00:00), 일정 삭제 시 영향 경고(force 없이 먼저 호출), 리마인더 루프 일괄 처리.
+- 낮은 우선: restoreVersion 트랜잭션 안 영향 재계산, `GET scenes/:id/blocks` 단건 API, 공용 ConfirmDialog로 composition-workspace의 `window.confirm` 5곳 교체.
+
+
+## DONE
+
+2026-10-23 3차 사이클 — auditor 2개 병렬 재감사 후 fixer가 구현했어요. 시작 시 남아 있던 B-40 관련 변경은 스냅샷으로 보존했어요.
+
+- B-39 초대 PENDING 조건부 선점과 멤버·역할 단일 transaction, 동시 수락 회귀.
+- B-40 브라우저 canvas·WebAudio·MediaRecorder 실시간 MP4/WebM 내보내기, 8개 순수 회귀, CORS 운영 절차.
+- B-41 대본 관리 감사 완료. 기존 B-43~B-52 재검증·수정 방향 보완, 신규 B-58 추가.
+- B-42 일정 관리 감사 완료. 기존 B-53~B-57 재검증·범위 보완, 신규 B-59 추가.
+- B-43~B-47·B-58 대본 snapshot 개인정보·삭제 차단·파서·동시 순서·입력 제한·시간 복원.
+- B-48~B-52 대사 충돌 복구·등록 재시도·읽기 오류/해시·검색/내 대사/인쇄·글자/배역/대비.
+- B-53~B-57·B-59 일정 충돌/응답·suggest 권한·알림·ICS·입력 제한·화면 접근성/회의 링크/복제/집계·휴지통 장면 제외.
+- root 리뷰 보완: 대본 초기 조회/선택 경합, 대본 인쇄 shell 제거, 같은 공연 충돌을 타 공연으로 표시하지 않도록 수정.
+- 검증 재현성: 전체 gate에서 사용하는 scene-line-draft·timeline-export contract를 gitignore 예외로 포함했어요.
+- 전체 게이트: `npm run check` PASS(svelte-check 0 오류·0 경고), `npm run test` PASS(61 suites / 514 tests + 회귀 스크립트), `npm run build` PASS.
+- 브라우저: 코드 커밋 뒤 검증 예정.
+
+### 3차 사이클 완료 카드 설계와 감사 근거
+
+2026-10-23 사용자 요청 — 3차 사이클 구현 완료. 시작 스냅샷 `e7db0dd37deb9cacdfa17f1ff7ece60d5cc3185c`에 기존 B-40 미커밋 구현을 보존했어요. 순서: B-41·B-42 감사(병렬) → B-40 구현 → 감사로 나온 카드 + B-39 수정.
 
 ### B-40 [high] 연습 타임라인(대본+영상)을 MP4로 내려받기
 - 위치: `FE/routes/app/p/[pid]/live/+page.svelte`(연습·진행 재생 화면), `FE/lib/domain/rehearsal-timeline.ts`·`composition.ts`(시간 계산·`mediaOwner`), 백엔드 자료 제공 `BE/assets/assets.controller.ts`
@@ -18,19 +48,42 @@
   6. CORS: canvas가 오염되면(`SecurityError`) "영상 서버의 CORS 설정이 필요해요" 오류를 보여 준다. 로컬 자료 제공 경로가 `CORS_ORIGINS`에 대해 `Access-Control-Allow-Origin`을 돌려주는지 확인하고 없으면 추가한다. R2 버킷 CORS(GET, `APP_PUBLIC_URL` 허용)는 운영 설정이므로 `SITE_OPERATIONS.md`에 절차만 추가한다.
 - 완료: `timeline-export.ts` 회귀 스크립트(`tests/smoke/timeline-export-contract.cjs`, 기존 `*-contract.cjs` 방식)를 `tests/run-quality.cjs` test 목록에 등록, svelte-check 통과, 로컬에서 1분 범위 녹화 파일이 재생되는지 브라우저로 확인.
 
-### B-41 [med] 대본 관리 기능·UI/UX 감사 (auditor)
-- 범위: `FE/routes/app/p/[pid]/script`, `FE/routes/app/p/[pid]/manage/script*`, `FE/lib/components/app/{script-register,scene-line-editor,section-reference-viewer,composition-*}.svelte`, `BE/scripts/*`
-- 관점: (1) 리딩뮤지컬 대본 관리에 빠진 기능 — 버전 비교·되돌리기, 배역별 대사 필터·하이라이트, 대사 검색, 인쇄/PDF 내보내기, 수정 이력(누가·언제), 장면 복제·이동, 주석·메모 공유 범위 (2) 모바일 낭독 가독성(글자 크기 조절, 다크 모드 대비), 편집 중 이탈 경고, 저장 상태 표시, 빈 상태·오류 안내 (3) 접근성.
-- 출력: 기존 감사 형식 + "빠진 기능" 항목은 `[feature]` 태그와 구현 난이도(S/M/L).
+3차 사이클 감사(B-41 대본, B-42 일정) 결과 카드. 2026-10-23 auditor 2개로 실제 코드를 병렬 재감사했고 아래 수정 방향을 보완했어요. B-58·B-59는 이번 감사에서 새로 확인했어요.
 
-### B-42 [med] 일정 관리 기능·UI/UX 감사 (auditor)
-- 범위: `FE/routes/app/schedule`, `FE/routes/app/p/[pid]/schedule`, `FE/lib/domain/schedule-calendar.ts`, `BE/schedule/*`
-- 관점: (1) 빠진 기능 — 반복 일정, 출석 응답 마감·리마인더 노출, 충돌 안내 가독성, 캘린더 구독(ICS) 안내, 일정 복제, 장소·준비물 필드 (2) 모바일 달력 조작(스와이프·주/월 전환·오늘로), 시간 입력 편의, 하루종일·시간대 표시, 참석 현황 한눈에 보기 (3) 접근성·존댓말.
-- 출력: B-41과 같은 형식.
+### 대본 — 백엔드 (BE/scripts, 같은 파일이라 한 묶음씩 순차)
+- B-43 [high] BE/scripts/scripts.service.ts:1251,1258-1280,208,169 — 버전 스냅샷(`buildScriptSnapshot`)이 `scriptDetailInclude()`를 그대로 써서 versions·imports·전 사용자 annotations가 스냅샷에 중첩 저장되고, getScript/listScripts가 `versions[].snapshot`을 ACTOR·STAFF·GUEST에도 내려 남의 비공개 주석이 샌다. → 스냅샷 전용 include(acts/scenes/blocks만), getScript·listScripts 응답에서는 snapshot을 빼고 id·label·createdAt·authorId만. 완료: spec(스냅샷에 versions/annotations 없음, 목록 응답에 snapshot 없음).
+- B-44 [med] BE/scripts/scripts.service.ts:907,915,926,937 — assert 헬퍼(act/scene/block 등)와 restoreVersion `current` 조회가 `script.deletedAt`을 보지 않아 휴지통 대본에도 편집·복원·import·주석이 된다. → where에 `script: { deletedAt: null }`. 완료: spec(삭제 대본 404).
+- B-45 [med] BE/scripts/scripts.service.ts:1147-1180 — 가져오기 파서가 화자 정규식을 지문·메모 판별보다 먼저 검사해 "메모: …", "[장면 전환: 암전]"이 화자 대사가 된다. → 지문(`[]`,`()`)·NOTE(`※`)·♪ 검사를 먼저, 화자 검사를 마지막에. 완료: 파서 spec.
+- B-46 [med] BE/scripts/scripts.service.ts:~346-381,252-283 — deleteBlock renumber가 줄마다 순차 update인데 `$transaction`에 timeout이 없어(기본 5초) 줄이 많으면 P2028. → `{ timeout: 30000 }`(reorderBlocks는 이미 적용됨). createAct/createScene·applyImport의 maxOrder 계산이 동시 요청 시 order 중복 → createBlock처럼 `$transaction` 안에서 production 행을 먼저 잠그고 계산. 완료: 기존 spec 통과 + 필요 시 추가.
+- B-47 [low] BE/scripts/dto.ts — 문자열 상한 없음(`CreateBlockDto.text`, `UpdateBlockDto.text`, title·summary·cueLabel, `CreateScriptVersionDto.label`, `CreateAnnotationDto.content`, `CreateScriptImportDto.rawText`, `ReviewedImportBlockDto.*`, backupLabel, versionName), `@MinLength(1)`은 공백만 있는 값을 통과. → 필드별 `@MaxLength`(text 20000, title 200, label 100, rawText 200000 등) + 공백만 거부. 파일 업로드 추출 결과에도 같은 20만 자 제한 적용. scripts.service.ts 사용자 메시지의 ~습니다체·영어("anchor","force=true")를 ~해요체 한글로. 완료: DTO 검증 spec.
 
-- B-39 [low] productions.service.ts acceptInvitation이 PENDING 확인과 상태 갱신을 트랜잭션 없이 나눠 수행 → 동시 수락 시 둘 다 통과(멤버십 upsert라 영향 작음). updateMany({id,status:PENDING}) count 선점으로 변경.
+### 대본 — 프론트
+- B-48 [med] FE/lib/components/app/scene-line-editor.svelte — (a) :42-58,84-91 줄 이동·삭제 후 서버가 같은 장면 줄 전체 `@updatedAt`을 바꾸는데 `load(true)`가 저장 안 한 draft를 옛 `expectedUpdatedAt`째 보존 → 이후 저장이 가짜 409. 서버 text·type·character가 draft 기준값과 같으면 보존 draft의 `expectedUpdatedAt`만 새 값으로. (b) :60-65 저장 실패(409)가 stale 기준을 그대로 두고 최신본 받는 길이 없음 → 409에서 "최신 줄 불러오기" 버튼. (c) load에 요청 버전 가드(장면 빠른 전환 시 늦은 응답). (d) 줄마다 같은 aria-label → "N번째 줄 내용", 이모지 aria-hidden. (e) `window.confirm` 줄 삭제 → `lib/components/ui/dialog` 확인창. (f) ~습니다체 → ~해요체. 완료: svelte-check.
+- B-49 [med] FE/lib/components/app/script-register.svelte:125-141,79-108 — `apply` 성공 뒤 `onCompose` 실패 시 step이 review에 남고 "이대로 등록"을 다시 누르면 대본이 하나 더 생김 → 성공한 `applied.scriptId`를 보관해 재시도는 onPreview·onCompose만. `onDestroy`에서 분석 스트림 abort·timer 정리. ~습니다체 → ~해요체.
+- B-50 [med] FE/routes/app/p/[pid]/script/+page.svelte:83-95,242,25-95 — (a) `open()` 실패가 토스트만 뜨고 "등록된 대본이 없습니다" 빈 상태로 보임, 이전 loadError가 성공 뒤에도 남음 → open 실패를 loadError에 넣고 "다시 시도". 초기 목록/대본 조회와 수동 선택이 겹쳐도 늦은 응답·finally가 loading/오류를 덮어쓰지 않도록 요청 버전 가드. (b) 큐시트에서 `/script#scene-<id>`로 오면 composition 뷰(`id=section-…`)에는 앵커가 없어 맨 위에 머문다 → 로딩 후 해시의 scene을 해당 구간으로 매핑해 `scrollIntoView`(매핑이 불가능하면 보고만).
+- B-51 [med][feature S] 같은 파일 — 읽기 화면에 대사 검색창(화자·본문, `mark` 하이라이트)과 "내 대사만 보기" 토글, 인쇄 버튼 + `@media print` CSS(장면 nav 숨김, 장면별 page-break, 배경 제거·앱 사이드바/상단/푸터 숨김). 블록 뷰에도 같은 필터(`block.character.id`). BE 변경 없음.
+- B-52 [low] 같은 파일 — 블록 뷰(구형 대본)가 `text-[15px]` 고정이라 글자 크기·내 배역 강조가 composition 뷰에만 있음 → `SIZES`·`mine` 공유. 화자 색 고정 hex(#7c3aed 등)의 다크 모드 대비(4.5:1) → 라이트·다크 쌍, `opacity-70` 대신 색 토큰. 장면 `<nav>`에 aria-label. ~습니다체 → ~해요체.
 
-## DONE
+### 일정 — 백엔드 (BE/schedule, 같은 파일이라 순차)
+- B-53 [med] BE/schedule/schedule.service.ts:238,274 — updateEvent가 제목·장소만 바꿔도 전 참석자 충돌을 재계산해 강행 배정자가 있으면 overrideReason 없이 409. → 시간·참석자 목록이 바뀔 때만 충돌 검사, 그 외에는 기존 forced 표시 유지. 시간이 바뀌면(timeChanged) 기존 ACCEPTED·TENTATIVE 응답을 INVITED로 되돌리고 알림에 "다시 응답해 주세요". 완료: spec.
+- B-54 [med] BE/schedule/schedule.service.ts:662, schedule.controller.ts:133 — sendAttendanceReminders where에 `production: { deletedAt: null }`가 없어 삭제 공연에도 알림·메일. GET schedule/suggest가 GUEST 포함 모든 조회 역할에 열려 타인 개인 일정 시간대를 돌려줌 → `@ProductionRoles(...SCHEDULE_CREATE_ROLES)`로 제한(FE에서 호출하는지 먼저 grep, 호출하면 보고). 완료: spec.
+- B-55 [low] BE/schedule — (a) dto.ts MaxLength 없음(title·location·venue·overrideReason·삭제 reason·Availability title·reason) → title 120, location 120, reason류 500. (b) schedule.service.ts:1031,1127,608,598 메일·리마인더·ICS에 `유형: READING` 영어 enum 노출 → 한글 라벨(리딩/음악연습/리허설 등 기존 `EVENT_TYPE_LABELS`와 일치)로, 새 문구는 ~해요체. (c) :1171 foldIcsLine을 UTF-16 길이 75자 대신 바이트(코드포인트 단위) 75옥텟 기준으로. (d) :454 관리자 출석 저장에서 status 미지정 시 `?? INVITED`로 기존 응답을 덮어씀 → update에서는 정의된 경우만 갱신. 완료: spec.
+
+### 일정 — 프론트 (두 페이지 + 순차)
+- B-56 [med] FE/routes/app/p/[pid]/schedule/+page.svelte, FE/routes/app/schedule/+page.svelte — (a) 공연별 페이지의 createEvent·confirmDelete try 안의 reloadEvents 실패가 "등록하지 못했습니다"로 보여 중복 등록 유발 → 성공 처리 뒤 reloadEvents는 별도 try, 실패 시 "목록을 새로고침하지 못했어요"만. (b) 충돌 안내가 "개인 일정: 개인 일정과 겹침"처럼 중복이고 같은 사람이 여러 줄 → 사용자별로 묶고 유형 라벨 중복 제거, 응답의 겹친 시간대 표시. (c) 달력 날짜 버튼에 `aria-label="10월 5일, 일정 N개"`·`aria-pressed`, 이전/다음 달 버튼 최소 44px, p/[pid]/schedule의 moveMonth가 선택일을 갱신하도록(app/schedule과 동일). (d) "유형"·"공유 범위" Label을 Select.Trigger와 연결. (e) ~습니다체 → ~해요체. (f) 두 페이지 모두 TENTATIVE를 "미정"으로 분리하고 응답 버튼에 "미정" 추가(BE 지원됨).
+- B-57 [low][feature S] 같은 두 파일(B-56 뒤) — 회의 링크(meetingUrl) 입력·상세 표시("회의 링크 열기", http(s)만 허용), `/app/schedule`에 "캘린더에 추가(.ics 받기)" 버튼(`GET schedule/me/ics`는 Bearer라 `apiRequest<string>()` 결과를 Blob으로 만들어 다운로드), 일정 복제(카드 "복제" → 추가 다이얼로그를 기존 값으로 채우고 날짜만 비움), 카드 헤더에 "참석 N · 불참 N · 미응답 N / 전체" 칩.
+
+### B-58 [med] 대본 버전 복원 시 대사 시간 누락
+- 위치: `BE/scripts/scripts.service.ts` normalizeScriptSnapshot·restoreVersion
+- 결함: snapshot에 저장된 `startMs`·`durationMs`를 정규화와 upsert에서 버려 복원 후 연습 타임라인이 달라져요.
+- 수정: SnapshotBlock의 nullable 시간 필드를 정규화하고 복원 update/create에 반영해요. 필드 없는 과거 snapshot은 null로 호환해요.
+- 완료: 시간 복원·과거 snapshot 호환 회귀 spec.
+
+### B-59 [med] 일정에 휴지통 대본 장면 연결 허용
+- 위치: `BE/schedule/schedule.service.ts` assertScenes·getProductionScenes
+- 결함: 삭제된 대본의 장면도 새 일정 연결에 허용하고 장면 선택 목록에 반환해요.
+- 수정: 관계 where에 `script: { productionId, deletedAt: null }`을 추가해요. 기존 연결 이력은 유지해요.
+- 완료: 삭제 대본 장면이 목록·새 연결에서 제외되는 spec.
 
 2026-10-23 1차 사이클 — Sonnet 감사 2 + Sonnet fixer 8묶음, 지휘자 리뷰 후 승인.
 

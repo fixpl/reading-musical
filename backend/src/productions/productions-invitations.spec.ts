@@ -34,6 +34,11 @@ function row(overrides: Partial<InvitationRow> = {}): InvitationRow {
 
 function build(options: { invitation?: InvitationRow | null; production?: { id: string; title: string } | null; alreadyMember?: boolean } = {}) {
   const invitation = options.invitation === undefined ? row() : options.invitation;
+  const tx = {
+    invitation: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    membership: { upsert: jest.fn().mockResolvedValue({ id: "m1" }) },
+    membershipRole: { upsert: jest.fn().mockResolvedValue({}) }
+  };
   const prisma = {
     production: { findUnique: jest.fn().mockResolvedValue(options.production === undefined ? { id: "p1", title: "공연" } : options.production) },
     membership: {
@@ -51,7 +56,8 @@ function build(options: { invitation?: InvitationRow | null; production?: { id: 
       findUnique: jest.fn().mockResolvedValue(invitation),
       update: jest.fn().mockResolvedValue({})
     },
-    activityLog: { create: jest.fn().mockResolvedValue({}) }
+    activityLog: { create: jest.fn().mockResolvedValue({}) },
+    $transaction: jest.fn((fn: (client: typeof tx) => Promise<unknown>) => fn(tx))
   };
   const mail = {
     queueEmail: jest.fn().mockResolvedValue({ id: "d1", status: "QUEUED" }),
@@ -60,7 +66,7 @@ function build(options: { invitation?: InvitationRow | null; production?: { id: 
   const notifications = { createNotification: jest.fn().mockResolvedValue({}) };
   const config = { get: jest.fn().mockReturnValue("https://app.example.com/") };
   const service = new ProductionsService(prisma as never, config as never, mail as never, notifications as never, {} as never);
-  return { service, prisma, mail, notifications };
+  return { service, prisma, tx, mail, notifications };
 }
 
 describe("ProductionsService invitations", () => {
@@ -169,18 +175,60 @@ describe("ProductionsService invitations", () => {
 
   describe("acceptInvitation", () => {
     it("creates membership and role, marks ACCEPTED and notifies (email compared case-insensitively)", async () => {
-      const { service, prisma, notifications } = build();
+      const { service, prisma, tx, notifications } = build();
       const result = await service.acceptInvitation("tok", invitee);
-      expect(prisma.membership.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      expect(tx.membership.upsert).toHaveBeenCalledWith(expect.objectContaining({
         where: { userId_productionId: { userId: "u2", productionId: "p1" } },
         create: { userId: "u2", productionId: "p1", primaryRole: "ACTOR" }
       }));
-      expect(prisma.membershipRole.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      expect(tx.membershipRole.upsert).toHaveBeenCalledWith(expect.objectContaining({
         where: { membershipId_role: { membershipId: "m1", role: "ACTOR" } }
       }));
-      expect(prisma.invitation.update).toHaveBeenCalledWith({ where: { id: "i1" }, data: { status: "ACCEPTED" } });
+      expect(tx.invitation.updateMany).toHaveBeenCalledWith({ where: { id: "i1", status: "PENDING" }, data: { status: "ACCEPTED" } });
+      expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function));
+      expect(prisma.membership.upsert).not.toHaveBeenCalled();
+      expect(prisma.membershipRole.upsert).not.toHaveBeenCalled();
+      expect(prisma.invitation.update).not.toHaveBeenCalled();
       expect(notifications.createNotification).toHaveBeenCalledWith(expect.objectContaining({ userId: "u2", productionId: "p1" }));
       expect(result).toMatchObject({ ok: true, productionId: "p1", membershipId: "m1", role: "ACTOR", next: "/app/p/p1" });
+    });
+
+    it("accepts only once when concurrent requests both read a pending invitation", async () => {
+      const { service, prisma, tx, notifications } = build();
+      let status = "PENDING";
+      tx.invitation.updateMany.mockImplementation(async () => {
+        if (status !== "PENDING") return { count: 0 };
+        status = "ACCEPTED";
+        return { count: 1 };
+      });
+
+      const results = await Promise.allSettled([
+        service.acceptInvitation("tok", invitee),
+        service.acceptInvitation("tok", invitee)
+      ]);
+
+      expect(prisma.invitation.findUnique).toHaveBeenCalledTimes(2);
+      expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+      const rejected = results.find((result) => result.status === "rejected");
+      expect(rejected?.status === "rejected" && rejected.reason).toBeInstanceOf(BadRequestException);
+      expect(tx.membership.upsert).toHaveBeenCalledTimes(1);
+      expect(tx.membershipRole.upsert).toHaveBeenCalledTimes(1);
+      expect(notifications.createNotification).toHaveBeenCalledTimes(1);
+    });
+
+    it("fails inside the transaction without notifying when membership role creation fails", async () => {
+      const { service, prisma, tx, notifications } = build();
+      const error = new Error("membership role failure");
+      tx.membershipRole.upsert.mockRejectedValue(error);
+
+      await expect(service.acceptInvitation("tok", invitee)).rejects.toBe(error);
+
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(tx.invitation.updateMany).toHaveBeenCalledTimes(1);
+      expect(tx.membership.upsert).toHaveBeenCalledTimes(1);
+      expect(prisma.invitation.update).not.toHaveBeenCalled();
+      expect(prisma.membership.upsert).not.toHaveBeenCalled();
+      expect(notifications.createNotification).not.toHaveBeenCalled();
     });
 
     it("404s for an unknown token", async () => {

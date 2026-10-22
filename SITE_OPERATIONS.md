@@ -73,3 +73,23 @@ FAQ 관리자에서는 카테고리와 질문의 미저장 상태를 분리했�
 법적 참고: 개인정보 보호법 제22조 및 제15조 제2항의 동의 구분·고지 항목은 국가법령정보센터와 찾기쉬운 생활법령정보에서 확인했습니다. 시스템 동작 구현은 개별 사업의 법률 검토를 대체하지 않습니다.
 - https://www.law.go.kr/LSW//lsLawLinkInfo.do?chrClsCd=010202&lsId=011357&lsJoLnkSeq=900077468&print=print
 - https://www.easylaw.go.kr/CSP/CnpClsMain.laf?ccfNo=2&cciNo=1&cnpClsNo=1&csmSeq=1257
+
+## 연습 영상(MP4) 내보내기를 위한 저장소 CORS
+
+연습 화면의 "MP4로 저장"은 사용자의 브라우저가 배경 영상·이미지·음악을 캔버스에 그려 녹화하므로, 자료를 내려받는 서버가 웹 주소에 대해 CORS를 허용해야 합니다. 허용이 없으면 녹화 중 "영상 서버의 CORS 설정이 필요해요" 오류가 표시됩니다.
+
+- 로컬 자료 제공 경로(`ASSET_STORAGE=local`): 백엔드의 `CORS_ORIGINS`에 적힌 웹 주소는 별도 설정 없이 허용됩니다. 웹 주소가 `CORS_ORIGINS`에 있는지만 확인하세요.
+- R2 버킷(`ASSET_STORAGE=r2`): Cloudflare 대시보드에서 R2 → 대상 버킷 → Settings → CORS policy를 열고 `GET`·`HEAD`를 허용합니다. `AllowedOrigins`에는 `APP_PUBLIC_URL`의 origin(경로 없이 프로토콜·호스트·포트)을 넣습니다. 기존 업로드용 `PUT` 허용과 다른 사이트의 정책은 유지합니다. 아래 예시 주소를 실제 서비스 주소로 바꿔 저장합니다(운영 설정이므로 담당 운영자가 적용합니다).
+
+```json
+[{
+  "AllowedOrigins": ["https://app.example.com"],
+  "AllowedMethods": ["GET", "PUT", "HEAD"],
+  "AllowedHeaders": ["*"],
+  "ExposeHeaders": ["ETag", "Content-Length", "Content-Range", "Accept-Ranges"],
+  "MaxAgeSeconds": 3600
+}]
+```
+
+- 확인: 운영자 화면 시스템 점검 → 파일 저장소에서 웹 주소별 CORS 상태를 봅니다. 저장 후 연습 화면에서 짧은 장면 하나를 녹화해 소리와 영상이 들어갔는지 확인합니다.
+- 녹화는 선택한 길이만큼 실제 시간이 걸리고 이 탭이 앞에 있어야 합니다. MP4 지원 여부는 브라우저의 `MediaRecorder.isTypeSupported`로 확인하며, MP4를 지원하지 않으면 WebM으로 저장됩니다.

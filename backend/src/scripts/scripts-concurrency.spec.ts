@@ -28,6 +28,7 @@ test("a stale line save cannot overwrite the current text; a current save return
 
 function importService(claimCount: number) {
   const tx = {
+    production: { update: jest.fn().mockResolvedValue({}) },
     scriptImport: { updateMany: jest.fn().mockResolvedValue({ count: claimCount }) },
     act: { aggregate: jest.fn().mockResolvedValue({ _max: { order: 2 } }), createMany: jest.fn().mockResolvedValue({ count: 1 }) },
     scene: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
@@ -62,6 +63,7 @@ test("the winning import request bulk-creates acts, scenes and blocks after clai
   const { service, tx } = importService(1);
   const result = await service.applyImport("show", "script", "imp", { createVersion: false }, admin);
   expect(tx.scriptImport.updateMany.mock.invocationCallOrder[0]).toBeLessThan(tx.act.createMany.mock.invocationCallOrder[0]);
+  expect(tx.production.update.mock.invocationCallOrder[0]).toBeLessThan(tx.act.aggregate.mock.invocationCallOrder[0]);
   expect(tx.act.createMany).toHaveBeenCalledTimes(1);
   expect(tx.sceneBlock.createMany.mock.calls[0][0].data).toHaveLength(2);
   expect(result.actIds).toHaveLength(1);
@@ -79,4 +81,43 @@ test("reordering blocks runs in a transaction with the longer timeout", async ()
   jest.spyOn(service as never, "assertScene").mockResolvedValue(undefined as never);
   await expect(service.reorderBlocks("show", "scene", { blockIds: ["b", "a"] }, admin)).resolves.toEqual({ blockIds: ["b", "a"] });
   expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), { timeout: 30000 });
+});
+
+test.each(["act", "scene"] as const)("adding an %s locks the production before calculating its order", async (model) => {
+  const tx = {
+    production: { update: jest.fn().mockResolvedValue({}) },
+    act: { aggregate: jest.fn().mockResolvedValue({ _max: { order: 3 } }), create: jest.fn().mockResolvedValue({ id: "new", order: 4 }) },
+    scene: { aggregate: jest.fn().mockResolvedValue({ _max: { order: 3 } }), create: jest.fn().mockResolvedValue({ id: "new", order: 4 }) }
+  };
+  const prisma = { $transaction: jest.fn().mockImplementation(async (work) => work(tx)) };
+  const service = new ScriptsService(prisma as never, {} as never, {} as never, {} as never);
+  jest.spyOn(service as never, "assertMembership").mockResolvedValue(undefined as never);
+  jest.spyOn(service as never, "assertScript").mockResolvedValue({ id: "script" } as never);
+  jest.spyOn(service as never, "assertAct").mockResolvedValue({ id: "act" } as never);
+  const result = model === "act"
+    ? await service.createAct("show", "script", { title: "다음 막" }, admin)
+    : await service.createScene("show", "act", { title: "다음 장면" }, admin);
+  expect(result).toMatchObject({ order: 4 });
+  expect(tx.production.update).toHaveBeenCalledWith({ where: { id: "show" }, data: { compositionRevision: { increment: 0 } } });
+  expect(tx.production.update.mock.invocationCallOrder[0]).toBeLessThan(tx[model].aggregate.mock.invocationCallOrder[0]);
+  expect(tx[model].aggregate.mock.invocationCallOrder[0]).toBeLessThan(tx[model].create.mock.invocationCallOrder[0]);
+});
+
+test("deleting a block renumbers the remaining blocks using the longer transaction timeout", async () => {
+  const tx = {
+    production: { update: jest.fn().mockResolvedValue({}) },
+    annotation: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    musicCue: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    sceneBlock: { delete: jest.fn().mockResolvedValue({}), findMany: jest.fn().mockResolvedValue([{ id: "remaining" }]), update: jest.fn().mockResolvedValue({}) }
+  };
+  const prisma = {
+    annotation: { count: jest.fn().mockResolvedValue(0) }, musicCue: { count: jest.fn().mockResolvedValue(0) },
+    $transaction: jest.fn().mockImplementation(async (work) => work(tx))
+  };
+  const service = new ScriptsService(prisma as never, {} as never, {} as never, {} as never);
+  jest.spyOn(service as never, "assertMembership").mockResolvedValue(undefined as never);
+  jest.spyOn(service as never, "assertBlock").mockResolvedValue({ id: "removed", sceneId: "scene" } as never);
+  await service.deleteBlock("show", "removed", false, admin);
+  expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), { timeout: 30000 });
+  expect(tx.sceneBlock.update).toHaveBeenCalledWith({ where: { id: "remaining" }, data: { order: 1 } });
 });

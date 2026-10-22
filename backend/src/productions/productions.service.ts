@@ -1315,23 +1315,34 @@ export class ProductionsService {
       throw new ForbiddenException("초대받은 이메일 계정으로 로그인해 주세요");
     }
 
-    const membership = await this.prisma.membership.upsert({
-      where: { userId_productionId: { userId: user.id, productionId: invitation.productionId } },
-      update: {},
-      create: {
-        userId: user.id,
-        productionId: invitation.productionId,
-        primaryRole: invitation.role
+    const membership = await this.prisma.$transaction(async (tx) => {
+      // 동시 수락은 한 요청만 선점하고, 멤버 생성 실패 시 초대 상태도 함께 되돌린다.
+      const claimed = await tx.invitation.updateMany({
+        where: { id: invitation.id, status: "PENDING" },
+        data: { status: "ACCEPTED" }
+      });
+      if (claimed.count !== 1) {
+        throw new BadRequestException("이미 처리된 초대예요");
       }
+
+      const member = await tx.membership.upsert({
+        where: { userId_productionId: { userId: user.id, productionId: invitation.productionId } },
+        update: {},
+        create: {
+          userId: user.id,
+          productionId: invitation.productionId,
+          primaryRole: invitation.role
+        }
+      });
+
+      await tx.membershipRole.upsert({
+        where: { membershipId_role: { membershipId: member.id, role: invitation.role } },
+        update: {},
+        create: { membershipId: member.id, role: invitation.role }
+      });
+      return member;
     });
 
-    await this.prisma.membershipRole.upsert({
-      where: { membershipId_role: { membershipId: membership.id, role: invitation.role } },
-      update: {},
-      create: { membershipId: membership.id, role: invitation.role }
-    });
-
-    await this.prisma.invitation.update({ where: { id: invitation.id }, data: { status: "ACCEPTED" } });
     await this.notifications.createNotification({
       userId: user.id,
       productionId: invitation.productionId,

@@ -82,6 +82,8 @@ type SnapshotBlock = {
   characterId: string | null;
   cueLabel: string | null;
   text: string;
+  startMs: number | null;
+  durationMs: number | null;
 };
 
 type SnapshotScene = {
@@ -130,6 +132,7 @@ const VIEW_ROLES: ProductionRole[] = [
 ];
 
 const EDIT_ROLES = [ProductionRole.PRODUCER, ProductionRole.DIRECTOR];
+const VERSION_METADATA_SELECT = { id: true, label: true, createdAt: true, authorId: true } as const;
 const SCRIPT_IMPORT_MIME_TYPES = [
   "text/plain",
   "application/pdf",
@@ -166,7 +169,7 @@ export class ScriptsService {
             }
           }
         },
-        versions: { orderBy: { createdAt: "desc" }, take: 5 },
+        versions: { orderBy: { createdAt: "desc" }, take: 5, select: VERSION_METADATA_SELECT },
         imports: { orderBy: { createdAt: "desc" }, take: 5 }
       }
     });
@@ -252,38 +255,45 @@ export class ScriptsService {
   async createAct(productionId: string, scriptId: string, dto: CreateActDto, user: RequestUser) {
     await this.assertMembership(productionId, user, EDIT_ROLES);
     await this.assertScript(productionId, scriptId);
-    const maxOrder = await this.getMaxActOrder(scriptId);
-    return this.prisma.act.create({
-      data: {
-        scriptId,
-        order: maxOrder + 1,
-        title: dto.title.trim(),
-        scenes: {
-          create: {
-            order: 1,
-            title: dto.initialSceneTitle?.trim() || "1장"
+    return this.prisma.$transaction(async (tx) => {
+      // 같은 공연의 순서 계산을 직렬화하여 동시에 추가해도 순서가 겹치지 않게 한다.
+      await tx.production.update({ where: { id: productionId }, data: { compositionRevision: { increment: 0 } } });
+      const maxOrder = await this.getMaxActOrder(scriptId, tx);
+      return tx.act.create({
+        data: {
+          scriptId,
+          order: maxOrder + 1,
+          title: dto.title.trim(),
+          scenes: {
+            create: {
+              order: 1,
+              title: dto.initialSceneTitle?.trim() || "1장"
+            }
           }
-        }
-      },
-      include: { scenes: { orderBy: { order: "asc" }, include: { blocks: { orderBy: { order: "asc" } } } } }
+        },
+        include: { scenes: { orderBy: { order: "asc" }, include: { blocks: { orderBy: { order: "asc" } } } } }
+      });
     });
   }
 
   async createScene(productionId: string, actId: string, dto: CreateSceneDto, user: RequestUser) {
     await this.assertMembership(productionId, user, EDIT_ROLES);
     const act = await this.assertAct(productionId, actId);
-    const aggregate = await this.prisma.scene.aggregate({
-      where: { actId },
-      _max: { order: true }
-    });
-    return this.prisma.scene.create({
-      data: {
-        actId: act.id,
-        order: (aggregate._max.order ?? 0) + 1,
-        title: dto.title.trim(),
-        summary: dto.summary?.trim() || null
-      },
-      include: { blocks: { orderBy: { order: "asc" } } }
+    return this.prisma.$transaction(async (tx) => {
+      await tx.production.update({ where: { id: productionId }, data: { compositionRevision: { increment: 0 } } });
+      const aggregate = await tx.scene.aggregate({
+        where: { actId },
+        _max: { order: true }
+      });
+      return tx.scene.create({
+        data: {
+          actId: act.id,
+          order: (aggregate._max.order ?? 0) + 1,
+          title: dto.title.trim(),
+          summary: dto.summary?.trim() || null
+        },
+        include: { blocks: { orderBy: { order: "asc" } } }
+      });
     });
   }
 
@@ -335,7 +345,7 @@ export class ScriptsService {
           durationMs: dto.durationMs === undefined ? undefined : dto.durationMs
         }
       });
-      if (updated.count !== 1) throw new ConflictException("다른 사용자가 이 줄을 수정했습니다. 작성 중인 내용을 보관한 뒤 최신 대본을 불러와 다시 적용하세요.");
+      if (updated.count !== 1) throw new ConflictException("다른 사용자가 이 줄을 수정했어요. 작성 중인 내용을 보관한 뒤 최신 대본을 불러와 다시 적용해 주세요.");
       return tx.sceneBlock.findUniqueOrThrow({ where: { id: blockId } });
     }));
   }
@@ -376,7 +386,7 @@ export class ScriptsService {
       for (const [index, item] of remaining.entries()) {
         await tx.sceneBlock.update({ where: { id: item.id }, data: { order: index + 1 } });
       }
-    }));
+    }, { timeout: 30000 }));
 
     return { deletedId: blockId, impact };
   }
@@ -397,7 +407,7 @@ export class ScriptsService {
       await tx.production.update({ where: { id: productionId }, data: { compositionRevision: { increment: 0 } } });
       const current = await tx.sceneBlock.findMany({ where: { sceneId }, select: { id: true } });
       if (current.length !== dto.blockIds.length || current.some(block => !dto.blockIds.includes(block.id))) {
-        throw new ConflictException("다른 사용자가 줄 구성을 수정했습니다. 최신 대본을 불러와 순서를 다시 정하세요.");
+        throw new ConflictException("다른 사용자가 줄 구성을 수정했어요. 최신 대본을 불러와 순서를 다시 정해 주세요.");
       }
       for (const [index, id] of dto.blockIds.entries()) await tx.sceneBlock.update({ where: { id }, data: { order: index + 1 } });
     }, { timeout: 30000 }));
@@ -425,7 +435,7 @@ export class ScriptsService {
     await this.assertMembership(productionId, user, EDIT_ROLES);
     await this.assertScript(productionId, scriptId);
     const version = await this.prisma.scriptVersion.findFirst({
-      where: { id: versionId, scriptId, script: { productionId } }
+      where: { id: versionId, scriptId, script: { productionId, deletedAt: null } }
     });
     if (!version) {
       throw new NotFoundException("복원할 대본 버전을 찾을 수 없어요");
@@ -439,7 +449,7 @@ export class ScriptsService {
     );
 
     const current = await this.prisma.script.findFirst({
-      where: { id: scriptId, productionId },
+      where: { id: scriptId, productionId, deletedAt: null },
       include: {
         acts: {
           include: {
@@ -472,7 +482,7 @@ export class ScriptsService {
     }
     if (!dto.force && impact.blockAnchors.total > 0) {
       throw this.anchorBrokenException({
-        message: "복원하면 현재 블록에 연결된 주석 또는 음악 큐 anchor가 끊겨요. 영향 내용을 확인한 뒤 force=true로 다시 시도해 주세요.",
+        message: "복원하면 현재 줄에 연결된 주석 또는 음악 큐 연결이 끊겨요. 영향 내용을 확인한 뒤 강제 복원을 선택해 주세요.",
         canForce: true,
         impact
       });
@@ -554,6 +564,8 @@ export class ScriptsService {
                 type: block.type,
                 text: block.text,
                 cueLabel: block.cueLabel,
+                startMs: block.startMs,
+                durationMs: block.durationMs,
                 characterId
               },
               create: {
@@ -563,6 +575,8 @@ export class ScriptsService {
                 type: block.type,
                 text: block.text,
                 cueLabel: block.cueLabel,
+                startMs: block.startMs,
+                durationMs: block.durationMs,
                 characterId
               }
             });
@@ -597,10 +611,13 @@ export class ScriptsService {
     await this.assertMembership(productionId, user, EDIT_ROLES);
     await this.assertScript(productionId, scriptId);
     if (!dto.assetId && !dto.rawText?.trim()) {
-      throw new BadRequestException("assetId 또는 rawText 중 하나가 필요해요");
+      throw new BadRequestException("대본 파일 또는 직접 입력한 내용 중 하나가 필요해요");
     }
 
     const importSource = await this.resolveImportSource(productionId, dto, user);
+    if (importSource.rawText.length > 200000) {
+      throw new BadRequestException("한 번에 가져올 수 있는 대본은 20만 자예요. 막·장면별로 나누어 등록해 주세요.");
+    }
     const parsed = this.parseImportText(importSource.rawText, importSource.sourceType);
 
     const scriptImport = await this.prisma.scriptImport.create({
@@ -634,10 +651,10 @@ export class ScriptsService {
     await this.assertScript(productionId, scriptId);
     const scriptImport = await this.prisma.scriptImport.findFirst({ where: { id: importId, scriptId } });
     if (!scriptImport) {
-      throw new NotFoundException("가져오기 draft를 찾을 수 없어요");
+      throw new NotFoundException("가져오기 초안을 찾을 수 없어요");
     }
     if (scriptImport.status !== "DRAFT") {
-      throw new BadRequestException("DRAFT 상태만 대본에 반영할 수 있어요");
+      throw new BadRequestException("아직 반영하지 않은 초안만 대본에 반영할 수 있어요");
     }
 
     const parsed = dto.reviewedBlocks?.length
@@ -648,6 +665,7 @@ export class ScriptsService {
     }
 
     const result = await this.prisma.$transaction(async (tx) => {
+      await tx.production.update({ where: { id: productionId }, data: { compositionRevision: { increment: 0 } } });
       // 동시에 두 번 눌러도 한 요청만 DRAFT를 선점하도록 조건부 갱신으로 먼저 확정한다.
       const claimed = await tx.scriptImport.updateMany({
         where: { id: importId, scriptId, status: "DRAFT" },
@@ -708,7 +726,7 @@ export class ScriptsService {
         const version = await tx.scriptVersion.create({
           data: {
             scriptId,
-            label: dto.versionName?.trim() || "import 반영본",
+            label: dto.versionName?.trim() || "가져오기 반영본",
             snapshot: snapshot as unknown as Prisma.InputJsonValue,
             authorId: user.id
           }
@@ -722,7 +740,7 @@ export class ScriptsService {
     if (result.versionId) {
       await this.notifyScriptChange(productionId, scriptId, user.id, "script.version_created", {
         versionId: result.versionId,
-        label: dto.versionName?.trim() || "import 반영본",
+        label: dto.versionName?.trim() || "가져오기 반영본",
         importId
       });
     }
@@ -891,7 +909,7 @@ export class ScriptsService {
     type: "script.version_created" | "script.version_restored";
     payload: Record<string, unknown>;
   }) {
-    const action = input.type === "script.version_created" ? "새 대본 버전이 저장되었습니다." : "대본 버전이 복원되었습니다.";
+    const action = input.type === "script.version_created" ? "새 대본 버전이 저장됐어요." : "대본 버전이 복원됐어요.";
     const label = typeof input.payload.label === "string" ? input.payload.label : null;
     return [
       `${input.recipientName}님,`,
@@ -905,7 +923,7 @@ export class ScriptsService {
   }
 
   private async assertScript(productionId: string, scriptId: string) {
-    const script = await this.prisma.script.findFirst({ where: { id: scriptId, productionId }, select: { id: true } });
+    const script = await this.prisma.script.findFirst({ where: { id: scriptId, productionId, deletedAt: null }, select: { id: true } });
     if (!script) {
       throw new NotFoundException("대본을 찾을 수 없어요");
     }
@@ -914,7 +932,7 @@ export class ScriptsService {
 
   private async assertAct(productionId: string, actId: string) {
     const act = await this.prisma.act.findFirst({
-      where: { id: actId, script: { productionId } },
+      where: { id: actId, script: { productionId, deletedAt: null } },
       select: { id: true, scriptId: true }
     });
     if (!act) {
@@ -925,7 +943,7 @@ export class ScriptsService {
 
   private async assertScene(productionId: string, sceneId: string) {
     const scene = await this.prisma.scene.findFirst({
-      where: { id: sceneId, act: { script: { productionId } } },
+      where: { id: sceneId, act: { script: { productionId, deletedAt: null } } },
       select: { id: true, actId: true }
     });
     if (!scene) {
@@ -936,7 +954,7 @@ export class ScriptsService {
 
   private async assertBlock(productionId: string, blockId: string) {
     const block = await this.prisma.sceneBlock.findFirst({
-      where: { id: blockId, scene: { act: { script: { productionId } } } },
+      where: { id: blockId, scene: { act: { script: { productionId, deletedAt: null } } } },
       select: { id: true, sceneId: true, order: true, updatedAt: true }
     });
     if (!block) {
@@ -950,7 +968,7 @@ export class ScriptsService {
       where: {
         id: annotationId,
         anchorBlockId: blockId,
-        anchorBlock: { scene: { act: { script: { productionId } } } }
+        anchorBlock: { scene: { act: { script: { productionId, deletedAt: null } } } }
       },
       select: { id: true, authorId: true, isShared: true }
     });
@@ -1030,7 +1048,7 @@ export class ScriptsService {
     }
 
     if (!pastedText) {
-      throw new BadRequestException("assetId 또는 rawText 중 하나가 필요해요");
+      throw new BadRequestException("대본 파일 또는 직접 입력한 내용 중 하나가 필요해요");
     }
 
     return {
@@ -1064,7 +1082,7 @@ export class ScriptsService {
   private resolveAssetSourceType(asset: ScriptImportAsset, requested?: ScriptImportSourceType) {
     const inferred = this.sourceTypeFromMime(asset.mime);
     if (requested && requested !== inferred) {
-      throw new BadRequestException("sourceType과 업로드 파일 형식이 일치하지 않아요");
+      throw new BadRequestException("선택한 파일 종류와 업로드 파일 형식이 일치하지 않아요");
     }
     return requested ?? inferred;
   }
@@ -1144,17 +1162,6 @@ export class ScriptsService {
 
       const scene = ensureScene();
       const tempId = `tmp_${index + 1}`;
-      const speakerMatch = text.match(/^([^:：]{1,32})[:：]\s*(.+)$/);
-      if (speakerMatch) {
-        scene.blocks.push({
-          tempId,
-          type: SceneBlockType.DIALOGUE,
-          speakerName: speakerMatch[1].trim(),
-          text: speakerMatch[2].trim(),
-          confidence: 0.9
-        });
-        return;
-      }
       if (text.startsWith("♪")) {
         scene.blocks.push({ tempId, type: SceneBlockType.LYRIC, text: text.replace(/^♪\s*/, ""), confidence: 0.85 });
         return;
@@ -1168,12 +1175,23 @@ export class ScriptsService {
         });
         return;
       }
-      if (/^(NOTE|메모)\s*[:：]/i.test(text)) {
+      if (/^(?:(?:NOTE|메모)\s*[:：]|※)/i.test(text)) {
         scene.blocks.push({
           tempId,
           type: SceneBlockType.NOTE,
-          text: text.replace(/^(NOTE|메모)\s*[:：]\s*/i, ""),
+          text: text.replace(/^(?:(?:NOTE|메모)\s*[:：]|※)\s*/i, ""),
           confidence: 0.8
+        });
+        return;
+      }
+      const speakerMatch = text.match(/^([^:：]{1,32})[:：]\s*(.+)$/);
+      if (speakerMatch) {
+        scene.blocks.push({
+          tempId,
+          type: SceneBlockType.DIALOGUE,
+          speakerName: speakerMatch[1].trim(),
+          text: speakerMatch[2].trim(),
+          confidence: 0.9
         });
         return;
       }
@@ -1251,7 +1269,20 @@ export class ScriptsService {
   private buildScriptSnapshot(scriptId: string, tx: Prisma.TransactionClient | PrismaService) {
     return tx.script.findUniqueOrThrow({
       where: { id: scriptId },
-      include: this.scriptDetailInclude()
+      // 버전에는 복원할 대본 본문만 남겨 비공개 주석과 이전 버전이 중첩되지 않게 한다.
+      select: {
+        id: true, title: true,
+        acts: { orderBy: { order: "asc" }, select: {
+          id: true, order: true, title: true,
+          scenes: { orderBy: { order: "asc" }, select: {
+            id: true, order: true, title: true, summary: true,
+            blocks: { orderBy: { order: "asc" }, select: {
+              id: true, order: true, type: true, characterId: true, cueLabel: true, text: true,
+              startMs: true, durationMs: true
+            } }
+          } }
+        } }
+      }
     });
   }
 
@@ -1277,7 +1308,7 @@ export class ScriptsService {
           }
         }
       },
-      versions: { orderBy: { createdAt: "desc" } },
+      versions: { orderBy: { createdAt: "desc" }, select: VERSION_METADATA_SELECT },
       imports: { orderBy: { createdAt: "desc" } }
     };
   }
@@ -1330,31 +1361,33 @@ export class ScriptsService {
     }
 
     return {
-      id: this.asRequiredString(data.id, "대본 버전의 script id가 올바르지 않아요"),
+      id: this.asRequiredString(data.id, "대본 버전의 대본 식별자가 올바르지 않아요"),
       title: this.asOptionalString(data.title) || "복원된 대본",
       acts: actsRaw.map((actRaw, actIndex) => {
         const act = this.asRecord(actRaw, "대본 버전의 막 정보가 올바르지 않아요");
         const scenesRaw = this.asArray(act.scenes, "대본 버전의 장 정보가 없어요");
         return {
-          id: this.asRequiredString(act.id, "대본 버전의 막 id가 올바르지 않아요"),
+          id: this.asRequiredString(act.id, "대본 버전의 막 식별자가 올바르지 않아요"),
           order: this.asPositiveInt(act.order, actIndex + 1),
           title: this.asOptionalString(act.title) || `${actIndex + 1}막`,
           scenes: scenesRaw.map((sceneRaw, sceneIndex) => {
             const scene = this.asRecord(sceneRaw, "대본 버전의 장 정보가 올바르지 않아요");
             const blocksRaw = this.asArray(scene.blocks, "대본 버전의 블록 정보가 없어요");
             return {
-              id: this.asRequiredString(scene.id, "대본 버전의 장 id가 올바르지 않아요"),
+              id: this.asRequiredString(scene.id, "대본 버전의 장면 식별자가 올바르지 않아요"),
               order: this.asPositiveInt(scene.order, sceneIndex + 1),
               title: this.asOptionalString(scene.title) || `${sceneIndex + 1}장`,
               summary: this.asOptionalString(scene.summary),
               blocks: blocksRaw.map((blockRaw, blockIndex) => {
                 const block = this.asRecord(blockRaw, "대본 버전의 블록 정보가 올바르지 않아요");
                 return {
-                  id: this.asRequiredString(block.id, "대본 버전의 블록 id가 올바르지 않아요"),
+                  id: this.asRequiredString(block.id, "대본 버전의 줄 식별자가 올바르지 않아요"),
                   order: this.asPositiveInt(block.order, blockIndex + 1),
                   type: this.asSceneBlockType(block.type),
                   characterId: this.asOptionalString(block.characterId),
                   cueLabel: this.asOptionalString(block.cueLabel),
+                  startMs: this.asNullableTiming(block.startMs, 0, "대본 버전의 줄 시작 시간이 올바르지 않아요"),
+                  durationMs: this.asNullableTiming(block.durationMs, 1, "대본 버전의 줄 길이가 올바르지 않아요"),
                   text: this.asRequiredString(block.text, "대본 버전의 블록 본문이 올바르지 않아요")
                 };
               })
@@ -1392,6 +1425,15 @@ export class ScriptsService {
 
   private asPositiveInt(value: unknown, fallback: number) {
     return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : fallback;
+  }
+
+  private asNullableTiming(value: unknown, minimum: number, message: string): number | null {
+    // 시간 필드가 없던 과거 버전은 자동 배치(null)로 복원한다.
+    if (value === undefined || value === null) return null;
+    if (typeof value !== "number" || !Number.isInteger(value) || value < minimum || value > 2_147_483_647) {
+      throw new BadRequestException(message);
+    }
+    return value;
   }
 
   private asSceneBlockType(value: unknown) {
