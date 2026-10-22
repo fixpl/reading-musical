@@ -4,12 +4,29 @@
 
 ## TODO
 
-### B-60 [med] 게스트 접근 철회 뒤 이전 공연 내용이 화면에 남음
-- 위치: `FE/routes/(legacy)/r/[token]/+page.svelte` notification.error·disconnect 처리
-- 결함: 연결된 QA 게스트 링크 철회 또는 공연 soft delete 후 오류 메시지만 바뀌고 workspace의 공연·일정·장면 내용이 계속 표시돼요. 2026-10-23 실제 브라우저에서 재현했어요.
-- 수정: 접근 철회·만료·삭제 오류는 workspace·readingSession·큐/장면 등 보호 상태를 지우고 소켓을 정리해 접근 종료 화면만 표시해요. 일시적인 연결 장애와는 구분해요.
-- 상태: 수정 완료. 접근 종료 뒤 내용 제거·늦은 REST/socket 무효화, 일시 장애 fallback 보존. guest 수명 회귀 10개 및 전체 check/test/build PASS. 코드 커밋·재기동 후 B-19·B-37 브라우저 재검증 대기.
-- 완료: B-19·B-37 실제 브라우저 재검증과 관련 회귀·check/test.
+3차 사이클 요청 범위 B-39~B-60은 모두 완료했어요. 아래 보류 항목은 이번 사이클에서 제외한 별도 결정·큰 작업이에요.
+
+4차 사이클 — UI 표준화 (근거: `docs/reports/planner-review-2026-10-23.md` 3·4절, 보고서 5절 1번). 경로 앞 FE/ = `frontend/src/`. 순서: B-61·B-62 병렬 → B-63. 이번 사이클은 **표준 컴포넌트 신설과 시범 적용**까지이고, 화면 전수 치환은 다음 사이클이다. 동작·API·라우트는 바꾸지 않는다.
+
+**상태 2026-10-23: B-61·B-62·B-63 구현 완료(미커밋).** 게이트: `npm run check` PASS, `npm run test` PASS(61 suites / 514 tests + 회귀 스크립트, confirm-dialog·ui-standard 포함). 지휘자 확인: `backend/src/site/admin-ui.spec.ts`가 옛 ConfirmAction 본문을 문자열로 검사해 실패 → ui/confirm-dialog 기준으로 수정. Storybook: 브라우저에서 스토리 46개 전수 렌더 확인(중첩 버튼·오류 화면 0건; "처음부터 열려 있어요(모바일)" 다이얼로그 스토리는 포털 렌더라 root가 비어 보이는 것이 정상). 스토리 본문이 meta `component`로 감싸이는 결함을 발견해 children 스토리 30개에 `asChild`를 붙여 수정. 남은 확인: 체크리스트 삭제 확인창이 편집 Dialog 위에서 포커스·겹침이 정상인지 브라우저 확인, `admin/members/[id]` h1 안 배지가 제목 이름에 섞이는 점(배지를 h1 밖으로), 화면 전수 치환(raw button/select/checkbox/table 교체, `window.confirm` 28곳, 해요체 407줄)은 다음 사이클.
+
+### B-61 [high] ConfirmDialog 승격 + Button `touch` 크기
+- 위치: `FE/lib/components/admin/ConfirmAction.svelte`(bits-ui AlertDialog 직접 사용, admin 6개 화면: inquiries/[id], support, settings, faq, members/[id], productions), `FE/lib/components/ui/button/button.svelte`, `FE/routes/app/p/[pid]/checklist/+page.svelte:70,97`(`window.prompt` 2곳)
+- 결함: 삭제 확인이 화면마다 `window.confirm`(28곳)·`window.prompt`(2곳)·admin 전용 컴포넌트로 흩어져 있고, 사유 입력이 필요한 흐름은 prompt라 모바일에서 투박하고 빈 값/취소 구분이 안 된다. Button `sm`(28px)·`icon`(32px)을 override 없이 쓰는 곳이 101곳이라 모바일 터치 영역이 44px에 못 미친다.
+- 수정: (1) `FE/lib/components/ui/confirm-dialog/`(index.ts + confirm-dialog.svelte)를 신설. 기존 `ConfirmAction`의 `ask(message, heading, acceptLabel): Promise<boolean>` API를 그대로 유지하고, 옵션으로 `ask({ title, description, confirmLabel, destructive?, reason?: { label, required, placeholder } })` 형태를 추가해 Textarea로 사유를 받으면 `Promise<{ confirmed: boolean; reason?: string }>`를 돌려준다(기존 시그니처 호출은 boolean 유지 — 오버로드). 스타일은 `ui/dialog` 규칙(토큰 색, 닫기 라벨 "닫기")을 따른다. `admin/ConfirmAction.svelte`는 새 컴포넌트를 re-export하는 얇은 래퍼로 바꿔 admin 6개 화면의 import가 깨지지 않게 한다. (2) checklist의 `window.prompt` 2곳을 사유 필수 ConfirmDialog로 교체(문구는 기존 그대로 ~해요체, 반려·삭제 동작·API 호출 순서 불변). (3) Button에 `size="touch"`(`h-11 px-4 text-sm`)와 `"icon-touch"`(`size-11`)를 추가. 기존 크기·기본값은 바꾸지 않는다.
+- 완료: svelte-check 통과, admin 6개 화면 import 무변경으로 컴파일, checklist에서 `window.prompt` 0건, `tests/smoke`에 `confirm-dialog-contract.cjs`(ask API·reason 옵션·ConfirmAction re-export·Button touch 크기 존재 확인, 기존 `*-contract.cjs` 방식)를 추가하고 `tests/run-quality.cjs` 목록에 등록.
+
+### B-62 [med] 페이지·상태 공통 컴포넌트 신설과 시범 적용
+- 위치: `FE/lib/components/ui/`(신규), 시범 적용 `FE/routes/app/schedule/+page.svelte:~480`, `FE/routes/app/p/[pid]/manage/settings/+page.svelte:~146`, `FE/routes/app/p/[pid]/manage/casting/+page.svelte:~278`(오류 패널 카드형 3곳), `FE/routes/app/notifications/+page.svelte`와 `FE/routes/admin/members/[id]/+page.svelte`(h1 없음)
+- 결함: 오류 패널이 3가지 모양(카드형·테두리 박스·빨간 한 줄)이고 재시도 문구가 "다시 불러오기/다시 시도/새로고침"으로 제각각, 페이지 제목 크기(`text-xl/2xl/3xl`)·최대 너비가 화면마다 다르며, 상태 배지·빈 상태·폼 필드가 화면마다 직접 마크업이다. 두 화면은 h1이 없다.
+- 수정: 다음 컴포넌트를 `FE/lib/components/ui/<이름>/`(index.ts + .svelte)로 신설. 색은 토큰만 쓰고(`text-destructive`, `bg-muted` 등) 해요체 기본 문구를 둔다. (1) `page-header` — props `title`, `description?`, 우측 `actions` snippet, h1 제목 `text-xl sm:text-2xl`. (2) `page-container` — `size: "narrow"(max-w-xl) | "default"(max-w-5xl) | "wide"(max-w-6xl)`. (3) `error-panel` — `message`, `onRetry?`, 재시도 버튼 문구는 "다시 시도"로 통일, `role="alert"`. (4) `loading-block` — Skeleton 줄 수 `lines`. (5) `empty-state` — `title`, `description?`, `action` snippet(dashed border). (6) `status-badge` — `tone: "neutral"|"success"|"warning"|"danger"|"info"`을 기존 `ui/badge` variant·토큰으로 매핑(직접 `bg-red-500/10` 금지, 필요하면 `app.css`에 `--success`/`--warning` 토큰과 `text-success` 등 유틸 추가, 다크 대응). (7) `form-field` — `label`, `for`(id), `hint?`, `error?`, 컨트롤 snippet(`<Label for>` 연결). 시범 적용은 위 5개 화면에만: 오류 패널 3곳을 `error-panel`로, h1 없는 두 화면에 `page-header`(또는 최소한 sr-only h1) 추가. 나머지 화면 치환은 하지 않는다.
+- 완료: svelte-check 통과, 새 컴포넌트마다 props 타입 명시, 시범 5개 화면에서 동작·문구 의미 불변(재시도 시 같은 로드 함수 호출), `tests/smoke/ui-standard-contract.cjs`(각 컴포넌트 index.ts export 존재, error-panel이 `role="alert"` 포함, status-badge에 raw red/green 팔레트 클래스 없음)를 추가하고 `tests/run-quality.cjs`에 등록.
+
+### B-63 [med] Storybook 도입 (B-61·B-62 뒤)
+- 위치: `frontend/package.json`, `frontend/.storybook/`(신규), 스토리 `FE/lib/components/ui/**/*.stories.svelte`, 루트 `.gitignore`
+- 요구: shadcn-svelte `ui/` 컴포넌트와 B-61·B-62가 만든 표준 컴포넌트를 스토리로 보면서 variant·size·다크·모바일 폭을 확인하고 a11y 점검을 할 수 있게 한다. 근거: `@storybook/sveltekit` 10.6.3은 svelte ^5, vite ^5~^8, vite-plugin-svelte ^2~^7 지원(npm peerDependencies로 확인, 이 프로젝트는 svelte 5.56·vite 7.3·vite-plugin-svelte 6·Node 22).
+- 수정: (1) frontend devDependencies에 `storybook`, `@storybook/sveltekit`, `@storybook/addon-svelte-csf`, `@storybook/addon-a11y`, `@storybook/addon-docs`를 같은 메이저(10.x)로 설치하고 lockfile 갱신(운영 의존성에 넣지 않는다). 설치 전에 `npm view <패키지> peerDependencies`로 프로젝트 버전과 맞는지 다시 확인하고 안 맞으면 멈추고 보고한다. scripts에 `"storybook": "storybook dev -p 6006 --host 127.0.0.1"`, `"build-storybook": "storybook build"` 추가(기존 `dev`·`build`·`check` 불변, `npm run build`가 Storybook 때문에 느려지거나 깨지면 안 된다). (2) `.storybook/main.ts`(framework `@storybook/sveltekit`, stories `../src/**/*.stories.@(svelte|ts)`, addons), `.storybook/preview.ts`(`../src/app.css` import, 배경/다크 전환 툴바 — `<html class="dark">` 토글 데코레이터 또는 `globalTypes`, 모바일 뷰포트 프리셋), 필요하면 `.storybook/preview-head.html`로 Pretendard 폰트. (3) 스토리: `ui/button`(variant×size 전부, touch 포함), `badge`, `input`, `select`, `textarea`, `switch`, `tabs`, `dialog`, `card`, `skeleton`, `table` 와 B-61·B-62의 `confirm-dialog`, `page-header`, `error-panel`, `empty-state`, `status-badge`, `form-field`, `loading-block`. 스토리는 `apiRequest`·소켓·라우트 store에 의존하지 않는다. (4) `.gitignore`에 `storybook-static/`와 `*storybook.log` 추가. (5) `DEVELOPMENT.md`에 "Storybook 실행(`npm --prefix frontend run storybook`)과 새 UI 컴포넌트는 스토리 같이 추가" 절을 짧게 추가.
+- 완료: `npm --prefix frontend run build-storybook`이 성공(경고는 보고), `npm run check`(svelte-check에 스토리 파일 포함) 0 오류, 기존 `npm run build` 영향 없음. 개발 서버 실행 후 브라우저 확인은 지휘자가 한다.
 
 ## 보류 (이번 사이클 제외 — 사용자 결정·큰 작업)
 
@@ -34,8 +51,19 @@
 - B-53~B-57·B-59 일정 충돌/응답·suggest 권한·알림·ICS·입력 제한·화면 접근성/회의 링크/복제/집계·휴지통 장면 제외.
 - root 리뷰 보완: 대본 초기 조회/선택 경합, 대본 인쇄 shell 제거, 같은 공연 충돌을 타 공연으로 표시하지 않도록 수정.
 - 검증 재현성: 전체 gate에서 사용하는 scene-line-draft·timeline-export contract를 gitignore 예외로 포함했어요.
-- 전체 게이트: `npm run check` PASS(svelte-check 0 오류·0 경고), `npm run test` PASS(61 suites / 514 tests + 회귀 스크립트), `npm run build` PASS.
-- 브라우저: 코드 커밋 뒤 검증 예정.
+- B-60 브라우저에서 추가 발견한 게스트 접근 종료 후 내용 잔존 수정, terminal 오류와 일시 장애 구분·늦은 응답 차단, 회귀 10개.
+- 최종 전체 게이트: `npm run check` PASS(svelte-check 0 오류·0 경고), `npm run test` PASS(61 suites / 514 tests + guest 수명 10개 등 회귀 스크립트), `npm run build` PASS.
+- 커밋: `10677ad` 3차 사이클 구현, `17b8a10` 게스트 접근 종료 수정. push·운영 배포 없음.
+
+화면 확인 2026-10-23 — 실제 로컬 앱+사용자가 확인한 분리된 개발 PostgreSQL, Playwright Chrome.
+
+- desktop 20/20 PASS: 큐 이동/삭제/공연 전환(B-01~03), 관리 4화면 A→B 분리·503 재시도(B-10~12), 관리자 조회 실패·삭제 확인(B-06~08), 일정 실패·개인 일정 삭제 확인(B-14~15), 게스트 링크 철회/공연 삭제(B-19·B-37·B-60), 같은 비밀번호 거부(B-21), 대본 검색/내 배역/크기/인쇄(B-51~52), 회의 링크/미정/복제/ICS(B-56~57).
+- B-01 강화 검사: 재생 70초·zoom 100·scrollLeft 120 유지, cue startMs 30000→25000 실제 API 재조회 PASS.
+- mobile viewport 390×844 핵심 4화면 PASS. 실제 mobile 기기 검증은 수행하지 않았어요.
+- MP4: 실제 0~60초 녹화 파일 30,712,730 bytes, H.264 1280×720·AAC, 길이 60.0389초. 브라우저 전체 길이·58초 seek 이후 59초 재생·0/30/59초 배경/자막/장면 제목·무음 아님 확인. 별도 5초 파일에서 영상 440Hz+음원 큐 880Hz 혼합도 확인.
+- 실DB 회귀 4건 PASS: B-46 동시 막6/장면6/가져오기2 순서 유일, B-43 ACTOR/STAFF/GUEST 비공개 주석·snapshot 차단, B-58 시간1250/4250ms 복원, B-39 동시 수락201/400·membership/role 각1개.
+- 전용 SUPER_ADMIN은 BLOCKED·활성 AuthSession 0개, 기존 토큰·재로그인401 확인. 기존 사용자·공연 불변. QA 데이터·미디어는 보존했어요(삭제전용 QA공연은 soft delete, QA링크는 철회).
+- 증거: `artifacts/cycle3/REPORT.md`, 화면/guest/mobile/drag/mp4/mix 결과 JSON, DB 회귀 JSON, 최종 check/test/build 로그. artifacts는 gitignore로 로컬 보관해요.
 
 ### 3차 사이클 완료 카드 설계와 감사 근거
 
@@ -89,6 +117,13 @@
 - 결함: 삭제된 대본의 장면도 새 일정 연결에 허용하고 장면 선택 목록에 반환해요.
 - 수정: 관계 where에 `script: { productionId, deletedAt: null }`을 추가해요. 기존 연결 이력은 유지해요.
 - 완료: 삭제 대본 장면이 목록·새 연결에서 제외되는 spec.
+
+### B-60 [med] 게스트 접근 철회 뒤 이전 공연 내용이 화면에 남음
+- 위치: `FE/routes/(legacy)/r/[token]/+page.svelte` notification.error·disconnect 처리
+- 결함: 연결된 QA 게스트 링크 철회 또는 공연 soft delete 후 오류 메시지만 바뀌고 workspace의 공연·일정·장면 내용이 계속 표시돼요. 2026-10-23 실제 브라우저에서 재현했어요.
+- 수정: 접근 철회·만료·삭제 오류는 workspace·readingSession·큐/장면 등 보호 상태를 지우고 소켓을 정리해 접근 종료 화면만 표시해요. 일시적인 연결 장애와는 구분해요.
+- 상태: 완료(2026-10-23, `17b8a10`). 접근 종료 뒤 내용 제거·늦은 REST/socket 무효화, 일시 장애 fallback 보존. 회귀 10개 및 전체 check/test/build PASS. 실제 링크 철회 193ms·공연 soft delete 141ms 내 접근 종료·내용 제거, REST 410/404 확인.
+- 완료: B-19·B-37 실제 브라우저 재검증과 관련 회귀·check/test.
 
 2026-10-23 1차 사이클 — Sonnet 감사 2 + Sonnet fixer 8묶음, 지휘자 리뷰 후 승인.
 

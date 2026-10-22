@@ -8,16 +8,22 @@
 
 | 항목 | 상태 |
 | --- | --- |
-| 브랜치 | `chore/consolidate-2026-10` (push 안 함) |
-| 1단계 커밋 정리 | 완료 — 기존 7개 영역 커밋 유지 |
-| 이번 세션 수정 | 3차 사이클 B-39~B-60 구현. B-41·B-42 auditor 병렬 재감사, 신규 B-58·B-59 추가 후 수정. 브라우저에서 B-60(게스트 내용 잔존) 추가·수정 |
-| 시작 상태 보존 | B-40 관련 기존 미커밋 구현·문서 변경을 스냅샷 `e7db0dd37deb9cacdfa17f1ff7ece60d5cc3185c`에 보존 |
-| 품질 게이트 | `npm run check` PASS(오류·경고 0), `npm run test` PASS(61 suites / 514 tests + 회귀, 게스트 수명 10개 포함), `npm run build` PASS |
-| 런타임 | 사용자 확인한 개발 DB + 로컬 API `127.0.0.1:3000`, 웹 `127.0.0.1:5179`. 기존 migration 29개 적용 확인, 새 migration·환경 변경 없음 |
-| 브라우저 검증 | desktop 비게스트 18/18, mobile 4/4, MP4 60.0389초 녹화·끝부분 재생·별도 음원 혼합 PASS. B-60 반영 뒤 게스트 2건 재검증 대기 |
-| 테스트 계정 | 사용자 명시 승인한 cycle3 전용 SUPER_ADMIN 1개. 검증 후 BLOCKED 및 세션 폐기 예정. 기존 계정 불변 |
-| 다음 단계 | B-60 커밋(push 안 함) → 재기동 → 게스트 2건 재검증·QA 관리자 비활성화 → 결과 문서 커밋 |
-| 운영 | 배포·운영 DB·R2 CORS 변경 없음. 보류 기능과 결정 사항은 BACKLOG.md 참고 |
+| 브랜치 | `chore/consolidate-2026-10` — 로컬 커밋만, push 안 함 |
+| 3차 사이클 | **완료 (2026-10-23)** — B-41·B-42 auditor 병렬 감사 → B-40 구현 → B-39·B-43~B-59 수정 → 브라우저 발견 B-60 추가·수정 |
+| 구현 커밋 | `10677ad` 3차 사이클·MP4, `17b8a10` 게스트 접근 종료 시 내용 제거. 최종 결과 문서는 별도 docs 커밋 |
+| 시작 상태 보존 | 기존 B-40 미커밋 구현·문서를 스냅샷 `e7db0dd37deb9cacdfa17f1ff7ece60d5cc3185c`에 보존. B-60 전 스냅샷 `f7104b727220b38cb5ccae022ed2f11959a73b6d` |
+| 최종 품질 게이트 | `npm run check` PASS(Svelte 오류·경고 0), `npm run test` PASS(61 suites / 514 tests + guest 수명 10개 등 회귀), `npm run build` PASS |
+| 화면 확인 | desktop 20/20·mobile viewport 390×844 4/4 PASS. 큐 상태·공연 분리·조회 오류 재시도·삭제 확인·대본 검색/인쇄·일정 기능·같은 비밀번호 거부 확인 |
+| 게스트 재검증 | B-60 반영 후 실제 WebSocket 연결 → QA링크 철회 193ms/QA공연 soft delete 141ms 안에 내용 제거·접근 종료, REST 410/404 PASS |
+| 실제 MP4 | 60.0389초, H.264 1280×720·AAC, 30,712,730 bytes. 브라우저 끝부분 seek·재생, 배경·화자·자막·장면 제목·소리 PASS. 별도 영상+음원 큐 혼합5초 PASS |
+| 실DB 회귀 | B-39 동시 수락 1회, B-43 비공개 주석/snapshot 차단, B-46 동시 순서 유일, B-58 시간 복원 저장 후 재조회 PASS |
+| 런타임 | 로컬 API `127.0.0.1:3000`, 웹 `127.0.0.1:5179` 실행 중. 사용자가 확인한 개발 DB, 기존 migration 29개 적용 확인. migration·환경·운영/R2 설정 변경 없음 |
+| 테스트 계정·데이터 | 사용자 승인 전용 SUPER_ADMIN은 BLOCKED·활성 세션 0개·기존 토큰/재로그인401 확인. 기존 계정·공연 불변. 별도 QA 데이터·미디어는 보존(삭제용 QA공연은 soft delete·QA링크는 철회) |
+| 증거 | `artifacts/cycle3/REPORT.md`, `cycle3-export-60s.mp4`, 결과 JSON·캡처·최종 게이트 로그·DB 회귀 JSON (gitignore, 로컬 보관) |
+| 4차 사이클(UI 표준화) | **구현 완료·미커밋 (2026-10-23)** — B-61 `ui/confirm-dialog`(사유 입력 옵션)+Button `touch`/`icon-touch`, B-62 `ui/{page-header,page-container,error-panel,loading-block,empty-state,status-badge,form-field}`+`--success`/`--warning` 토큰, 시범 적용 5화면, B-63 Storybook 10.6.3(`npm --prefix frontend run storybook`, 스토리 46개). 근거: `docs/reports/planner-review-2026-10-23.md`(로컬 보관). 시작 스냅샷 `91f8fe8bf6fee7610584715f437b08d22b4e30ae` |
+| 4차 게이트·확인 | `npm run check` PASS, `npm run test` PASS(61 suites / 514 tests + 회귀 14개). Storybook 46개 렌더 전수 확인. 실제 앱 화면(체크리스트 확인창 겹침 등)과 `npm run build`는 이번에 재확인하지 않음(B-63 fixer가 build PASS 보고) |
+| 다음 작업 | 4차 미커밋 변경 커밋 → 보고서 5절 2번(화면 전수 치환: `window.confirm`/`prompt`, raw select·checkbox·table, 해요체 407줄) → 3번(P0 기능: 일정 수정 UI·출석 응답 마감 `rsvpDueAt`, 스키마 변경은 사용자 승인 필요). BACKLOG.md 보류 항목·4절의 미점검 모듈 감사·큰 파일 분할은 별도 범위 |
+| 검증 경계·운영 메모 | 운영 배포·실물 mobile 기기 검증 없음. 전체 gate의 Nest build가 실행 중 watch의 dist와 충돌할 수 있어 dev 서버를 정상 종료한 뒤 gate를 돌리고 재기동했어요 |
 
 ## 2. 사용량 판단 (Claude Pro 기준, 2026-10-23 측정)
 
