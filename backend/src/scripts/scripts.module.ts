@@ -9,10 +9,13 @@ import { ScriptsController } from "./scripts.controller";
 import { ScriptsService } from "./scripts.service";
 import { CompositionController } from "./composition.controller";
 import { CompositionService } from "./composition.service";
+import { RehearsalController } from "./rehearsal.controller";
+import { RehearsalService } from "./rehearsal.service";
+import { SectionSyncService } from "./section-sync.service";
 
 @Module({
   imports: [PrismaModule, JwtModule.register({}), AssetsModule, NotificationsModule, MailModule],
-  controllers: [ScriptsController, CompositionController],
-  providers: [ScriptsService, CompositionService, RolesGuard]
+  controllers: [ScriptsController, CompositionController, RehearsalController],
+  providers: [ScriptsService, CompositionService, RehearsalService, SectionSyncService, RolesGuard]
 })
 export class ScriptsModule {}

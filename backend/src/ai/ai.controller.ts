@@ -1,4 +1,4 @@
-import { Body, Controller, Param, Post, Res, UploadedFile, UseGuards, UseInterceptors } from "@nestjs/common";
+import { Body, Controller, Get, Param, Post, Res, UploadedFile, UseGuards, UseInterceptors } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
 import type { Response } from "express";
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
@@ -11,7 +11,7 @@ import { RateLimit } from "../common/decorators/rate-limit.decorator";
 import { RolesGuard } from "../common/guards/roles.guard";
 import type { RequestUser } from "../common/types/request-user";
 import { AiService } from "./ai.service";
-import { ApplyCueDraftDto, GenerateCueDraftDto } from "./dto";
+import { ApplyCueDraftDto, GenerateCueDraftDto, MatchMediaDto } from "./dto";
 
 type UploadedScriptFile = { buffer: Buffer; originalname: string; mimetype: string; size: number };
 
@@ -23,6 +23,12 @@ type UploadedScriptFile = { buffer: Buffer; originalname: string; mimetype: stri
 @Controller("productions/:productionId/ai")
 export class AiController {
   constructor(private readonly aiService: AiService) {}
+
+  // 대본 등록 마법사가 열릴 때 AI 모델이 응답하는지 미리 알려 준다(결과는 1분 동안 재사용).
+  @Get("status")
+  status(@Param("productionId") productionId: string, @CurrentUser() user: RequestUser) {
+    return this.aiService.status(productionId, user);
+  }
 
   @Post("cue-draft")
   @UseGuards(RateLimitGuard)
@@ -101,6 +107,21 @@ export class AiController {
     @CurrentUser() user: RequestUser
   ) {
     return this.aiService.extractTextFromUpload(productionId, user, file);
+  }
+
+  // 영상·음원 파일 이름과 장면 제목·내용으로 어느 장면에 쓸지 추천한다(내용은 보지 않는다).
+  @Post("match-media")
+  @UseGuards(RateLimitGuard)
+  @RateLimit({
+    name: "ai.match-media",
+    defaultLimit: 10,
+    defaultWindowMs: 60_000,
+    limitEnv: "RATE_LIMIT_AI_MATCH_LIMIT",
+    windowMsEnv: "RATE_LIMIT_AI_MATCH_WINDOW_MS",
+    keyMode: "user-or-ip"
+  })
+  matchMedia(@Param("productionId") productionId: string, @Body() dto: MatchMediaDto, @CurrentUser() user: RequestUser) {
+    return this.aiService.matchMedia(productionId, dto.fileNames, user);
   }
 
   @Post("cue-draft/apply")

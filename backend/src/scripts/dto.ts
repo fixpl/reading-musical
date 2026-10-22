@@ -2,9 +2,11 @@ import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { AnnotationType, SceneBlockType } from "@prisma/client";
 import { Type } from "class-transformer";
 import {
+  ArrayMaxSize,
   ArrayMinSize,
   IsArray,
   IsBoolean,
+  IsISO8601,
   IsEnum,
   IsIn,
   IsInt,
@@ -85,6 +87,11 @@ export class CreateBlockDto {
 }
 
 export class UpdateBlockDto {
+  @ApiPropertyOptional({ description: "화면에서 읽은 줄의 updatedAt — 동시 편집 충돌 검사" })
+  @IsOptional()
+  @IsISO8601()
+  expectedUpdatedAt?: string;
+
   @ApiPropertyOptional({ enum: SceneBlockType })
   @IsOptional()
   @IsEnum(SceneBlockType)
@@ -123,6 +130,7 @@ export class ReorderBlocksDto {
   @ApiProperty({ type: [String] })
   @IsArray()
   @ArrayMinSize(1)
+  @ArrayMaxSize(5000)
   @IsUUID("4", { each: true })
   blockIds!: string[];
 }
@@ -212,6 +220,7 @@ export class ApplyScriptImportDto {
   @ApiPropertyOptional({ type: [ReviewedImportBlockDto] })
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(5000)
   @ValidateNested({ each: true })
   @Type(() => ReviewedImportBlockDto)
   reviewedBlocks?: ReviewedImportBlockDto[];

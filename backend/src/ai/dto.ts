@@ -1,4 +1,4 @@
-import { IsObject, IsOptional, IsString, MaxLength, MinLength } from "class-validator";
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsObject, IsOptional, IsString, MaxLength, MinLength } from "class-validator";
 
 export class GenerateCueDraftDto {
   @IsString()
@@ -20,4 +20,13 @@ export class ApplyCueDraftDto {
 
   @IsObject({ message: "적용할 초안이 없습니다" })
   draft!: unknown;
+}
+
+export class MatchMediaDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(60)
+  @IsString({ each: true })
+  @MaxLength(200, { each: true })
+  fileNames!: string[];
 }

@@ -22,6 +22,8 @@ import {
   UpdateProductionDto
 } from "./dto";
 import { ProductionsService } from "./productions.service";
+import { AllowDeletedProduction } from "../common/decorators/allow-deleted-production.decorator";
+import { ActiveInvitationProductionGuard, NoRunningReadingGuard } from "./production-availability.guard";
 
 @ApiTags("productions")
 @ApiBearerAuth()
@@ -133,6 +135,7 @@ export class ProductionsController {
   }
 
   @Delete(":id")
+  @UseGuards(NoRunningReadingGuard)
   @PlatformRoles("SUPER_ADMIN", "ORG_ADMIN")
   @ProductionRoles("PRODUCER")
   softDelete(@Param("id") id: string, @CurrentUser() user: RequestUser) {
@@ -140,6 +143,7 @@ export class ProductionsController {
   }
 
   @Post(":id/restore")
+  @AllowDeletedProduction()
   @PlatformRoles("SUPER_ADMIN", "ORG_ADMIN")
   @ProductionRoles("PRODUCER")
   restore(@Param("id") id: string, @CurrentUser() user: RequestUser) {
@@ -186,11 +190,25 @@ export class ProductionsController {
     return this.productionsService.removeMember(id, membershipId, user);
   }
 
+  @Get(":id/invitations")
+  @PlatformRoles("SUPER_ADMIN", "ORG_ADMIN")
+  @ProductionRoles("PRODUCER")
+  listInvitations(@Param("id") id: string) {
+    return this.productionsService.listInvitations(id);
+  }
+
+  @Delete(":id/invitations/:invitationId")
+  @PlatformRoles("SUPER_ADMIN", "ORG_ADMIN")
+  @ProductionRoles("PRODUCER")
+  revokeInvitation(@Param("id") id: string, @Param("invitationId") invitationId: string, @CurrentUser() user: RequestUser) {
+    return this.productionsService.revokeInvitation(id, invitationId, user);
+  }
+
   @Post(":id/invitations")
   @PlatformRoles("SUPER_ADMIN", "ORG_ADMIN")
   @ProductionRoles("PRODUCER")
-  createInvitation(@Param("id") id: string, @Body() dto: CreateInvitationDto) {
-    return this.productionsService.createInvitation(id, dto);
+  createInvitation(@Param("id") id: string, @Body() dto: CreateInvitationDto, @CurrentUser() user: RequestUser) {
+    return this.productionsService.createInvitation(id, dto, user);
   }
 
   @Get(":id/members/:membershipId/staff-assignments")
@@ -227,6 +245,7 @@ export class ProductionsController {
 
 @ApiTags("invitations")
 @Controller("invitations")
+@UseGuards(ActiveInvitationProductionGuard)
 export class InvitationsController {
   constructor(private readonly productionsService: ProductionsService) {}
 

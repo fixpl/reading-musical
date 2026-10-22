@@ -146,7 +146,7 @@ export class ChecklistService {
         eventId: dto.eventId ?? null,
         linkedResourceType: dto.linkedResourceType ?? null,
         linkedResourceId: dto.linkedResourceId?.trim() || null,
-        assignments: { create: membershipIds.map((membershipId) => ({ membershipId })) }
+        assignments: { createMany: { data: membershipIds.map((membershipId) => ({ membershipId })), skipDuplicates: true } }
       },
       include: this.itemInclude()
     });
@@ -244,7 +244,7 @@ export class ChecklistService {
 
     await this.prisma.$transaction([
       this.prisma.checklistAssignment.deleteMany({ where: { itemId } }),
-      ...dto.membershipIds.map((membershipId) => this.prisma.checklistAssignment.create({ data: { itemId, membershipId } }))
+      this.prisma.checklistAssignment.createMany({ data: dto.membershipIds.map((membershipId) => ({ itemId, membershipId })), skipDuplicates: true })
     ]);
 
     const updated = await this.assertItem(productionId, itemId);

@@ -3,7 +3,8 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
-  NotFoundException
+  NotFoundException,
+  Optional
 } from "@nestjs/common";
 import { AnchorStatus, Asset, AssetKind, Prisma, ProductionRole, SceneBlockType } from "@prisma/client";
 import { randomUUID } from "crypto";
@@ -14,6 +15,7 @@ import type { RequestUser } from "../common/types/request-user";
 import { MailService } from "../mail/mail.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import { PrismaService } from "../prisma/prisma.service";
+import { SectionSyncService } from "./section-sync.service";
 import {
   ApplyScriptImportDto,
   CreateActDto,
@@ -140,8 +142,14 @@ export class ScriptsService {
     private readonly prisma: PrismaService,
     private readonly assetsService: AssetsService,
     private readonly notifications: NotificationsService,
-    private readonly mail: MailService
+    private readonly mail: MailService,
+    // 대본 줄을 고치면 같은 글이던 장·막 구간도 따라가게 한다.
+    @Optional() private readonly sectionSync?: SectionSyncService
   ) {}
+
+  private keepSectionsInSync<T>(productionId: string, sceneId: string, work: () => Promise<T>): Promise<T> {
+    return this.sectionSync ? this.sectionSync.keepInSync(productionId, sceneId, work) : work();
+  }
 
   async listScripts(productionId: string, user: RequestUser) {
     await this.assertMembership(productionId, user, VIEW_ROLES);
@@ -284,14 +292,11 @@ export class ScriptsService {
     const scene = await this.assertScene(productionId, sceneId);
     await this.assertCharacterInProduction(productionId, dto.characterId);
 
-    const aggregate = await this.prisma.sceneBlock.aggregate({
-      where: { sceneId },
-      _max: { order: true }
-    });
-    const maxOrder = aggregate._max.order ?? 0;
-    const nextOrder = Math.min(Math.max(dto.order ?? maxOrder + 1, 1), maxOrder + 1);
-
-    return this.prisma.$transaction(async (tx) => {
+    return this.keepSectionsInSync(productionId, scene.id, () => this.prisma.$transaction(async (tx) => {
+      await tx.production.update({ where: { id: productionId }, data: { compositionRevision: { increment: 0 } } });
+      const aggregate = await tx.sceneBlock.aggregate({ where: { sceneId }, _max: { order: true } });
+      const maxOrder = aggregate._max.order ?? 0;
+      const nextOrder = Math.min(Math.max(dto.order ?? maxOrder + 1, 1), maxOrder + 1);
       if (nextOrder <= maxOrder) {
         await tx.sceneBlock.updateMany({
           where: { sceneId, order: { gte: nextOrder } },
@@ -309,25 +314,30 @@ export class ScriptsService {
           text: dto.text.trim()
         }
       });
-    });
+    }));
   }
 
   async updateBlock(productionId: string, blockId: string, dto: UpdateBlockDto, user: RequestUser) {
     await this.assertMembership(productionId, user, EDIT_ROLES);
-    await this.assertBlock(productionId, blockId);
+    const existing = await this.assertBlock(productionId, blockId);
     await this.assertCharacterInProduction(productionId, dto.characterId);
 
-    return this.prisma.sceneBlock.update({
-      where: { id: blockId },
-      data: {
-        type: dto.type,
-        text: dto.text?.trim(),
-        characterId: dto.characterId === undefined ? undefined : dto.characterId || null,
-        cueLabel: dto.cueLabel === undefined ? undefined : dto.cueLabel?.trim() || null,
-        startMs: dto.startMs === undefined ? undefined : dto.startMs,
-        durationMs: dto.durationMs === undefined ? undefined : dto.durationMs
-      }
-    });
+    return this.keepSectionsInSync(productionId, existing.sceneId, () => this.prisma.$transaction(async (tx) => {
+      await tx.production.update({ where: { id: productionId }, data: { compositionRevision: { increment: 0 } } });
+      const updated = await tx.sceneBlock.updateMany({
+        where: { id: blockId, updatedAt: dto.expectedUpdatedAt ? new Date(dto.expectedUpdatedAt) : existing.updatedAt },
+        data: {
+          type: dto.type,
+          text: dto.text?.trim(),
+          characterId: dto.characterId === undefined ? undefined : dto.characterId || null,
+          cueLabel: dto.cueLabel === undefined ? undefined : dto.cueLabel?.trim() || null,
+          startMs: dto.startMs === undefined ? undefined : dto.startMs,
+          durationMs: dto.durationMs === undefined ? undefined : dto.durationMs
+        }
+      });
+      if (updated.count !== 1) throw new ConflictException("다른 사용자가 이 줄을 수정했습니다. 작성 중인 내용을 보관한 뒤 최신 대본을 불러와 다시 적용하세요.");
+      return tx.sceneBlock.findUniqueOrThrow({ where: { id: blockId } });
+    }));
   }
 
   async deleteBlock(productionId: string, blockId: string, force: boolean, user: RequestUser) {
@@ -346,7 +356,8 @@ export class ScriptsService {
       });
     }
 
-    await this.prisma.$transaction(async (tx) => {
+    await this.keepSectionsInSync(productionId, block.sceneId, () => this.prisma.$transaction(async (tx) => {
+      await tx.production.update({ where: { id: productionId }, data: { compositionRevision: { increment: 0 } } });
       await tx.annotation.updateMany({
         where: { anchorBlockId: blockId },
         data: { anchorBlockId: null, anchorStatus: AnchorStatus.BROKEN }
@@ -365,7 +376,7 @@ export class ScriptsService {
       for (const [index, item] of remaining.entries()) {
         await tx.sceneBlock.update({ where: { id: item.id }, data: { order: index + 1 } });
       }
-    });
+    }));
 
     return { deletedId: blockId, impact };
   }
@@ -382,9 +393,14 @@ export class ScriptsService {
       throw new BadRequestException("장면의 모든 블록을 정확히 포함해야 순서를 저장할 수 있어요");
     }
 
-    await this.prisma.$transaction(
-      dto.blockIds.map((id, index) => this.prisma.sceneBlock.update({ where: { id }, data: { order: index + 1 } }))
-    );
+    await this.keepSectionsInSync(productionId, sceneId, () => this.prisma.$transaction(async (tx) => {
+      await tx.production.update({ where: { id: productionId }, data: { compositionRevision: { increment: 0 } } });
+      const current = await tx.sceneBlock.findMany({ where: { sceneId }, select: { id: true } });
+      if (current.length !== dto.blockIds.length || current.some(block => !dto.blockIds.includes(block.id))) {
+        throw new ConflictException("다른 사용자가 줄 구성을 수정했습니다. 최신 대본을 불러와 순서를 다시 정하세요.");
+      }
+      for (const [index, id] of dto.blockIds.entries()) await tx.sceneBlock.update({ where: { id }, data: { order: index + 1 } });
+    }, { timeout: 30000 }));
     return { blockIds: dto.blockIds };
   }
 
@@ -632,48 +648,59 @@ export class ScriptsService {
     }
 
     const result = await this.prisma.$transaction(async (tx) => {
+      // 동시에 두 번 눌러도 한 요청만 DRAFT를 선점하도록 조건부 갱신으로 먼저 확정한다.
+      const claimed = await tx.scriptImport.updateMany({
+        where: { id: importId, scriptId, status: "DRAFT" },
+        data: { status: "APPLIED", appliedAt: new Date() }
+      });
+      if (claimed.count !== 1) {
+        throw new ConflictException("이미 적용된 가져오기예요");
+      }
+
       const created = { actIds: [] as string[], sceneIds: [] as string[], blockIds: [] as string[] };
+      const acts: Prisma.ActCreateManyInput[] = [];
+      const scenes: Prisma.SceneCreateManyInput[] = [];
+      const blocks: Prisma.SceneBlockCreateManyInput[] = [];
       let actOrder = await this.getMaxActOrder(scriptId, tx);
 
       for (const actDraft of parsed.acts) {
-        const act = await tx.act.create({
-          data: {
-            scriptId,
-            order: ++actOrder,
-            title: actDraft.title || `가져온 막 ${actOrder}`
-          }
+        const actId = randomUUID();
+        acts.push({
+          id: actId,
+          scriptId,
+          order: ++actOrder,
+          title: actDraft.title || `가져온 막 ${actOrder}`
         });
-        created.actIds.push(act.id);
+        created.actIds.push(actId);
 
         for (const [sceneIndex, sceneDraft] of actDraft.scenes.entries()) {
-          const scene = await tx.scene.create({
-            data: {
-              actId: act.id,
-              order: sceneIndex + 1,
-              title: sceneDraft.title || `가져온 장 ${sceneIndex + 1}`
-            }
+          const sceneId = randomUUID();
+          scenes.push({
+            id: sceneId,
+            actId,
+            order: sceneIndex + 1,
+            title: sceneDraft.title || `가져온 장 ${sceneIndex + 1}`
           });
-          created.sceneIds.push(scene.id);
+          created.sceneIds.push(sceneId);
 
           for (const [blockIndex, blockDraft] of sceneDraft.blocks.entries()) {
-            const block = await tx.sceneBlock.create({
-              data: {
-                sceneId: scene.id,
-                order: blockIndex + 1,
-                type: blockDraft.type,
-                text: blockDraft.text,
-                cueLabel: blockDraft.speakerName || null
-              }
+            const blockId = randomUUID();
+            blocks.push({
+              id: blockId,
+              sceneId,
+              order: blockIndex + 1,
+              type: blockDraft.type,
+              text: blockDraft.text,
+              cueLabel: blockDraft.speakerName || null
             });
-            created.blockIds.push(block.id);
+            created.blockIds.push(blockId);
           }
         }
       }
 
-      await tx.scriptImport.update({
-        where: { id: importId },
-        data: { status: "APPLIED", appliedAt: new Date() }
-      });
+      if (acts.length) await tx.act.createMany({ data: acts });
+      if (scenes.length) await tx.scene.createMany({ data: scenes });
+      if (blocks.length) await tx.sceneBlock.createMany({ data: blocks });
 
       let versionId: string | null = null;
       if (dto.createVersion ?? true) {
@@ -690,7 +717,7 @@ export class ScriptsService {
       }
 
       return { ...created, versionId };
-    });
+    }, { timeout: 30000 });
 
     if (result.versionId) {
       await this.notifyScriptChange(productionId, scriptId, user.id, "script.version_created", {
@@ -910,7 +937,7 @@ export class ScriptsService {
   private async assertBlock(productionId: string, blockId: string) {
     const block = await this.prisma.sceneBlock.findFirst({
       where: { id: blockId, scene: { act: { script: { productionId } } } },
-      select: { id: true, sceneId: true, order: true }
+      select: { id: true, sceneId: true, order: true, updatedAt: true }
     });
     if (!block) {
       throw new NotFoundException("대본 블록을 찾을 수 없어요");

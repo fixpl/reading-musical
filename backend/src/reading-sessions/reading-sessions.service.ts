@@ -11,6 +11,7 @@ import {
   StaffDiscipline
 } from "@prisma/client";
 import type { RequestUser } from "../common/types/request-user";
+import { NotificationsGateway } from "../notifications/notifications.gateway";
 import { NotificationsService } from "../notifications/notifications.service";
 import { PrismaService } from "../prisma/prisma.service";
 import {
@@ -72,7 +73,8 @@ export class ReadingSessionsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
-    private readonly notifications: NotificationsService
+    private readonly notifications: NotificationsService,
+    private readonly gateway: NotificationsGateway
   ) {}
 
   async listGuestLinks(productionId: string, eventId: string, user: RequestUser) {
@@ -155,6 +157,7 @@ export class ReadingSessionsService {
         afterJson: { revokedAt: revoked.revokedAt?.toISOString() ?? null, label: revoked.label } as Prisma.InputJsonValue
       }
     });
+    this.gateway.disconnectGuestAccess(revoked.id);
     return this.toGuestAccessResponse(revoked);
   }
 
@@ -163,11 +166,11 @@ export class ReadingSessionsService {
       where: { token },
       select: {
         ...this.guestAccessSelect(),
-        production: { select: { id: true, title: true, currentPhase: true, visibility: true } },
+        production: { select: { id: true, title: true, currentPhase: true, visibility: true, deletedAt: true } },
         event: { select: { id: true, title: true, startAt: true, endAt: true } }
       }
     });
-    if (!access) {
+    if (!access || access.production.deletedAt) {
       throw new NotFoundException("게스트 리딩 링크를 찾을 수 없어요");
     }
     if (access.revokedAt) {
@@ -220,7 +223,7 @@ export class ReadingSessionsService {
 
     return {
       guestAccess: this.toGuestAccessResponse(access),
-      production: access.production,
+      production: { id: access.production.id, title: access.production.title, currentPhase: access.production.currentPhase, visibility: access.production.visibility },
       event: { ...event, attendances: [] },
       myMembershipId: null,
       myRoles: [ProductionRole.GUEST],
@@ -427,6 +430,7 @@ export class ReadingSessionsService {
     }
 
     const payload = {
+      ...(dto.payload ?? {}),
       cueNumber: cue.cueNumber,
       cueType: cue.cueType,
       trackStartMs: cue.trackStartMs,
@@ -435,8 +439,7 @@ export class ReadingSessionsService {
       runSheetItemId: dto.runSheetItemId ?? null,
       note: dto.note?.trim() || null,
       clientTimeMs: dto.clientTimeMs ?? null,
-      participantAutoplay: false,
-      ...(dto.payload ?? {})
+      participantAutoplay: false
     } satisfies Prisma.InputJsonObject;
 
     const [log, updated] = await this.prisma.$transaction([

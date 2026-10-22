@@ -18,6 +18,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import type { RequestUser } from "../common/types/request-user";
 import { isProductionAdmin } from "../common/access/is-production-admin";
 import { MailService } from "../mail/mail.service";
+import { NotificationsGateway } from "../notifications/notifications.gateway";
 import { NotificationsService } from "../notifications/notifications.service";
 import {
   AddMembersDto,
@@ -92,7 +93,8 @@ export class ProductionsService {
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
     private readonly mail: MailService,
-    private readonly notifications: NotificationsService
+    private readonly notifications: NotificationsService,
+    private readonly gateway: NotificationsGateway
   ) {}
 
   async listForUser(user: RequestUser) {
@@ -676,6 +678,14 @@ export class ProductionsService {
       beforeJson: { deletedAt: null },
       afterJson: { deletedAt: deleted.deletedAt }
     });
+    // 삭제 커밋 후, 이 공연의 게스트 링크로 붙어 있는 소켓을 끊는다(다음 이벤트 전까지 남지 않게).
+    const guestAccesses = await this.prisma.guestReadingAccess.findMany({
+      where: { productionId },
+      select: { id: true }
+    });
+    for (const access of guestAccesses) {
+      this.gateway.disconnectGuestAccess(access.id);
+    }
     return deleted;
   }
 
@@ -837,7 +847,7 @@ export class ProductionsService {
       }),
       this.prisma.user.findMany({
         where: { id: { in: userIds } },
-        select: { id: true, email: true, name: true }
+        select: { id: true, email: true, name: true, status: true }
       })
     ]);
     if (!production) {
@@ -846,10 +856,21 @@ export class ProductionsService {
     if (users.length !== userIds.length) {
       throw new BadRequestException("존재하지 않는 사용자가 포함되어 있어요");
     }
+    const inactive = users.filter((candidate) => candidate.status !== "ACTIVE");
+    if (inactive.length) {
+      throw new BadRequestException(`비활성·차단 계정은 멤버로 추가할 수 없어요: ${inactive.map((candidate) => candidate.name).join(", ")}`);
+    }
 
     const results = await this.prisma.$transaction(async (tx) => {
       const memberships = [];
       for (const userId of userIds) {
+        const existing = await tx.membership.findUnique({
+          where: { userId_productionId: { userId, productionId } },
+          select: { id: true }
+        });
+        if (existing) {
+          await this.assertProducerRemains(tx, productionId, existing.id, roles);
+        }
         const membership = await tx.membership.upsert({
           where: { userId_productionId: { userId, productionId } },
           update: { primaryRole: dto.primaryRole },
@@ -884,7 +905,7 @@ export class ProductionsService {
       });
 
       return memberships;
-    });
+    }, { timeout: 20000 });
 
     if (dto.sendNotification !== false) {
       const userById = new Map(users.map((matchedUser) => [matchedUser.id, matchedUser]));
@@ -1145,7 +1166,7 @@ export class ProductionsService {
             recipientName: removed.userName,
             roles: removed.roles,
             actorName: user.name,
-            productionsUrl: `${this.appPublicUrl()}/productions`
+            productionsUrl: `${this.appPublicUrl()}/app`
           }),
           metadata: {
             ...payload,
@@ -1168,7 +1189,7 @@ export class ProductionsService {
     };
   }
 
-  async createInvitation(productionId: string, dto: CreateInvitationDto) {
+  async createInvitation(productionId: string, dto: CreateInvitationDto, user?: RequestUser) {
     const production = await this.prisma.production.findUnique({
       where: { id: productionId },
       select: { id: true, title: true }
@@ -1181,6 +1202,14 @@ export class ProductionsService {
     if (!email) {
       throw new BadRequestException("초대 이메일을 입력해 주세요");
     }
+
+    const alreadyMember = await this.prisma.membership.findFirst({ where: { productionId, user: { email } }, select: { id: true } });
+    if (alreadyMember) {
+      throw new BadRequestException("이미 이 공연의 멤버예요. 멤버 목록에서 역할을 바꿔 주세요");
+    }
+
+    // 같은 사람에게 다시 초대하면 이전 초대는 취소한다(유효한 링크는 한 개).
+    await this.prisma.invitation.updateMany({ where: { productionId, email, status: "PENDING" }, data: { status: "REVOKED" } });
 
     const invitation = await this.prisma.invitation.create({
       data: {
@@ -1214,6 +1243,8 @@ export class ProductionsService {
       }
     });
 
+    if (user) await this.prisma.activityLog.create({ data: { productionId, actorId: user.id, action: "production.invitation.create", entity: "Invitation", entityId: invitation.id, afterJson: { email: invitation.email, role: invitation.role } } });
+
     return {
       id: invitation.id,
       email: invitation.email,
@@ -1225,6 +1256,25 @@ export class ProductionsService {
       emailDeliveryStatus: emailDelivery.status,
       production
     };
+  }
+
+  /** 아직 수락·취소·만료되지 않은 초대 목록. */
+  async listInvitations(productionId: string) {
+    const rows = await this.prisma.invitation.findMany({
+      where: { productionId, status: "PENDING", expiresAt: { gt: new Date() } },
+      orderBy: { createdAt: "desc" },
+      take: 100
+    });
+    return rows.map((row) => ({ id: row.id, email: row.email, role: row.role, createdAt: row.createdAt, expiresAt: row.expiresAt, inviteUrl: `${this.appPublicUrl()}/invite/${row.token}` }));
+  }
+
+  async revokeInvitation(productionId: string, invitationId: string, user?: RequestUser) {
+    const invitation = await this.prisma.invitation.findFirst({ where: { id: invitationId, productionId } });
+    if (!invitation) throw new NotFoundException("초대를 찾을 수 없어요");
+    if (invitation.status !== "PENDING") throw new BadRequestException("이미 처리된 초대예요");
+    await this.prisma.invitation.update({ where: { id: invitation.id }, data: { status: "REVOKED" } });
+    if (user) await this.prisma.activityLog.create({ data: { productionId, actorId: user.id, action: "production.invitation.revoke", entity: "Invitation", entityId: invitation.id, afterJson: { email: invitation.email } } });
+    return { id: invitation.id, status: "REVOKED" };
   }
 
   async getInvitation(token: string) {
@@ -1434,7 +1484,7 @@ export class ProductionsService {
     const [scriptBlocks, roles, memberships, musicCues, events] = await Promise.all([
       this.prisma.sceneBlock.findMany({
         where: {
-          scene: { act: { script: { productionId } } },
+          scene: { act: { script: { productionId, deletedAt: null } } },
           OR: [{ text: contains }, { cueLabel: contains }]
         },
         orderBy: { updatedAt: "desc" },

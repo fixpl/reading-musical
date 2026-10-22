@@ -5,11 +5,13 @@ import { MailModule } from "../mail/mail.module";
 import { NotificationsModule } from "../notifications/notifications.module";
 import { InvitationsController, ProductionsController } from "./productions.controller";
 import { ProductionsService } from "./productions.service";
+import { ProductionDeletionImpactController } from "./deletion-impact.controller";
+import { ActiveInvitationProductionGuard, NoRunningReadingGuard } from "./production-availability.guard";
 
 @Module({
   imports: [JwtModule.register({}), MailModule, NotificationsModule],
-  controllers: [ProductionsController, InvitationsController],
-  providers: [ProductionsService, RolesGuard],
+  controllers: [ProductionsController, InvitationsController, ProductionDeletionImpactController],
+  providers: [ProductionsService, RolesGuard, ActiveInvitationProductionGuard, NoRunningReadingGuard],
   exports: [ProductionsService]
 })
 export class ProductionsModule {}

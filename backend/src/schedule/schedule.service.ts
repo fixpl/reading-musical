@@ -303,7 +303,7 @@ export class ScheduleService {
         },
         include: this.eventInclude()
       });
-    });
+    }, { timeout: 20000 });
     if (dto.notifyMembers !== false) {
       await this.createScheduleEventNotifications(updated, user, "updated", true);
     }
@@ -401,7 +401,7 @@ export class ScheduleService {
     await this.assertScenes(productionId, dto.sceneIds);
     await this.prisma.$transaction([
       this.prisma.eventScene.deleteMany({ where: { eventId } }),
-      ...dto.sceneIds.map((sceneId) => this.prisma.eventScene.create({ data: { eventId, sceneId } }))
+      this.prisma.eventScene.createMany({ data: dto.sceneIds.map((sceneId) => ({ eventId, sceneId })), skipDuplicates: true })
     ]);
     return this.assertEvent(productionId, eventId);
   }
@@ -412,7 +412,7 @@ export class ScheduleService {
     await this.assertMusicCues(productionId, dto.musicCueIds);
     await this.prisma.$transaction([
       this.prisma.eventMusicCue.deleteMany({ where: { eventId } }),
-      ...dto.musicCueIds.map((cueId) => this.prisma.eventMusicCue.create({ data: { eventId, cueId } }))
+      this.prisma.eventMusicCue.createMany({ data: dto.musicCueIds.map((cueId) => ({ eventId, cueId })), skipDuplicates: true })
     ]);
     return this.assertEvent(productionId, eventId);
   }
@@ -443,28 +443,31 @@ export class ScheduleService {
     }, eventId);
     this.assertNoConflictsWithoutOverride(conflicts, dto.overrideReason);
 
-    const results = [];
-    for (const entry of entries) {
-      const hasConflict = conflicts.some((conflict) => conflict.membershipId === entry.membershipId);
-      results.push(
-        await this.prisma.attendance.upsert({
-          where: { eventId_membershipId: { eventId, membershipId: entry.membershipId } },
-          update: {
-            status: entry.status ?? dto.status ?? AttendanceStatus.INVITED,
-            forced: hasConflict,
-            forcedReason: hasConflict ? dto.overrideReason?.trim() || null : null
-          },
-          create: {
-            eventId,
-            membershipId: entry.membershipId,
-            status: entry.status ?? dto.status ?? AttendanceStatus.INVITED,
-            forced: hasConflict,
-            forcedReason: hasConflict ? dto.overrideReason?.trim() || null : null
-          },
-          include: this.attendanceInclude()
-        })
-      );
-    }
+    const results = await this.prisma.$transaction(async (tx) => {
+      const saved = [];
+      for (const entry of entries) {
+        const hasConflict = conflicts.some((conflict) => conflict.membershipId === entry.membershipId);
+        saved.push(
+          await tx.attendance.upsert({
+            where: { eventId_membershipId: { eventId, membershipId: entry.membershipId } },
+            update: {
+              status: entry.status ?? dto.status ?? AttendanceStatus.INVITED,
+              forced: hasConflict,
+              forcedReason: hasConflict ? dto.overrideReason?.trim() || null : null
+            },
+            create: {
+              eventId,
+              membershipId: entry.membershipId,
+              status: entry.status ?? dto.status ?? AttendanceStatus.INVITED,
+              forced: hasConflict,
+              forcedReason: hasConflict ? dto.overrideReason?.trim() || null : null
+            },
+            include: this.attendanceInclude()
+          })
+        );
+      }
+      return saved;
+    }, { timeout: 20000 });
     await this.handleForcedAttendances({
       productionId,
       eventId: event.id,
@@ -549,7 +552,7 @@ export class ScheduleService {
   async getMySchedule(user: RequestUser) {
     const [attendances, availabilities] = await Promise.all([
       this.prisma.attendance.findMany({
-        where: { membership: { userId: user.id } },
+        where: { membership: { userId: user.id }, event: { production: { deletedAt: null } } },
         orderBy: { event: { startAt: "asc" } },
         include: {
           event: { include: this.eventInclude() },
@@ -573,7 +576,7 @@ export class ScheduleService {
   async exportMyScheduleIcs(user: RequestUser) {
     const [attendances, personalSchedules] = await Promise.all([
       this.prisma.attendance.findMany({
-        where: { membership: { userId: user.id } },
+        where: { membership: { userId: user.id }, event: { production: { deletedAt: null } } },
         orderBy: { event: { startAt: "asc" } },
         include: {
           event: { include: { production: { select: { id: true, title: true } } } },
@@ -1241,10 +1244,14 @@ export class ScheduleService {
   }
 
   private splitIds(value?: string) {
-    return (value ?? "")
+    const ids = (value ?? "")
       .split(",")
       .map((item) => item.trim())
       .filter(Boolean);
+    if (ids.length > 200) {
+      throw new BadRequestException("한 번에 조회할 수 있는 항목은 최대 200개예요");
+    }
+    return ids;
   }
 
   private async findConflicts(productionId: string, membershipIds: string[], range: TimeRange, ignoreEventId?: string): Promise<ConflictItem[]> {
