@@ -132,7 +132,8 @@
     {:else}
       <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {#each productions as production (production.id)}
-          <a href={`/app/p/${production.id}`} class="group">
+          <div class="flex flex-col gap-2">
+          <a href={`/app/p/${production.id}`} class="group flex-1">
             <Card.Root class="group-hover:border-primary/50 h-full transition-colors">
               <Card.Header>
                 <div class="flex items-start justify-between gap-2">
@@ -159,6 +160,11 @@
               </Card.Content>
             </Card.Root>
           </a>
+          <div class="grid grid-cols-2 gap-2">
+            <Button href={`/app/p/${production.id}/live`} size="sm" class="min-h-11">연습하기</Button>
+            <Button href={`/app/p/${production.id}/script`} size="sm" variant="outline" class="min-h-11">대본 보기</Button>
+          </div>
+          </div>
         {/each}
       </div>
     {/if}

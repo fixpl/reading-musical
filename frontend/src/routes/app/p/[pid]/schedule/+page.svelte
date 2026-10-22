@@ -12,6 +12,7 @@
   import { fetchCurrentUser, isAdminRole, type CurrentUser } from "$lib/api/auth";
   import { getMyProduction, isProductionStaff } from "$lib/api/productions";
   import { EVENT_TYPE_LABELS, formatDateTime } from "$lib/domain/labels";
+  import { groupCalendarDays } from "$lib/domain/schedule-calendar";
   import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import PlusIcon from "@lucide/svelte/icons/plus";
@@ -40,6 +41,8 @@
   let events = $state<WorkspaceEvent[]>([]);
   let title = $state("일정");
   let loading = $state(true);
+  let loadError = $state<string | null>(null);
+  let retryKey = $state(0);
   let responding = $state<string | null>(null);
   let canManage = $state(false);
   let view = $state<"calendar" | "list">("calendar");
@@ -49,6 +52,7 @@
   let addTitle = $state("");
   let addType = $state("REHEARSAL");
   let addDate = $state("");
+  let addEndDate = $state("");
   let addStart = $state("19:00");
   let addEnd = $state("21:00");
   let addLocation = $state("");
@@ -76,6 +80,14 @@
   let calYear = $state(today.getFullYear());
   let calMonth = $state(today.getMonth());
   let selectedKey = $state(dayKey(today));
+  $effect(() => {
+    const key = $page.url.searchParams.get("date");
+    if (!key || !/^\d{4}-\d{2}-\d{2}$/.test(key)) return;
+    const [year, month, day] = key.split("-").map(Number);
+    const date = new Date(year, month - 1, day);
+    if (dayKey(date) !== key) return;
+    calYear = year; calMonth = month - 1; selectedKey = key;
+  });
 
   function dayKey(date: Date) {
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -126,15 +138,7 @@
   const upcoming = $derived(sortedEvents.filter((event) => new Date(event.endAt).getTime() >= Date.now()));
   const past = $derived(sortedEvents.filter((event) => new Date(event.endAt).getTime() < Date.now()).reverse());
 
-  const eventsByDay = $derived.by(() => {
-    const map = new Map<string, WorkspaceEvent[]>();
-    for (const event of sortedEvents) {
-      const key = dayKey(new Date(event.startAt));
-      if (!map.has(key)) map.set(key, []);
-      map.get(key)!.push(event);
-    }
-    return map;
-  });
+  const eventsByDay = $derived(groupCalendarDays(sortedEvents, (event) => event, calYear, calMonth));
 
   const calendarCells = $derived.by(() => {
     const first = new Date(calYear, calMonth, 1);
@@ -168,6 +172,15 @@
     calMonth = next.getMonth();
   }
 
+  const nextEvent = $derived(upcoming.find((event) => dayKey(new Date(event.startAt)) !== selectedKey) ?? null);
+
+  function jumpTo(event: WorkspaceEvent) {
+    const date = new Date(event.startAt);
+    calYear = date.getFullYear();
+    calMonth = date.getMonth();
+    selectedKey = dayKey(date);
+  }
+
   function goToday() {
     calYear = today.getFullYear();
     calMonth = today.getMonth();
@@ -180,6 +193,7 @@
     addType = "REHEARSAL";
     addLocation = "";
     addDate = dateKey ?? selectedKey ?? "";
+    addEndDate = addDate;
     addStart = "19:00";
     addEnd = "21:00";
     addOpen = true;
@@ -193,6 +207,12 @@
   async function createEvent(event: SubmitEvent) {
     event.preventDefault();
     if (!addTitle.trim() || !addDate) return;
+    const startAt = new Date(`${addDate}T${addStart}:00`);
+    const endAt = new Date(`${addEndDate || addDate}T${addEnd}:00`);
+    if (!Number.isFinite(startAt.getTime()) || !Number.isFinite(endAt.getTime()) || endAt <= startAt) {
+      toast.error("종료가 시작보다 빨라요. 날짜와 시간을 확인해 주세요.");
+      return;
+    }
     addSaving = true;
     try {
       await apiRequest(`/productions/${pid}/events`, {
@@ -200,8 +220,8 @@
         body: JSON.stringify({
           title: addTitle.trim(),
           type: addType,
-          startAt: new Date(`${addDate}T${addStart}:00`).toISOString(),
-          endAt: new Date(`${addDate}T${addEnd}:00`).toISOString(),
+          startAt: startAt.toISOString(),
+          endAt: endAt.toISOString(),
           location: addLocation.trim() || undefined,
           overrideReason: conflicts && overrideReason.trim() ? overrideReason.trim() : undefined
         })
@@ -246,28 +266,33 @@
     }
   }
 
-  async function loadPage() {
+  async function loadPage(productionId: string, signal: AbortSignal) {
     try {
       const [user, production, schedule] = await Promise.all([
         fetchCurrentUser(),
-        getMyProduction(pid),
-        apiRequest<{ events: WorkspaceEvent[] }>(`/productions/${pid}/schedule`)
+        getMyProduction(productionId),
+        apiRequest<{ events: WorkspaceEvent[] }>(`/productions/${productionId}/schedule`, { signal })
       ]);
+      if (signal.aborted || productionId !== pid) return;
       me = user;
       if (production) title = production.title;
       canManage = isAdminRole(user?.platformRole) || isProductionStaff(production, user?.platformRole);
       events = schedule.events;
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "일정을 불러오지 못했습니다");
+      if (!signal.aborted && productionId === pid) loadError = error instanceof Error ? error.message : "일정을 불러오지 못했어요";
     } finally {
-      loading = false;
+      if (!signal.aborted && productionId === pid) loading = false;
     }
   }
 
   // pid가 바뀌어도(같은 라우트에서 공연 전환·딥링크) 다시 불러온다 — onMount는 재실행되지 않음.
   $effect(() => {
-    void pid;
-    void loadPage();
+    const productionId = pid;
+    void retryKey;
+    const controller = new AbortController();
+    loading = true; loadError = null; events = []; canManage = false; expanded = new Set();
+    void loadPage(productionId, controller.signal);
+    return () => controller.abort();
   });
 
   async function respond(event: WorkspaceEvent, status: "ACCEPTED" | "DECLINED") {
@@ -412,6 +437,12 @@
 
   {#if loading}
     <Skeleton class="mt-2 h-[480px] w-full rounded-2xl" />
+  {:else if loadError}
+    <div class="bg-card mt-2 flex flex-col items-center gap-3 rounded-2xl p-8 text-center" role="alert">
+      <p class="text-sm font-semibold">일정을 불러오지 못했어요</p>
+      <p class="text-muted-foreground text-xs">{loadError}</p>
+      <Button size="sm" variant="outline" onclick={() => (retryKey += 1)}>다시 시도</Button>
+    </div>
   {:else if view === "calendar"}
     <div class="mt-2 grid gap-4 lg:grid-cols-[minmax(0,1fr)_330px]">
       <!-- 달력 -->
@@ -477,6 +508,11 @@
 
         {#if selectedEvents.length === 0}
           <p class="text-muted-foreground mt-3 text-sm">이 날은 일정이 없습니다.</p>
+          {#if nextEvent}
+            <Button variant="outline" size="sm" class="mt-3 min-h-11 w-full justify-start" onclick={() => jumpTo(nextEvent)}>
+              다음 일정 · {new Date(nextEvent.startAt).getMonth() + 1}월 {new Date(nextEvent.startAt).getDate()}일 {nextEvent.title}
+            </Button>
+          {/if}
         {:else}
           <div class="mt-3 grid gap-2.5">
             {#each selectedEvents as event (event.id)}
@@ -488,7 +524,7 @@
                   <span class="truncate text-sm font-semibold">{event.title}</span>
                 </div>
                 <p class="text-muted-foreground mt-1 text-xs">
-                  {formatDateTime(event.startAt)}
+                  {formatDateTime(event.startAt)} ~ {formatDateTime(event.endAt)}
                   {#if event.location}
                     · {event.location}
                   {/if}
@@ -525,7 +561,7 @@
               <span class="font-semibold">{event.title}</span>
             </div>
             <p class="text-muted-foreground mt-1 text-sm">
-              {formatDateTime(event.startAt)}
+              {formatDateTime(event.startAt)} ~ {formatDateTime(event.endAt)}
               {#if event.location}
                 · {event.location}
               {/if}
@@ -546,7 +582,7 @@
             <Badge variant="outline" class="shrink-0">{EVENT_TYPE_LABELS[event.type] ?? event.type}</Badge>
             <div class="min-w-0 flex-1">
               <p class="truncate text-sm font-medium">{event.title}</p>
-              <p class="text-muted-foreground text-xs">{formatDateTime(event.startAt)}</p>
+              <p class="text-muted-foreground text-xs">{formatDateTime(event.startAt)} ~ {formatDateTime(event.endAt)}</p>
             </div>
             {#if canManage}
               <button
@@ -593,16 +629,20 @@
           </Select.Root>
         </div>
         <div class="grid gap-2">
-          <Label for="evDate">날짜 <span class="text-destructive">*</span></Label>
-          <Input id="evDate" type="date" bind:value={addDate} required oninput={() => clearConflicts()} />
+          <Label for="evDate">시작일 <span class="text-destructive">*</span></Label>
+          <Input id="evDate" type="date" bind:value={addDate} required oninput={(event) => { const value = event.currentTarget.value; if (!addEndDate || addEndDate < value) addEndDate = value; clearConflicts(); }} />
+        </div>
+        <div class="grid gap-2">
+          <Label for="evEndDate">종료일 <span class="text-destructive">*</span></Label>
+          <Input id="evEndDate" type="date" bind:value={addEndDate} min={addDate} required oninput={() => clearConflicts()} />
         </div>
         <div class="grid gap-2">
           <Label for="evStart">시작</Label>
-          <Input id="evStart" type="time" bind:value={addStart} oninput={() => clearConflicts()} />
+          <Input id="evStart" type="time" bind:value={addStart} required oninput={() => clearConflicts()} />
         </div>
         <div class="grid gap-2">
           <Label for="evEnd">종료</Label>
-          <Input id="evEnd" type="time" bind:value={addEnd} oninput={() => clearConflicts()} />
+          <Input id="evEnd" type="time" bind:value={addEnd} required oninput={() => clearConflicts()} />
         </div>
       </div>
       <div class="grid gap-2">

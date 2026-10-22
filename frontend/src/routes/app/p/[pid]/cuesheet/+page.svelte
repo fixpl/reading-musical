@@ -1,6 +1,9 @@
 <script lang="ts">
-    import { goto } from "$app/navigation";
+    import { cuesheetCsv, downloadText } from "$lib/domain/cuesheet-export";
+  import ImportDialog from "$lib/components/app/cuesheet-import-dialog.svelte";
+  import { goto } from "$app/navigation";
   import { page } from "$app/stores";
+  import { tick, untrack } from "svelte";
   import { toast } from "svelte-sonner";
   import * as Dialog from "$lib/components/ui/dialog";
   import * as Select from "$lib/components/ui/select";
@@ -12,6 +15,8 @@
   import { Textarea } from "$lib/components/ui/textarea";
   import { apiRequest, streamNdjson, uploadForm, uploadSignedObject, type StreamEvent } from "$lib/api/client";
   import CueStudio from "$lib/components/app/cue-studio.svelte";
+  import { formatTime, mediaOwner, type CompositionBoard, type CompositionSection } from "$lib/domain/composition";
+  import { cueSheetModel } from "$lib/domain/cue-sheet-model";
   import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import Settings2Icon from "@lucide/svelte/icons/settings-2";
@@ -43,6 +48,7 @@
     order: number;
     startMs?: number | null;
     durationMs?: number | null;
+    updatedAt?: string;
     character: { id: string; name: string } | null;
   };
 
@@ -54,12 +60,12 @@
     content: string;
     note: string | null;
     sceneId: string | null;
-    scene: { id: string; title: string; order: number; act: { id: string; title: string; order: number } } | null;
-    character: { id: string; name: string } | null;
+    character?: { id: string; name: string } | null;
     durationSec: number | null;
     startMs?: number | null;
     asset?: CueAsset | null;
-    author: { id: string; name: string };
+    fromComposition?: boolean;
+    updatedAt?: string;
   };
 
   type CastingRole = { id: string; name: string };
@@ -84,6 +90,7 @@
     cues: Cue[];
     scenes: Scene[];
     viewer: { canManageTracks: boolean; editableTrackIds: string[] };
+    characters?: CastingRole[];
   };
 
   type Person = { id: string; user: { name: string } };
@@ -111,8 +118,40 @@
   let board = $state<Board | null>(null);
   let title = $state("큐시트");
   let loading = $state(true);
+  let loadError = $state("");
+  let compositionSections = $state<CompositionSection[]>([]);
+  let compositionRevision = $state<number | null>(null);
+  // 기본은 타임라인(공연 기획의 핵심 화면). 좁은 화면은 표가 보기 편해 표로 시작하고, 고른 보기는 기억한다.
   let view = $state<"list" | "timeline">("list");
+  const VIEW_KEY = "cuesheet-view";
+  function initialView(): "list" | "timeline" {
+    try {
+      const saved = localStorage.getItem(VIEW_KEY);
+      if (saved === "list" || saved === "timeline") return saved;
+    } catch { /* 저장소를 못 쓰는 환경에서는 기본값 */ }
+    return window.innerWidth >= 1024 ? "timeline" : "list";
+  }
+  function chooseView(next: "list" | "timeline") {
+    view = next;
+    try { localStorage.setItem(VIEW_KEY, next); } catch { /* 무시 */ }
+  }
+  $effect(() => { view = initialView(); });
   let onlyMine = $state(false);
+  let importOpen = $state(false);
+
+  // 큐시트를 엑셀·한글 문서로 가져가 쓸 수 있게 CSV로 내려받는다(현재 보이는 모든 큐).
+  // 현재 큐시트를 종이·PDF로 인쇄한다(표 보기 기준, 앱 메뉴는 빠진다).
+  async function printSheet() {
+    if (view !== "list") chooseView("list");
+    await tick();
+    window.print();
+  }
+  function exportCsv() {
+    if (!board) return;
+    const name = `${(title || "큐시트").replace(/[\\/:*?"<>|]/g, " ").trim()} 큐시트.csv`;
+    downloadText(name, cuesheetCsv(model.cues, model.scenes, board.tracks));
+    toast.success(`큐 ${model.cues.length}개를 ${name}로 내려받았어요.`);
+  }
 
   // 큐 작성·수정 다이얼로그
   let cueOpen = $state(false);
@@ -128,10 +167,17 @@
   let formAssetId = $state("");
   let cueSaving = $state(false);
   let castingRoles = $state<CastingRole[]>([]);
+  const model = $derived(cueSheetModel(compositionSections, board?.scenes ?? [], board?.cues ?? [], board?.characters ?? castingRoles, board?.tracks ?? []));
 
   // 미디어(영상·음원) 라이브러리 + 배경 영상
   let mediaAssets = $state<MediaAsset[]>([]);
   let backgroundVideo = $state<{ url: string; mime: string } | null>(null);
+  // 장·막 구성에서 장면에 연결한 반복 배경 영상 — 타임라인 스테이지에 깔린다.
+  let sceneSectionIds = $state<Record<string, string>>({});
+  let sceneVisuals = $state<Record<string, { url: string; kind: "VIDEO" | "IMAGE"; loop: boolean; sourceStartSec: number; label?: string }>>({});
+  let signedMediaUrls = $state<Record<string, string>>({});
+  // 자료별 서명 시각(ms) — 구성이 바뀌어도 오래된 서명은 다시 받는다. 화면에 쓰지 않아 반응형이 아니다.
+  let signedAt: Record<string, number> = {};
   let mediaUploading = $state(false);
   let backgroundUploading = $state(false);
 
@@ -156,22 +202,6 @@
     return r ? `${m}분 ${r}초` : `${m}분`;
   }
 
-  // AI 초안 다이얼로그
-  let aiOpen = $state(false);
-  let aiStep = $state<"input" | "preview">("input");
-  let aiText = $state("");
-  let aiScriptTitle = $state("");
-  let aiBusy = $state(false);
-  let aiUploading = $state(false);
-  let aiDraft = $state<AiDraft | null>(null);
-  let aiStats = $state<AiStats | null>(null);
-  let aiProgress = $state<{ done: number; total: number } | null>(null);
-  // 단일 조각 분석처럼 진행률 숫자가 없는 대기에도 경과 시간을 보여준다.
-  let aiElapsed = $state(0);
-  // 적용 대상: "new"(새 대본) 또는 기존 스크립트 id
-  let aiTarget = $state("new");
-  let aiScripts = $state<Array<{ id: string; title: string }>>([]);
-
   // 트랙 관리 다이얼로그
   let tracksOpen = $state(false);
   let people = $state<Person[]>([]);
@@ -191,49 +221,118 @@
   const showMineToggle = $derived(canEditSomething && !canManage);
 
   // "내 큐만"은 숨기지 않고 맥락 행을 흐리게 남긴다 — 목업 ②의 표 방식.
-  const mineCount = $derived(board ? board.cues.filter((cue) => editableSet.has(cue.trackId)).length : 0);
+  const mineCount = $derived(model.cues.filter((cue) => editableSet.has(cue.trackId)).length);
 
   const sceneGroups = $derived.by(() => {
     if (!board) return [];
     const groups = new Map<string, { label: string; cues: Cue[] }>();
-    const orderedScenes = [...board.scenes];
+    const orderedScenes = [...model.scenes];
     for (const scene of orderedScenes) {
       groups.set(scene.id, { label: `${scene.act.title} · ${scene.title}`, cues: [] });
     }
     groups.set("__none", { label: "장면 미지정", cues: [] });
-    for (const cue of board.cues) {
+    for (const cue of model.cues) {
       const key = cue.sceneId ?? "__none";
       (groups.get(key) ?? groups.get("__none"))!.cues.push(cue);
     }
     return [...groups.entries()].filter(([, group]) => group.cues.length > 0);
   });
 
+  // 처음 불러오는 중(보여줄 큐시트가 아직 없음)일 때만 스켈레톤 — 수정 뒤 재조회는 화면을 유지한다.
+  const initialLoading = $derived(loading && !board);
+
   // pid가 바뀌어도(공연 전환) 다시 불러온다 — onMount는 재실행되지 않음.
+  // 이전 공연의 데이터가 남아 다른 공연 주소에서 편집되지 않도록 먼저 비운다.
   $effect(() => {
     void pid;
-    void load();
+    untrack(() => {
+      board = null;
+      title = "큐시트";
+      compositionSections = [];
+      compositionRevision = null;
+      castingRoles = [];
+      mediaAssets = [];
+      backgroundVideo = null;
+      sceneSectionIds = {};
+      sceneVisuals = {};
+      signedMediaUrls = {};
+      signedAt = {};
+      loading = true;
+      loadError = "";
+      void load();
+    });
+  });
+
+  // 배경 영상 구성(구간 구조·배경 자료)이 바뀔 때만 달라지는 값 — 큐만 고칠 때는 영상 주소를 다시 받지 않는다.
+  const visualSignature = $derived(JSON.stringify(compositionSections.map(section => [
+    section.id, section.parentId, section.sourceSceneId, section.backgroundMode,
+    section.media.filter(media => media.slot === "BACKGROUND").map(media => [media.assetId, media.asset.kind, media.loop, media.sourceStartMs, media.label])
+  ])));
+
+  // 서명 주소는 10분 뒤 만료되므로 8분마다 다시 받는다(refresh). 구성이 바뀌었을 땐 아직 서명하지 않았거나 7분 넘은 자료만 받는다.
+  async function loadSceneVisuals(id: string, refresh: boolean) {
+    try {
+      const sections = compositionSections;
+      const cached = signedMediaUrls;
+      const picks = sections.flatMap((section) => {
+        const owner = mediaOwner(sections, section, "BACKGROUND");
+        const media = owner?.media.find((item) => item.slot === "BACKGROUND");
+        return media ? [{ sceneId: section.id, media }] : [];
+      });
+      sceneSectionIds = Object.fromEntries(sections.flatMap(section => [[section.id, section.id], ...(section.sourceSceneId ? [[section.sourceSceneId, section.id]] : [])]));
+      const assets = [...new Set(sections.flatMap(section => section.media.filter(media => media.slot === "BACKGROUND").map(media => media.assetId)))];
+      const now = Date.now();
+      const nextSignedAt: Record<string, number> = {};
+      const urls = await Promise.all(assets.map(assetId => refresh || !cached[assetId] || now - (signedAt[assetId] ?? 0) > 7 * 60_000
+        ? apiRequest<{ url: string }>(`/assets/${assetId}/url`).then(result => { nextSignedAt[assetId] = now; return result.url; }).catch(() => cached[assetId] ?? null)
+        : Promise.resolve(cached[assetId])));
+      if (id !== pid) return;
+      signedAt = Object.fromEntries(assets.flatMap(assetId => {
+        const at = nextSignedAt[assetId] ?? signedAt[assetId];
+        return at ? [[assetId, at]] : [];
+      }));
+      signedMediaUrls = Object.fromEntries(assets.flatMap((assetId, index) => urls[index] ? [[assetId, urls[index]!]] : []));
+      sceneVisuals = Object.fromEntries(picks.flatMap(pick => signedMediaUrls[pick.media.assetId]
+        ? [[pick.sceneId, { url: signedMediaUrls[pick.media.assetId], kind: pick.media.asset.kind === "IMAGE" ? "IMAGE" as const : "VIDEO" as const, loop: pick.media.loop, sourceStartSec: pick.media.sourceStartMs / 1000, label: pick.media.label || undefined }]] : []));
+    } catch {
+      if (id === pid) sceneVisuals = {};
+    }
+  }
+  $effect(() => {
+    const id = pid;
+    void visualSignature;
+    untrack(() => void loadSceneVisuals(id, false));
+    const timer = setInterval(() => void loadSceneVisuals(id, true), 8 * 60_000);
+    return () => clearInterval(timer);
   });
 
   async function load() {
     loading = true;
+    loadError = "";
+    const id = pid;
     try {
-      const result = await apiRequest<Board>(`/productions/${pid}/cue-sheet`);
+      const [result, composition] = await Promise.all([
+        apiRequest<Board>(`/productions/${id}/cue-sheet`),
+        apiRequest<CompositionBoard>(`/productions/${id}/composition`)
+      ]);
+      if (id !== pid) return;
       title = result.production.title;
       board = result;
-      castingRoles = await apiRequest<CastingRole[]>(`/productions/${pid}/roles`).catch(() => []);
-      mediaAssets = await apiRequest<MediaAsset[]>(`/assets?productionId=${pid}`).catch(() => []);
-      if (result.production.backgroundAsset) {
-        const signed = await apiRequest<{ url: string; mime: string }>(
-          `/assets/${result.production.backgroundAsset.id}/url`
-        ).catch(() => null);
-        backgroundVideo = signed ? { url: signed.url, mime: signed.mime } : null;
-      } else {
-        backgroundVideo = null;
-      }
+      compositionSections = composition.sections;
+      compositionRevision = composition.revision;
+      const [roles, assets, signed] = await Promise.all([
+        apiRequest<CastingRole[]>(`/productions/${id}/roles`).catch(() => []),
+        apiRequest<MediaAsset[]>(`/assets?productionId=${id}`).catch(() => []),
+        result.production.backgroundAsset ? apiRequest<{ url: string; mime: string }>(`/assets/${result.production.backgroundAsset.id}/url`).catch(() => null) : Promise.resolve(null)
+      ]);
+      if (id !== pid) return;
+      castingRoles = roles;
+      mediaAssets = assets;
+      backgroundVideo = signed ? { url: signed.url, mime: signed.mime } : null;
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "큐시트를 불러오지 못했습니다");
+      if (id === pid) loadError = error instanceof Error ? error.message : "큐시트를 불러오지 못했어요";
     } finally {
-      loading = false;
+      if (id === pid) loading = false;
     }
   }
 
@@ -269,10 +368,10 @@
         method: "PATCH",
         body: JSON.stringify({ assetId: asset.id })
       });
-      toast.success("배경 영상을 등록했습니다. 타임라인 재생이 영상에 맞춰집니다.");
+      toast.success("배경 영상을 등록했어요. 타임라인 재생이 영상에 맞춰져요.");
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "배경 영상을 올리지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "배경 영상을 올리지 못했어요");
     } finally {
       backgroundUploading = false;
     }
@@ -285,10 +384,10 @@
         method: "PATCH",
         body: JSON.stringify({ assetId: null })
       });
-      toast.success("배경 영상을 해제했습니다");
+      toast.success("배경 영상을 해제했어요");
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "해제하지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "해제하지 못했어요");
     } finally {
       backgroundUploading = false;
     }
@@ -304,9 +403,9 @@
       const asset = await uploadMediaFile(file, "CUE_MEDIA");
       mediaAssets = await apiRequest<MediaAsset[]>(`/assets?productionId=${pid}`).catch(() => mediaAssets);
       formAssetId = asset.id;
-      toast.success("파일을 올렸습니다. 이 큐에 연결됩니다.");
+      toast.success("파일을 올렸어요. 이 큐에 연결돼요.");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "파일을 올리지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "파일을 올리지 못했어요");
     } finally {
       mediaUploading = false;
     }
@@ -314,14 +413,16 @@
 
   // 타임라인 대본 레인에서 블록을 끌어 놓았을 때 — 시작/길이(ms)를 저장한다.
   async function studioMoveBlock(blockId: string, startMs: number | null, durationMs: number | null) {
+    const block = board?.scenes.flatMap(scene => scene.blocks ?? []).find(block => block.id === blockId);
+    if (!block) return;
     try {
       await apiRequest(`/productions/${pid}/blocks/${blockId}`, {
         method: "PATCH",
-        body: JSON.stringify({ startMs, durationMs })
+        body: JSON.stringify({ startMs, durationMs, expectedUpdatedAt: block.updatedAt })
       });
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "블록 배치를 저장하지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "블록 배치를 저장하지 못했어요");
     }
   }
 
@@ -338,7 +439,11 @@
     editingCue = null;
     const editable = board?.tracks.filter((track) => editableSet.has(track.id)) ?? [];
     formTrackId = trackId && editableSet.has(trackId) ? trackId : (editable[0]?.id ?? "");
-    formSceneId = sceneId ?? "";
+    formSceneId = compositionSections.find(section => section.id === sceneId)?.sourceSceneId ?? sceneId ?? "";
+    if (sceneId && compositionSections.some(section => section.id === sceneId && !section.sourceSceneId)) {
+      toast.info("이 구간의 글·행동은 장·막 구성에서 편집해 주세요. 새 큐에는 연결할 대본 장면을 선택해 주세요.");
+      formSceneId = "";
+    }
     formCueNumber = "";
     formTrigger = "";
     formContent = "";
@@ -351,13 +456,19 @@
 
   function openScriptScene(sceneId: string | null) {
     if (canManage && sceneId) {
-      void goto(`/app/p/${pid}/manage/script?scene=${sceneId}`);
+      // 대본 편집은 구성 화면의 "줄 편집"으로 합쳐졌다. 장면과 연결된 구간이 있으면 그 구간의 줄 편집을 연다.
+      const sectionId = sceneSectionIds[sceneId];
+      const section = compositionSections.find(section => section.id === sectionId);
+      const tab = section?.sourceSceneId && section.sourceScriptId ? "lines" : "section";
+      void goto(`/app/p/${pid}/composition${sectionId ? `?section=${sectionId}&tab=${tab}` : ""}`);
     } else {
       void goto(`/app/p/${pid}/script${sceneId ? `#scene-${sceneId}` : ""}`);
     }
   }
 
   function openEditCue(cue: Cue) {
+    if (cue.fromComposition) { openScriptScene(cue.sceneId); return; }
+    cue = board?.cues.find(item => item.id === (model.cueSources.get(cue.id)?.id ?? cue.id)) ?? cue;
     if (!editableSet.has(cue.trackId)) return;
     editingCue = cue;
     formTrackId = cue.trackId;
@@ -391,7 +502,7 @@
       if (editingCue) {
         await apiRequest(`/productions/${pid}/cue-sheet/cues/${editingCue.id}`, {
           method: "PATCH",
-          body: JSON.stringify({ ...body, cueNumber: formCueNumber.trim() || undefined })
+          body: JSON.stringify({ ...body, cueNumber: formCueNumber.trim() || undefined, expectedUpdatedAt: editingCue.updatedAt })
         });
       } else {
         await apiRequest(`/productions/${pid}/cue-sheet/tracks/${formTrackId}/cues`, {
@@ -402,7 +513,7 @@
       cueOpen = false;
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "저장하지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "저장하지 못했어요");
     } finally {
       cueSaving = false;
     }
@@ -410,13 +521,14 @@
 
   async function deleteCue() {
     if (!editingCue) return;
+    if (!window.confirm("이 큐를 삭제할까요? 삭제한 큐는 이 화면에서 개별로 되돌릴 수 없어요.")) return;
     cueSaving = true;
     try {
       await apiRequest(`/productions/${pid}/cue-sheet/cues/${editingCue.id}`, { method: "DELETE" });
       cueOpen = false;
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "삭제하지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "삭제하지 못했어요");
     } finally {
       cueSaving = false;
     }
@@ -424,43 +536,56 @@
 
   // 타임라인 큐 상세에서 바로 삭제(소프트) — 되돌리기는 트랙 관리의 큐 전체 되돌리기.
   async function studioDeleteCue(cueId: string) {
+    if (!window.confirm("이 큐를 삭제할까요? 삭제한 큐는 이 화면에서 개별로 되돌릴 수 없어요.")) return;
+    cueId = model.cueSources.get(cueId)?.id ?? cueId;
     try {
       await apiRequest(`/productions/${pid}/cue-sheet/cues/${cueId}`, { method: "DELETE" });
-      toast.success("큐를 삭제했습니다");
+      toast.success("큐를 삭제했어요");
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "삭제하지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "삭제하지 못했어요");
     }
   }
 
   // 타임라인에서 클립 끝을 끌어 큐 길이(초)를 바꾼다.
   async function studioResizeCue(cueId: string, durationSec: number) {
+    cueId = model.cueSources.get(cueId)?.id ?? cueId;
     try {
       await apiRequest(`/productions/${pid}/cue-sheet/cues/${cueId}`, {
         method: "PATCH",
-        body: JSON.stringify({ durationSec })
+        body: JSON.stringify({ durationSec, expectedUpdatedAt: board?.cues.find(cue => cue.id === cueId)?.updatedAt })
       });
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "길이를 바꾸지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "길이를 바꾸지 못했어요");
     }
   }
 
   // 타임라인에서 시간 지정 클립을 끌어 시작 시각(ms)을 바꾼다.
   async function studioMoveCue(cueId: string, startMs: number) {
     try {
+      const source = model.cueSources.get(cueId);
+      const section = compositionSections.find(item => item.id === source?.sectionId);
+      if (section && (startMs < section.timing.startMs || startMs >= section.timing.startMs + section.timing.durationMs)) {
+        throw new Error("큐는 연결된 구간 안에서 이동해 주세요. 구간을 바꾸려면 큐 수정에서 장면을 선택해 주세요.");
+      }
+      startMs = Math.max(0, startMs - (source?.offsetMs ?? 0));
+      cueId = source?.id ?? cueId;
       await apiRequest(`/productions/${pid}/cue-sheet/cues/${cueId}`, {
         method: "PATCH",
-        body: JSON.stringify({ startMs })
+        body: JSON.stringify({ startMs, expectedUpdatedAt: board?.cues.find(cue => cue.id === cueId)?.updatedAt })
       });
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "시작 시각을 바꾸지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "시작 시각을 바꾸지 못했어요");
     }
   }
 
   // 타임라인에서 클립을 끌어 순서(시간 위치)를 바꾼다.
   async function studioReorderCue(cueId: string, sceneId: string | null, orderedTrackCueIds: string[]) {
+    cueId = model.cueSources.get(cueId)?.id ?? cueId;
+    sceneId = compositionSections.find(item => item.id === sceneId)?.sourceSceneId ?? sceneId;
+    orderedTrackCueIds = [...new Set(orderedTrackCueIds.map(id => model.cueSources.get(id)?.id ?? id))];
     try {
       await apiRequest(`/productions/${pid}/cue-sheet/cues/${cueId}/reorder`, {
         method: "PATCH",
@@ -468,7 +593,7 @@
       });
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "순서를 바꾸지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "순서를 바꾸지 못했어요");
     }
   }
 
@@ -476,10 +601,10 @@
     trackSaving = true;
     try {
       await apiRequest(`/productions/${pid}/cue-sheet/tracks/defaults`, { method: "POST" });
-      toast.success("기본 트랙을 만들었습니다");
+      toast.success("기본 트랙을 만들었어요");
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "트랙을 만들지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "트랙을 만들지 못했어요");
     } finally {
       trackSaving = false;
     }
@@ -492,11 +617,11 @@
         method: "POST"
       });
       toast.success(
-        result.imported > 0 ? `음악 큐 ${result.imported}개를 가져왔습니다` : "가져올 새 음악 큐가 없습니다"
+        result.imported > 0 ? `음악 큐 ${result.imported}개를 가져왔어요` : "가져올 새 음악 큐가 없어요"
       );
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "가져오지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "가져오지 못했어요");
     } finally {
       trackSaving = false;
     }
@@ -530,7 +655,7 @@
       newTrackOwner = "";
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "트랙을 추가하지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "트랙을 추가하지 못했어요");
     } finally {
       trackSaving = false;
     }
@@ -544,7 +669,7 @@
       });
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "담당자를 바꾸지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "담당자를 바꾸지 못했어요");
     }
   }
 
@@ -570,10 +695,10 @@
   async function removeTrack(track: Track) {
     try {
       await apiRequest(`/productions/${pid}/cue-sheet/tracks/${track.id}`, { method: "DELETE" });
-      toast.success(`${track.name} 트랙을 삭제했습니다`);
+      toast.success(`${track.name} 트랙을 삭제했어요`);
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "삭제하지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "삭제하지 못했어요");
     }
   }
 
@@ -597,11 +722,11 @@
       });
       await load();
       // 소프트 삭제라 데이터는 남아 있다 — 바로 되돌리기 제공.
-      toast.success(`큐 ${result.removedCues}개를 비웠습니다. 데이터는 보관돼요.`, {
+      toast.success(`큐 ${result.removedCues}개를 비웠어요. 데이터는 보관돼요.`, {
         action: { label: "되돌리기", onClick: () => void restoreCues() }
       });
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "큐시트를 초기화하지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "큐시트를 초기화하지 못했어요");
     } finally {
       resetting = false;
     }
@@ -613,9 +738,9 @@
         method: "POST"
       });
       await load();
-      toast.success(`큐 ${result.restoredCues}개를 되돌렸습니다`);
+      toast.success(`큐 ${result.restoredCues}개를 되돌렸어요`);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "되돌리지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "되돌리지 못했어요");
     }
   }
 
@@ -629,12 +754,12 @@
       );
       await load();
       if (result.created > 0) {
-        toast.success(`대본 지문에서 배우 큐 ${result.created}개를 만들었습니다`);
+        toast.success(`대본 지문에서 배우 큐 ${result.created}개를 만들었어요`);
       } else {
-        toast.info("대본에 배우 큐로 만들 지문이 없습니다");
+        toast.info("대본에 배우 큐로 만들 지문이 없어요");
       }
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "배우 큐를 만들지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "배우 큐를 만들지 못했어요");
     } finally {
       generatingActor = false;
     }
@@ -649,140 +774,20 @@
         { method: "POST" }
       );
       await load();
-      toast.success(`배우 큐 ${result.tagged}개를 인물별로 정리했습니다`, {
+      toast.success(`배우 큐 ${result.tagged}개를 인물별로 정리했어요`, {
         description: result.total > result.tagged ? `${result.total - result.tagged}개는 인물이 특정되지 않아 미지정으로 남았어요.` : undefined
       });
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "자동 태깅에 실패했습니다");
+      toast.error(error instanceof Error ? error.message : "자동 태깅에 실패했어요");
     } finally {
       autotagging = false;
     }
   }
 
-  async function openAi() {
-    aiStep = "input";
-    aiDraft = null;
-    aiStats = null;
-    aiProgress = null;
-    aiTarget = "new";
-    aiOpen = true;
-    try {
-      aiScripts = await apiRequest<Array<{ id: string; title: string }>>(`/productions/${pid}/scripts`);
-    } catch {
-      aiScripts = [];
-    }
-  }
-
-  async function onAiFile(event: Event) {
-    const input = event.currentTarget as HTMLInputElement;
-    const file = input.files?.[0];
-    input.value = "";
-    if (!file) return;
-    aiUploading = true;
-    try {
-      const form = new FormData();
-      form.append("file", file);
-      const result = await uploadForm<{ text: string; filename: string; chars: number }>(
-        `/productions/${pid}/ai/extract`,
-        form
-      );
-      aiText = result.text;
-      if (!aiScriptTitle.trim()) {
-        aiScriptTitle = file.name.replace(/\.[^.]+$/, "");
-      }
-      toast.success(`파일에서 ${result.chars.toLocaleString()}자를 불러왔어요.`);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "파일을 읽지 못했습니다");
-    } finally {
-      aiUploading = false;
-    }
-  }
-
-  async function generateAi() {
-    if (aiText.trim().length < 80) {
-      toast.error("대본 내용을 80자 이상 붙여넣어 주세요");
-      return;
-    }
-    aiBusy = true;
-    aiProgress = null;
-    aiElapsed = 0;
-    const elapsedTimer = setInterval(() => {
-      aiElapsed += 1;
-    }, 1000);
-    let done = false;
-    // 긴 대본은 조각으로 나눠 처리하므로 넉넉히 기다린다. 그래도 안 끝나면 중단.
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 180_000);
-    try {
-      await streamNdjson(
-        `/productions/${pid}/ai/cue-draft/stream`,
-        { text: aiText },
-        (event: StreamEvent) => {
-          if (event.type === "progress") {
-            aiProgress = { done: Number(event.done) || 0, total: Number(event.total) || 1 };
-          } else if (event.type === "result") {
-            aiDraft = event.draft as AiDraft;
-            aiStats = event.stats as AiStats;
-            aiStep = "preview";
-            done = true;
-            if (typeof event.truncatedChunks === "number" && event.truncatedChunks > 0) {
-              toast.warning("대본이 매우 길어 앞부분만 처리했어요. 나머지는 이어서 한 번 더 만들어 주세요.");
-            } else if (typeof event.failedChunks === "number" && event.failedChunks > 0) {
-              toast.warning(`일부 구간(${event.failedChunks}조각)을 읽지 못했어요. 결과를 확인해 주세요.`);
-            }
-          } else if (event.type === "error") {
-            throw new Error(typeof event.message === "string" ? event.message : "초안을 만들지 못했습니다");
-          }
-        },
-        { signal: controller.signal }
-      );
-      if (!done) {
-        toast.error("초안을 만들지 못했습니다. 다시 시도해 주세요.");
-      }
-    } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") {
-        toast.error("시간이 오래 걸려 멈췄어요. 대본을 막 단위로 나눠 다시 시도해 주세요.");
-      } else {
-        toast.error(error instanceof Error ? error.message : "초안을 만들지 못했습니다");
-      }
-    } finally {
-      clearTimeout(timer);
-      clearInterval(elapsedTimer);
-      aiBusy = false;
-      aiProgress = null;
-    }
-  }
-
-  async function applyAi() {
-    if (!aiDraft) return;
-    aiBusy = true;
-    try {
-      const result = await apiRequest<{ scenes: number; cues: number; blocks: number; appended: boolean }>(
-        `/productions/${pid}/ai/cue-draft/apply`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            scriptTitle: aiTarget === "new" ? aiScriptTitle.trim() || undefined : undefined,
-            targetScriptId: aiTarget === "new" ? undefined : aiTarget,
-            draft: aiDraft
-          })
-        }
-      );
-      toast.success(
-        `${result.appended ? "기존 대본에 이어서 " : ""}장면 ${result.scenes}개 · 대사 ${result.blocks}줄 · 큐 ${result.cues}개를 등록했습니다`
-      );
-      aiOpen = false;
-      aiText = "";
-      aiScriptTitle = "";
-      await load();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "적용하지 못했습니다");
-    } finally {
-      aiBusy = false;
-    }
-  }
-
   function onStudioEdit(cueId: string) {
+    const displayed = model.cues.find(cue => cue.id === cueId);
+    if (displayed?.fromComposition) { openScriptScene(displayed.sceneId); return; }
+    cueId = model.cueSources.get(cueId)?.id ?? cueId;
     const cue = board?.cues.find((item) => item.id === cueId);
     if (cue && editableSet.has(cue.trackId)) {
       openEditCue(cue);
@@ -794,7 +799,7 @@
   <title>큐시트 — {title}</title>
 </svelte:head>
 
-<div class="mx-auto w-full {view === 'timeline' ? 'max-w-[1500px]' : 'max-w-xl'}">
+<div class="mx-auto w-full {view === 'timeline' ? 'max-w-[1500px]' : 'max-w-5xl'}">
   <div class="flex flex-wrap items-center gap-1 py-2">
     <Button href={`/app/p/${pid}`} variant="ghost" size="icon" class="-ms-2 size-8" aria-label="공연 홈으로">
       <ChevronLeftIcon />
@@ -807,27 +812,32 @@
       {#if board && board.tracks.length > 0}
         <div class="bg-muted flex rounded-lg p-0.5">
           <Button
-            variant={view === "list" ? "secondary" : "ghost"}
-            size="sm"
-            class="h-7 px-3 text-xs whitespace-nowrap"
-            onclick={() => (view = "list")}
-          >
-            표
-          </Button>
-          <Button
             variant={view === "timeline" ? "secondary" : "ghost"}
             size="sm"
             class="h-7 px-3 text-xs whitespace-nowrap"
-            onclick={() => (view = "timeline")}
+            onclick={() => chooseView("timeline")}
           >
             타임라인
+          </Button>
+          <Button
+            variant={view === "list" ? "secondary" : "ghost"}
+            size="sm"
+            class="h-7 px-3 text-xs whitespace-nowrap"
+            onclick={() => chooseView("list")}
+          >
+            표
           </Button>
         </div>
       {/if}
       {#if canManage}
-        <Button variant="outline" size="sm" class="h-8 whitespace-nowrap" onclick={openAi}>
+        <Button variant="outline" size="sm" class="h-8 whitespace-nowrap" href={`/app/p/${pid}/composition`}>
           <SparklesIcon />
-          AI 초안
+          대본 등록
+        </Button>
+        {#if canManage}<Button variant="outline" size="sm" class="h-8 whitespace-nowrap" onclick={() => (importOpen = true)} title="엑셀·구글시트의 큐시트 표를 가져와요">엑셀에서 가져오기</Button>{/if}
+        <Button variant="outline" size="sm" class="h-8 whitespace-nowrap" disabled={!board?.cues.length} onclick={printSheet} title="인쇄하거나 PDF로 저장해요">인쇄</Button>
+        <Button variant="outline" size="sm" class="h-8 whitespace-nowrap" disabled={!board?.cues.length} onclick={exportCsv} title="엑셀·한글 문서에서 열 수 있는 표(CSV)로 내려받아요">
+          엑셀로 내보내기
         </Button>
         <Button variant="outline" size="sm" class="h-8 whitespace-nowrap" onclick={openTracks}>
           <Settings2Icon />
@@ -837,13 +847,13 @@
           class="border-input hover:bg-accent inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-3 text-sm font-medium whitespace-nowrap transition-colors {backgroundUploading
             ? 'pointer-events-none opacity-50'
             : ''}"
-          title="공연 뒷배경으로 재생할 영상을 올립니다 (mp4·webm·mov, 최대 500MB)"
+          title="공연 뒷배경으로 재생할 영상을 올려요 (MP4, 최대 500MB)"
         >
           <MonitorIcon class="size-4" />
           {backgroundUploading ? "업로드 중…" : board?.production.backgroundAsset ? "배경 영상 교체" : "배경 영상"}
           <input
             type="file"
-            accept="video/mp4,video/webm,video/quicktime"
+            accept="video/mp4,.mp4"
             class="hidden"
             onchange={onPickBackground}
             disabled={backgroundUploading}
@@ -870,6 +880,22 @@
     </div>
   </div>
 
+  {#if board}
+    <div class="text-muted-foreground flex flex-wrap items-center gap-2 text-xs" role="status">
+      <span>{model.composed ? `연습과 같은 최신 공연 구성 · 버전 ${compositionRevision}` : "원본 대본 타임라인"} · 전체 {formatTime(model.totalMs)}</span>
+      <Button variant="ghost" size="sm" class="min-h-11" disabled={loading} onclick={load}>최신 내용 불러오기</Button>
+      {#if canManage && model.composed}<a class="min-h-11 inline-flex items-center underline" href={`/app/p/${pid}/composition`}>구간 시간 편집</a>{/if}
+    </div>
+  {/if}
+  {#if loadError}<p role="alert" class="text-destructive mt-3 text-sm">{loadError} {board ? "현재 표시된 내용은 이전 조회 결과예요." : ""}<Button variant="outline" class="ms-2 min-h-11" onclick={load}>다시 불러오기</Button></p>{/if}
+  {#if !initialLoading && model.unplacedCues.length}
+    <details class="mt-3 rounded-xl border border-amber-400/40 bg-amber-400/5 p-3 text-sm">
+      <summary class="min-h-11 cursor-pointer font-medium">현재 공연 구성에 배치되지 않은 큐 {model.unplacedCues.length}개</summary>
+      <p class="text-muted-foreground mb-2">연결 장면이 없거나 구간 시간 밖에 있는 큐예요. 장면 연결·구간 길이를 확인해 주세요. 현재 타임라인과 내보내기에는 포함되지 않아요.</p>
+      {#each model.unplacedCues as cue (cue.id)}<button type="button" class="block min-h-11 w-full rounded-lg px-2 text-start hover:bg-muted" disabled={!editableSet.has(cue.trackId)} onclick={() => openEditCue(cue)}>{trackName(cue.trackId)} · {cue.cueNumber} · {cue.content}</button>{/each}
+    </details>
+  {/if}
+
   {#if showMineToggle}
     <div class="mt-1 flex gap-1.5">
       <Button
@@ -891,7 +917,7 @@
     </div>
   {/if}
 
-  {#if !loading && castingRoles.length > 0}
+  {#if !initialLoading && castingRoles.length > 0}
     <div class="text-muted-foreground mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
       <span class="font-semibold">출연 {castingRoles.length}</span>
       <span class="text-muted-foreground/50">·</span>
@@ -904,22 +930,24 @@
     </div>
   {/if}
 
-  {#if loading}
+  {#if initialLoading}
     <div class="mt-4 space-y-2">
       {#each Array(5) as _, i (i)}
         <Skeleton class="h-16 w-full rounded-2xl" />
       {/each}
     </div>
+  {:else if !board && loadError}
+    <p class="text-muted-foreground mt-4 text-sm">최신 공연 내용을 확인한 뒤 큐시트를 표시해요.</p>
   {:else if !board || board.tracks.length === 0}
     <div class="bg-card mt-4 rounded-2xl px-6 py-14 text-center">
-      <p class="font-semibold">큐시트가 아직 준비되지 않았습니다</p>
+      <p class="font-semibold">큐시트가 아직 준비되지 않았어요</p>
       <p class="text-muted-foreground mt-1 text-sm">
-        트랙(해설·배우·음악·효과음·영상·조명)을 만들고 각 담당자가 자기 큐를 작성합니다.
+        트랙(해설·배우·음악·효과음·영상·조명)을 만들고 각 담당자가 자기 큐를 작성해요.
       </p>
       {#if canManage}
         <div class="mt-5 flex flex-wrap justify-center gap-2">
           <Button size="sm" onclick={createDefaultTracks} disabled={trackSaving}>기본 트랙 만들기</Button>
-          <Button size="sm" variant="outline" onclick={openAi}>
+          <Button size="sm" variant="outline" href={`/app/p/${pid}/composition`}>
             <SparklesIcon />
             대본으로 초안 만들기
           </Button>
@@ -934,11 +962,15 @@
     </div>
     <div class="mt-4 overflow-x-auto">
       <CueStudio
-        scenes={board.scenes}
+        scenes={model.scenes}
         tracks={board.tracks}
-        cues={board.cues}
+        cues={model.cues}
+        totalMs={model.totalMs}
         editableTrackIds={board.viewer.editableTrackIds}
         background={backgroundVideo}
+        {sceneVisuals}
+        {compositionSections}
+        {signedMediaUrls}
         canEditScript={canManage}
         onEditCue={onStudioEdit}
         onAddCue={canEditSomething ? (trackId, sceneId) => openCreateCue(trackId, sceneId ?? "") : undefined}
@@ -946,23 +978,24 @@
         onResizeCue={canEditSomething ? studioResizeCue : undefined}
         onReorderCue={canEditSomething ? studioReorderCue : undefined}
         onMoveCue={canEditSomething ? studioMoveCue : undefined}
-        onMoveBlock={canManage ? studioMoveBlock : undefined}
+        onMoveBlock={canManage && !model.composed ? studioMoveBlock : undefined}
         onOpenScript={openScriptScene}
       />
     </div>
-  {:else if board.cues.length === 0}
+  {:else if model.cues.length === 0}
     <div class="bg-card mt-4 rounded-2xl px-6 py-14 text-center">
-      <p class="font-semibold">아직 등록된 큐가 없습니다</p>
+      <p class="font-semibold">아직 등록된 큐가 없어요</p>
       <p class="text-muted-foreground mt-1 text-sm">큐 추가 버튼으로 첫 큐를 등록해 보세요.</p>
     </div>
   {:else if onlyMine && mineCount === 0}
     <div class="bg-card mt-4 rounded-2xl px-6 py-14 text-center">
-      <p class="font-semibold">내 담당 큐가 없습니다</p>
+      <p class="font-semibold">내 담당 큐가 없어요</p>
       <p class="text-muted-foreground mt-1 text-sm">담당 트랙에 큐를 추가해 보세요.</p>
     </div>
   {:else}
-    <!-- 표 (데스크톱) -->
-    <div class="bg-card mt-4 hidden overflow-x-auto rounded-2xl border md:block">
+    <!-- 표 (데스크톱) — 인쇄할 때는 이 표만 나온다 -->
+    <div class="print-area bg-card mt-4 hidden overflow-x-auto rounded-2xl border md:block">
+      <p class="print-only mb-2 hidden px-1 text-sm font-semibold">{title} 큐시트 · {new Date().toLocaleDateString("ko-KR")} 출력</p>
       <table class="w-full min-w-[720px] text-sm">
         <thead>
           <tr class="text-muted-foreground/80 border-b text-start text-[11px] font-bold tracking-wider uppercase">
@@ -991,6 +1024,7 @@
               >
                 <td class="px-4 py-2.5 font-mono text-[13px] font-bold whitespace-nowrap tabular-nums" style={`color:${color};`}>
                   {cue.cueNumber}
+                  <span class="text-muted-foreground mt-1 block whitespace-nowrap text-xs font-normal">{formatTime(cue.startMs ?? 0)}</span>
                 </td>
                 <td class="px-3 py-2.5 whitespace-nowrap">
                   <span class="me-1.5 inline-block size-1.5 rounded-full align-[1px]" style={`background:${color};`}></span>
@@ -1014,9 +1048,9 @@
       </table>
       <p class="text-muted-foreground/60 border-t px-4 py-2 text-[11.5px]">
         {#if canEditSomething}
-          {onlyMine ? "흐린 행은 내 큐가 아닌 구간(맥락용)입니다 · " : ""}내 트랙 행만 눌러서 수정할 수 있습니다
+          {onlyMine ? "흐린 행은 내 큐가 아닌 구간(맥락용)이에요 · " : ""}내 트랙 행만 눌러서 수정할 수 있어요
         {:else}
-          큐시트는 읽기 전용입니다.
+          큐시트는 읽기 전용이에요.
         {/if}
       </p>
     </div>
@@ -1039,6 +1073,7 @@
               >
                 <span class="w-10 shrink-0 pt-0.5 font-mono text-sm font-bold tabular-nums" style={`color: ${color};`}>
                   {cue.cueNumber}
+                  <span class="text-muted-foreground mt-1 block whitespace-nowrap text-xs font-normal">{formatTime(cue.startMs ?? 0)}</span>
                 </span>
                 <span class="min-w-0 flex-1">
                   <span class="flex flex-wrap items-center gap-2">
@@ -1074,7 +1109,7 @@
   <Dialog.Content class="max-h-[85dvh] overflow-y-auto sm:max-w-md">
     <Dialog.Header>
       <Dialog.Title>{editingCue ? "큐 수정" : "큐 추가"}</Dialog.Title>
-      <Dialog.Description>계기(트리거)와 실행할 내용을 짧고 분명하게 적습니다.</Dialog.Description>
+      <Dialog.Description>계기(트리거)와 실행할 내용을 짧고 분명하게 적어요.</Dialog.Description>
     </Dialog.Header>
     <form class="grid gap-4" onsubmit={saveCue}>
       <div class="grid gap-2">
@@ -1202,12 +1237,12 @@
             class="border-input hover:bg-accent inline-flex h-9 shrink-0 cursor-pointer items-center rounded-md border px-3 text-xs font-medium whitespace-nowrap transition-colors {mediaUploading
               ? 'pointer-events-none opacity-50'
               : ''}"
-            title="영상(mp4·webm·mov) 또는 음원(mp3·wav·m4a·aac)을 올립니다"
+            title="영상(MP4) 또는 음원(mp3·wav·m4a·aac)을 올려요"
           >
             {mediaUploading ? "업로드 중…" : "파일 올리기"}
             <input
               type="file"
-              accept="video/mp4,video/webm,video/quicktime,audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/aac,audio/x-m4a"
+              accept="video/mp4,.mp4,audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/aac,audio/x-m4a"
               class="hidden"
               onchange={onPickCueMedia}
               disabled={mediaUploading}
@@ -1239,192 +1274,13 @@
   </Dialog.Content>
 </Dialog.Root>
 
-<!-- AI 초안 -->
-<Dialog.Root bind:open={aiOpen}>
-  <Dialog.Content class="max-h-[85dvh] overflow-y-auto sm:max-w-lg">
-    <Dialog.Header>
-      <Dialog.Title>AI 큐시트 초안</Dialog.Title>
-      <Dialog.Description>
-        {aiStep === "input"
-          ? "대본을 붙여넣으면 장면 구조·대사 본문·배역·부서별 큐까지 한 번에 준비해 드립니다. 등록 전에 확인합니다."
-          : "초안을 확인하고 적용하세요. 적용하면 대본과 큐시트에 함께 등록되고, 이후 자유롭게 고칠 수 있습니다."}
-      </Dialog.Description>
-    </Dialog.Header>
-
-    {#if aiStep === "input"}
-      <div class="grid gap-4">
-        <div class="grid gap-2">
-          <Label for="aiTitle">대본 제목</Label>
-          <Input id="aiTitle" bind:value={aiScriptTitle} maxlength={120} placeholder="예: 통합 리허설 대본" />
-        </div>
-        <div class="grid gap-2">
-          <div class="flex items-center justify-between">
-            <Label for="aiText">대본 내용</Label>
-            <label class="text-primary cursor-pointer text-xs font-medium hover:underline">
-              {aiUploading ? "불러오는 중..." : "파일 불러오기 (txt·docx·pdf)"}
-              <input
-                type="file"
-                accept=".txt,.md,.docx,.pdf,text/plain,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                class="hidden"
-                disabled={aiUploading}
-                onchange={onAiFile}
-              />
-            </label>
-          </div>
-          <Textarea
-            id="aiText"
-            bind:value={aiText}
-            class="h-64 resize-none overflow-y-auto font-mono text-xs leading-relaxed"
-            placeholder="대본 전체를 붙여넣어 주세요. 한글 파일이나 워드 문서는 내용을 복사해서 붙여넣으면 됩니다. 길어도 괜찮아요 — 긴 대본은 자동으로 나눠서 처리합니다."
-          />
-          <p class="text-muted-foreground text-xs">
-            {aiText.trim().length.toLocaleString()}자
-            {#if aiText.trim().length > 4500}
-              · 약 {Math.ceil(aiText.trim().length / 4500)}조각으로 나눠 처리해요
-            {/if}
-          </p>
-        </div>
-        {#if aiBusy}
-          <div class="bg-muted/60 grid gap-2 rounded-xl px-4 py-3">
-            <div class="flex items-center gap-3">
-              <span class="border-primary/30 border-t-primary size-4 shrink-0 animate-spin rounded-full border-2"></span>
-              <div class="min-w-0 flex-1">
-                <p class="text-sm font-medium">대본을 읽고 장면·대사·큐로 정리하고 있어요</p>
-                <p class="text-muted-foreground mt-0.5 text-xs">
-                  {#if aiProgress && aiProgress.total > 1}
-                    {aiProgress.done}/{aiProgress.total} 조각 처리했어요
-                  {:else}
-                    대본을 읽고 있어요… {aiElapsed}초
-                  {/if}
-                </p>
-              </div>
-              {#if aiProgress && aiProgress.total > 1}
-                <span class="text-primary text-sm font-semibold tabular-nums">
-                  {Math.round((aiProgress.done / aiProgress.total) * 100)}%
-                </span>
-              {/if}
-            </div>
-            {#if aiProgress && aiProgress.total > 1}
-              <div class="bg-border h-1.5 overflow-hidden rounded-full">
-                <div
-                  class="bg-primary h-full rounded-full transition-all duration-300"
-                  style={`width: ${Math.round((aiProgress.done / aiProgress.total) * 100)}%`}
-                ></div>
-              </div>
-            {:else}
-              <div class="bg-border h-1.5 overflow-hidden rounded-full">
-                <div class="bg-primary h-full w-1/3 animate-pulse rounded-full"></div>
-              </div>
-            {/if}
-          </div>
-        {/if}
-        <Dialog.Footer class="gap-2">
-          <Button type="button" variant="ghost" onclick={() => (aiOpen = false)} disabled={aiBusy}>취소</Button>
-          <Button type="button" onclick={generateAi} disabled={aiBusy || aiText.trim().length < 80}>
-            {aiBusy ? "분석 중..." : "초안 만들기"}
-          </Button>
-        </Dialog.Footer>
-      </div>
-    {:else if aiDraft}
-      <div class="grid gap-4">
-        {#if aiStats}
-          <div class="flex flex-wrap gap-1.5">
-            <Badge variant="secondary">막 {aiStats.acts}</Badge>
-            <Badge variant="secondary">장면 {aiStats.scenes}</Badge>
-            <Badge variant="secondary">대사 {aiStats.lines}줄</Badge>
-            <Badge variant="secondary">큐 {aiStats.cues}</Badge>
-            {#each Object.entries(aiStats.cuesByTrack) as [track, count] (track)}
-              <Badge variant="outline">{track} {count}</Badge>
-            {/each}
-          </div>
-        {/if}
-        <div class="border-border/60 grid max-h-80 gap-4 overflow-y-auto rounded-xl border p-4">
-          {#each aiDraft.acts as act, actIndex (actIndex)}
-            <div class="grid gap-3">
-              <p class="text-muted-foreground text-xs font-bold tracking-wide uppercase">{act.title}</p>
-              {#each act.scenes as scene, sceneIndex (sceneIndex)}
-                <div>
-                  <p class="text-sm font-semibold">
-                    {scene.title}
-                    {#if scene.lines?.length}
-                      <span class="text-muted-foreground ms-1 text-xs font-normal">대사 {scene.lines.length}줄</span>
-                    {/if}
-                  </p>
-                  {#if scene.summary}
-                    <p class="text-muted-foreground mt-0.5 text-xs">{scene.summary}</p>
-                  {/if}
-                  {#if scene.cues.length > 0}
-                    <ul class="mt-1.5 grid gap-1">
-                      {#each scene.cues as cue, cueIndex (cueIndex)}
-                        <li class="flex items-start gap-2 text-xs">
-                          <Badge variant="outline" class="shrink-0 px-1.5 py-0 text-[11px]">{cue.track}</Badge>
-                          <span class="min-w-0">
-                            <span class="font-medium">
-                              {#if cue.character}<span class="text-primary">[{cue.character}]</span> {/if}{cue.content}
-                            </span>
-                            {#if cue.seconds}
-                              <span class="text-muted-foreground font-mono"> {cue.seconds}초</span>
-                            {/if}
-                            {#if cue.trigger}
-                              <span class="text-muted-foreground"> — {cue.trigger}</span>
-                            {/if}
-                          </span>
-                        </li>
-                      {/each}
-                    </ul>
-                  {/if}
-                </div>
-              {/each}
-            </div>
-          {/each}
-        </div>
-
-        <div class="grid gap-2">
-          <Label>어디에 등록할까요?</Label>
-          <label class="border-border/60 has-[:checked]:border-primary has-[:checked]:bg-primary/5 flex cursor-pointer items-start gap-2.5 rounded-xl border px-3.5 py-2.5">
-            <input type="radio" name="aiTarget" value="new" bind:group={aiTarget} class="accent-primary mt-0.5 size-4" />
-            <span class="min-w-0">
-              <span class="block text-sm font-medium">새 대본으로 등록</span>
-              <span class="text-muted-foreground block text-xs">새 대본과 큐시트를 만들어요.</span>
-            </span>
-          </label>
-          {#if aiTarget === "new"}
-            <Input bind:value={aiScriptTitle} maxlength={120} placeholder="새 대본 제목 (예: 통합 리허설 대본)" class="ms-6" />
-          {/if}
-          {#each aiScripts as script (script.id)}
-            <label class="border-border/60 has-[:checked]:border-primary has-[:checked]:bg-primary/5 flex cursor-pointer items-start gap-2.5 rounded-xl border px-3.5 py-2.5">
-              <input type="radio" name="aiTarget" value={script.id} bind:group={aiTarget} class="accent-primary mt-0.5 size-4" />
-              <span class="min-w-0">
-                <span class="block text-sm font-medium">기존 대본에 이어붙이기</span>
-                <span class="text-muted-foreground block truncate text-xs">{script.title} — 이 대본 뒤에 장면·큐를 추가</span>
-              </span>
-            </label>
-          {/each}
-        </div>
-
-        <Dialog.Footer class="gap-2 sm:justify-between">
-          <Button type="button" variant="ghost" onclick={() => (aiStep = "input")} disabled={aiBusy}>
-            다시 만들기
-          </Button>
-          <div class="flex gap-2">
-            <Button type="button" variant="ghost" onclick={() => (aiOpen = false)} disabled={aiBusy}>취소</Button>
-            <Button type="button" onclick={applyAi} disabled={aiBusy}>
-              {aiBusy ? "적용 중..." : "큐시트에 적용"}
-            </Button>
-          </div>
-        </Dialog.Footer>
-      </div>
-    {/if}
-  </Dialog.Content>
-</Dialog.Root>
-
 <!-- 트랙 관리 -->
 <Dialog.Root bind:open={tracksOpen}>
   <Dialog.Content class="max-h-[85dvh] overflow-y-auto sm:max-w-md">
     <Dialog.Header>
       <Dialog.Title>트랙 관리</Dialog.Title>
       <Dialog.Description>
-        트랙은 부서나 사람 단위입니다. 담당자를 지정하면 그 사람이 직접 큐를 작성합니다.
+        트랙은 부서나 사람 단위예요. 담당자를 지정하면 그 사람이 직접 큐를 작성해요.
       </Dialog.Description>
     </Dialog.Header>
 
@@ -1473,7 +1329,7 @@
         </select>
       </div>
       <p class="text-muted-foreground/70 text-xs">
-        담당자를 고르면 그 사람 이름의 전용 트랙(타임라인 레인)이 생기고, 본인이 직접 큐를 씁니다.
+        담당자를 고르면 그 사람 이름의 전용 트랙(타임라인 레인)이 생기고, 본인이 직접 큐를 써요.
       </p>
       <div class="flex items-center justify-between gap-2">
         <Button
@@ -1493,7 +1349,7 @@
       <div class="border-border/60 grid gap-2 rounded-xl border border-dashed p-3">
         <div>
           <p class="text-sm font-semibold">배우 큐 정리</p>
-          <p class="text-muted-foreground text-xs">대본 지문(무대 동작)으로 배우 큐를 만들고, 배우 큐를 내용 속 배역 이름으로 자동 태깅해 인물별 줄(▸)로 갈라 봅니다.</p>
+          <p class="text-muted-foreground text-xs">대본 지문(무대 동작)으로 배우 큐를 만들고, 배우 큐를 내용 속 배역 이름으로 자동 태깅해 인물별 줄(▸)로 갈라 봐요.</p>
         </div>
         <div class="flex flex-wrap gap-2">
           <Button
@@ -1522,7 +1378,7 @@
       <div class="border-destructive/20 grid gap-2 rounded-xl border border-dashed p-3">
         <div>
           <p class="text-sm font-semibold">큐시트 초기화</p>
-          <p class="text-muted-foreground text-xs">잘못 등록한 큐를 한 번에 비웁니다. 트랙·담당자는 그대로 남고, 데이터는 보관돼 바로 되돌릴 수 있어요.</p>
+          <p class="text-muted-foreground text-xs">잘못 등록한 큐를 한 번에 비워요. 트랙·담당자는 그대로 남고, 데이터는 보관돼 바로 되돌릴 수 있어요.</p>
         </div>
         <Button
           type="button"
@@ -1538,3 +1394,18 @@
     {/if}
   </Dialog.Content>
 </Dialog.Root>
+
+{#if importOpen}
+  <ImportDialog {pid} onClose={() => (importOpen = false)} onDone={load} />
+{/if}
+
+<style>
+  @media print {
+    :global(body *) { visibility: hidden !important; }
+    :global(.print-area), :global(.print-area *) { visibility: visible !important; }
+    :global(.print-area) { position: absolute; inset: 0 0 auto 0; display: block !important; border: 0 !important; overflow: visible !important; background: white !important; color: black !important; }
+    :global(.print-area .print-only) { display: block !important; }
+    :global(.print-area table) { min-width: 0 !important; font-size: 11px; }
+    :global(.print-area tr) { break-inside: avoid; }
+  }
+</style>

@@ -1,6 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
-  import { page } from "$app/stores";
+    import { page } from "$app/stores";
   import { toast } from "svelte-sonner";
   import * as Card from "$lib/components/ui/card";
   import * as Select from "$lib/components/ui/select";
@@ -9,7 +8,7 @@
   import { Input } from "$lib/components/ui/input";
   import { Label } from "$lib/components/ui/label";
   import { Skeleton } from "$lib/components/ui/skeleton";
-  import { apiRequest } from "$lib/api/client";
+  import { ApiError, apiRequest } from "$lib/api/client";
   import { PHASE_LABELS, VISIBILITY_LABELS } from "$lib/domain/labels";
 
   type Production = {
@@ -38,27 +37,49 @@
   let endDate = $state("");
   let currentPhase = $state("PLANNING");
 
-  onMount(load);
+  let loadError = $state(false);
+  // 공연이 바뀌면 이전 공연의 값이 남지 않도록 pid마다 다시 불러온다.
+  $effect(() => {
+    const id = pid;
+    production = null;
+    canManage = false;
+    loadError = false;
+    title = "";
+    venue = "";
+    synopsis = "";
+    startDate = "";
+    endDate = "";
+    currentPhase = "PLANNING";
+    void load(id);
+  });
 
-  async function load() {
+  async function load(id: string) {
     loading = true;
+    loadError = false;
     try {
       const [prod, board] = await Promise.all([
-        apiRequest<Production>(`/productions/${pid}`),
-        apiRequest<{ viewer: { canManageTracks: boolean } }>(`/productions/${pid}/cue-sheet`).catch(() => ({ viewer: { canManageTracks: false } }))
+        apiRequest<Production>(`/productions/${id}`),
+        apiRequest<{ viewer: { canManageTracks: boolean } }>(`/productions/${id}/cue-sheet`).catch((error: unknown) => {
+          // 403만 "권한 없음"으로 보고, 그 외 오류는 다시 시도할 수 있게 던진다.
+          if (error instanceof ApiError && error.status === 403) return { viewer: { canManageTracks: false } };
+          throw error;
+        })
       ]);
+      if (id !== pid) return;
       canManage = board.viewer.canManageTracks;
       production = prod;
-      title = production.title;
-      venue = production.venue ?? "";
-      synopsis = production.synopsis ?? "";
-      startDate = production.startDate ? production.startDate.slice(0, 10) : "";
-      endDate = production.endDate ? production.endDate.slice(0, 10) : "";
-      currentPhase = production.currentPhase;
+      title = prod.title;
+      venue = prod.venue ?? "";
+      synopsis = prod.synopsis ?? "";
+      startDate = prod.startDate ? prod.startDate.slice(0, 10) : "";
+      endDate = prod.endDate ? prod.endDate.slice(0, 10) : "";
+      currentPhase = prod.currentPhase;
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "공연 정보를 불러오지 못했습니다");
+      if (id !== pid) return;
+      loadError = true;
+      toast.error(error instanceof Error ? error.message : "공연 정보를 불러오지 못했어요");
     } finally {
-      loading = false;
+      if (id === pid) loading = false;
     }
   }
 
@@ -77,10 +98,10 @@
           currentPhase
         })
       });
-      toast.success("공연 정보를 저장했습니다");
-      await load();
+      toast.success("공연 정보를 저장했어요");
+      await load(pid);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "저장하지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "저장하지 못했어요");
     } finally {
       saving = false;
     }
@@ -93,10 +114,10 @@
         method: "PATCH",
         body: JSON.stringify({ visibility: next })
       });
-      toast.success(next === "PUBLISHED" ? "공연을 공개했습니다. 참여자에게 보입니다." : "공연을 비공개로 돌렸습니다.");
-      await load();
+      toast.success(next === "PUBLISHED" ? "공연을 공개했어요. 참여자에게 보여요." : "공연을 비공개로 돌렸어요.");
+      await load(pid);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "변경하지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "변경하지 못했어요");
     } finally {
       saving = false;
     }
@@ -115,10 +136,16 @@
 
   {#if loading}
     <Skeleton class="mt-2 h-96 w-full rounded-2xl" />
+  {:else if loadError}
+    <section class="bg-card mt-2 rounded-2xl border p-8 text-center" role="alert">
+      <h2 class="font-semibold">공연 정보를 불러오지 못했어요</h2>
+      <p class="text-muted-foreground mt-2 text-sm">잠시 후 다시 시도해 주세요.</p>
+      <Button class="mt-4" variant="outline" onclick={() => load(pid)}>다시 시도</Button>
+    </section>
   {:else if !canManage}
     <section class="bg-card mt-2 rounded-2xl border p-8 text-center" role="alert">
       <h2 class="font-semibold">이 화면을 관리할 권한이 없어요</h2>
-      <p class="text-muted-foreground mt-2 text-sm">공연 설정은 제작진만 편집할 수 있습니다.</p>
+      <p class="text-muted-foreground mt-2 text-sm">공연 설정은 제작진만 편집할 수 있어요.</p>
     </section>
   {:else if production}
     <Card.Root class="mt-2">
@@ -176,7 +203,7 @@
             </Badge>
           </p>
           <p class="text-muted-foreground mt-0.5 text-sm">
-            공개하면 배정된 참여자의 "내 공연" 목록에 나타납니다.
+            공개하면 배정된 참여자의 "내 공연" 목록에 나타나요.
           </p>
         </div>
         {#if production.visibility === "PUBLISHED"}

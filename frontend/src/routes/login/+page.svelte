@@ -1,5 +1,7 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
+  import { page } from "$app/stores";
+  import { safeLoginReturn } from "$lib/domain/login-return";
   import { onMount } from "svelte";
   import { Button } from "$lib/components/ui/button";
   import { Input } from "$lib/components/ui/input";
@@ -13,15 +15,18 @@
   let errorMessage = $state("");
   let submitting = $state(false);
   let inviteToken = $state("");
+  let returnTo = $state<string | null>(null);
 
   onMount(() => {
     const params = new URLSearchParams(window.location.search);
     inviteToken = params.get("invite") ?? "";
+    returnTo = safeLoginReturn(params.get("next"));
     email = params.get("email") ?? email;
   });
 
   async function handleSubmit(event: SubmitEvent) {
     event.preventDefault();
+    if (submitting) return;
     errorMessage = "";
     submitting = true;
 
@@ -37,7 +42,7 @@
       }
 
       const me = await fetchCurrentUser({ fresh: true });
-      await goto(homePathFor(me?.platformRole));
+      await goto((!inviteToken && returnTo) || homePathFor(me?.platformRole));
     } catch (error) {
       errorMessage = error instanceof Error ? error.message : "로그인하지 못했습니다";
     } finally {
@@ -47,7 +52,7 @@
 </script>
 
 <svelte:head>
-  <title>로그인 — 아트브릿지</title>
+  <title>로그인 — {$page.data.site?.info.siteName || "아트브릿지"}</title>
 </svelte:head>
 
 <AuthShell>

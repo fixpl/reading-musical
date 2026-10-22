@@ -199,7 +199,10 @@
   const nextRunSheetItem = $derived(resolveNextRunSheetItem());
   const remainingItemCount = $derived(selectedRunSheet?.items.filter((item) => !item.completedAt).length ?? 0);
 
+  let disposed = false;
+
   onMount(() => {
+    disposed = false;
     void loadWorkspace();
     void connectReadingSocket();
     const timer = window.setInterval(() => {
@@ -208,6 +211,7 @@
       }
     }, 15000);
     return () => {
+      disposed = true;
       window.clearInterval(timer);
       disconnectReadingSocket();
     };
@@ -223,6 +227,7 @@
       realtimeStatus = "idle";
       realtimeMessage = "게스트 리딩 실시간 연결 중";
       const { io } = (await import("socket.io-client")) as SocketModule;
+      if (disposed) return;
       const socket = io(getWsBaseUrl(), {
         auth: { guestReadingToken: token },
         transports: ["websocket"],

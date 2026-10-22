@@ -6,7 +6,9 @@
   import { Skeleton } from "$lib/components/ui/skeleton";
   import { apiRequest } from "$lib/api/client";
   import { fetchCurrentUser } from "$lib/api/auth";
-  import { getMyProduction, type MyProduction } from "$lib/api/productions";
+  import { getMyProduction, isProductionStaff, type MyProduction } from "$lib/api/productions";
+  import { groupCalendarDays } from "$lib/domain/schedule-calendar";
+  import { formatTimelineTime } from "$lib/domain/performance-timeline";
   import {
     EVENT_TYPE_LABELS,
     PHASE_LABELS,
@@ -53,7 +55,7 @@
     endDate: string | null;
   };
 
-  const CATEGORY_LABELS: Record<string, string> = { NOTICE: "공지", QUESTION: "질문", MATERIAL: "자료" };
+  const CATEGORY_LABELS: Record<string, string> = { NOTICE: "공지", QUESTION: "대화", MATERIAL: "자료" };
 
   const pid = $derived($page.params.pid ?? "");
 
@@ -66,6 +68,9 @@
   let myAttendanceStatus = $state<string | null>(null);
   let loading = $state(true);
   let responding = $state(false);
+  let canManage = $state(false);
+  let resume = $state<{ source: string; positionMs: number; completedKeys: string[]; updatedAt: string } | null>(null);
+  const resumeLink = $derived(resume ? `/app/p/${pid}/live?${new URLSearchParams({ source: resume.source, at: String(resume.positionMs) })}` : `/app/p/${pid}/live`);
 
   let loadRevision = 0;
   async function loadPage() {
@@ -73,25 +78,30 @@
     const productionId = pid;
     loading = true;
     production = null; detail = null; events = []; posts = []; people = []; nextEvent = null; myAttendanceStatus = null;
+    canManage = false; resume = null;
     try {
       const [me, found] = await Promise.all([fetchCurrentUser(), getMyProduction(pid)]);
       if (revision !== loadRevision || productionId !== pid) return;
       production = found;
+      canManage = isProductionStaff(found, me?.platformRole);
 
-      const [detailResult, schedule, board, peopleResult] = await Promise.allSettled([
+      const [detailResult, schedule, board, peopleResult, records] = await Promise.allSettled([
         apiRequest<ProductionDetail>(`/productions/${pid}`),
         apiRequest<{ events: WorkspaceEvent[] }>(`/productions/${pid}/schedule`),
-        apiRequest<{ items: Post[] }>(`/productions/${pid}/board`),
-        apiRequest<{ people: Person[] }>(`/productions/${pid}/people`)
+        apiRequest<{ items: Post[] }>(`/productions/${pid}/board?visibility=TEAM&limit=4`),
+        apiRequest<{ people: Person[] }>(`/productions/${pid}/people`),
+        apiRequest<Array<{ source: string; positionMs: number; completedKeys: string[]; updatedAt: string }>>(`/productions/${pid}/rehearsal/me`)
       ]);
       if (revision !== loadRevision || productionId !== pid) return;
       if (detailResult.status === "fulfilled") detail = detailResult.value;
       if (board.status === "fulfilled") posts = board.value.items.slice(0, 4);
       if (peopleResult.status === "fulfilled") people = peopleResult.value.people;
+      if (records.status === "fulfilled") resume = [...records.value].filter((row) => row.positionMs > 0).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0] ?? null;
       if (schedule.status === "fulfilled") {
         events = schedule.value.events;
         const upcoming = [...events]
           .filter((event) => new Date(event.endAt).getTime() >= Date.now())
+          .filter((event) => canManage || event.attendances.some((attendance) => attendance.membership.user?.id === me?.id))
           .sort((a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime());
         nextEvent = upcoming[0] ?? null;
         if (nextEvent && me) {
@@ -137,12 +147,7 @@
     `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 
   const eventDays = $derived.by(() => {
-    const map = new Map<string, number>();
-    for (const event of events) {
-      const key = dayKey(new Date(event.startAt));
-      map.set(key, (map.get(key) ?? 0) + 1);
-    }
-    return map;
+    return new Map([...groupCalendarDays(events, (event) => event, calYear, calMonth)].map(([key, rows]) => [key, rows.length]));
   });
 
   const calendarCells = $derived.by(() => {
@@ -173,8 +178,7 @@
 
   const monthEventCount = $derived(
     events.filter((event) => {
-      const date = new Date(event.startAt);
-      return date.getFullYear() === calYear && date.getMonth() === calMonth;
+      return Date.parse(event.startAt) < new Date(calYear, calMonth + 1, 1).getTime() && Date.parse(event.endAt) > new Date(calYear, calMonth, 1).getTime();
     }).length
   );
 
@@ -211,6 +215,7 @@
 {:else}
   <div class="mx-auto w-full max-w-5xl">
     <div class="py-2">
+      <p class="text-primary mb-2 text-xs font-semibold">{canManage ? '공연 제작 워크스페이스' : '우리 공연 · 내 작업'}</p>
       <div class="flex flex-wrap items-center gap-2">
         <h1 class="text-2xl font-bold tracking-tight">{production.title}</h1>
         <Badge variant="secondary">{PHASE_LABELS[production.currentPhase] ?? production.currentPhase}</Badge>
@@ -230,20 +235,32 @@
     </div>
 
     <nav aria-label="공연 빠른 작업" class="my-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-      <Button href={`/app/p/${pid}/live`} class="min-h-12">개인 연습 시작</Button>
+      <Button href={resumeLink} class="min-h-12">{resume ? `${formatTimelineTime(resume.positionMs)}부터 이어서` : '개인 연습 시작'}</Button>
       <Button href={`/app/p/${pid}/script`} variant="outline" class="min-h-12">대본 확인</Button>
       <Button href={`/app/p/${pid}/schedule`} variant="outline" class="min-h-12">공유 일정</Button>
-      <Button href={`/app/p/${pid}/cuesheet`} variant="outline" class="min-h-12">큐시트 · 제작</Button>
+      <Button href={`/app/p/${pid}/${canManage ? 'composition' : 'board'}`} variant="outline" class="min-h-12">{canManage ? '공연 구성 · 편집' : '팀 대화 · 메모'}</Button>
+      <!-- 역할별 바로가기: 스태프는 담당 큐를 보는 큐시트, 제작진은 영상 연결·멤버 관리까지 한 번에. -->
+      {#if canManage || production?.myMembership?.primaryRole === 'STAFF'}
+        <Button href={`/app/p/${pid}/cuesheet`} variant="outline" class="min-h-12">{canManage ? '큐시트 제작' : '내 담당 큐 · 큐시트'}</Button>
+      {/if}
+      {#if canManage || production?.myMembership?.primaryRole === 'STAFF'}
+        <Button href={`/app/p/${pid}/checklist`} variant="outline" class="min-h-12">준비 체크리스트</Button>
+      {/if}
+      {#if canManage}
+        <Button href={`/app/p/${pid}/composition?tab=videos`} variant="outline" class="min-h-12">영상 연결</Button>
+        <Button href={`/app/p/${pid}/manage/members`} variant="outline" class="min-h-12">멤버 관리·초대</Button>
+        <Button href={`/app/p/${pid}/board`} variant="outline" class="min-h-12">팀 대화 · 공지</Button>
+      {/if}
     </nav>
     <div class="mt-2 grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
       <!-- 왼쪽: 다음 일정 + 공지·소통 -->
       <div class="grid content-start gap-4">
         {#if nextEvent}
           <div class="bg-card rounded-2xl p-5">
-            <p class="text-primary text-xs font-semibold">다음 일정</p>
+            <p class="text-primary text-xs font-semibold">{Date.parse(nextEvent.startAt) <= Date.now() ? '진행 중인 일정' : canManage ? '다음 공연 일정' : '다음 내 일정'}</p>
             <p class="mt-1.5 text-lg font-semibold">{nextEvent.title}</p>
             <p class="text-muted-foreground mt-0.5 text-sm">
-              {formatDateTime(nextEvent.startAt)}
+              {formatDateTime(nextEvent.startAt)} ~ {formatDateTime(nextEvent.endAt)}
               {#if nextEvent.location}
                 · {nextEvent.location}
               {/if}
@@ -263,16 +280,17 @@
                 </Button>
               {/if}
             </div>
+            <a href={`/app/p/${pid}/board?channel=REHEARSAL`} class="text-primary mt-3 inline-flex min-h-11 items-center text-sm font-medium">연습 채널에서 준비 사항 나누기 →</a>
           </div>
         {/if}
 
         <div class="bg-card rounded-2xl p-5">
           <div class="flex items-center justify-between">
-            <p class="font-semibold">공지 · 소통</p>
-            <a href={`/app/p/${pid}/board`} class="text-muted-foreground hover:text-foreground text-xs">전체 보기</a>
+            <p class="font-semibold">팀의 최신 소식</p>
+            <a href={`/app/p/${pid}/board`} class="text-primary flex min-h-11 items-center text-xs font-medium">커뮤니티 열기</a>
           </div>
           {#if posts.length === 0}
-            <p class="text-muted-foreground mt-3 text-sm">아직 글이 없습니다. 공지나 질문을 올려보세요.</p>
+            <p class="text-muted-foreground mt-3 text-sm">팀의 소식과 연습 의견을 커뮤니티에서 나눠보세요.</p>
           {:else}
             <div class="mt-2 grid">
               {#each posts as post (post.id)}
@@ -303,10 +321,10 @@
           <div class="flex items-center justify-between">
             <p class="font-semibold">{calYear}년 {calMonth + 1}월</p>
             <div class="flex items-center gap-1">
-              <Button variant="ghost" size="icon" class="size-7" onclick={() => moveMonth(-1)} aria-label="이전 달">
+              <Button variant="ghost" size="icon" class="size-11" onclick={() => moveMonth(-1)} aria-label="이전 달">
                 <ChevronLeftIcon class="size-4" />
               </Button>
-              <Button variant="ghost" size="icon" class="size-7" onclick={() => moveMonth(1)} aria-label="다음 달">
+              <Button variant="ghost" size="icon" class="size-11" onclick={() => moveMonth(1)} aria-label="다음 달">
                 <ChevronRightIcon class="size-4" />
               </Button>
             </div>
@@ -319,7 +337,8 @@
           <div class="grid grid-cols-7">
             {#each calendarCells as cell (cell.key)}
               <a
-                href={cell.eventCount > 0 ? `/app/p/${pid}/schedule` : undefined}
+                href={cell.eventCount > 0 ? `/app/p/${pid}/schedule?date=${cell.key}` : undefined}
+                aria-label={`${cell.key}${cell.isToday ? ' 오늘' : ''} · 일정 ${cell.eventCount}개`}
                 class="flex aspect-square flex-col items-center justify-center gap-0.5 rounded-lg text-xs
                   {cell.inMonth ? '' : 'text-muted-foreground/40'}
                   {cell.isToday ? 'bg-primary/10 text-primary font-bold' : ''}

@@ -68,10 +68,12 @@
   const selectedActor = $derived(actorMembers.find((member) => member.id === selectedMembershipId) ?? null);
 
   async function load() {
+    const id = pid;
     const [roleList, memberList] = await Promise.all([
-      apiRequest<Role[]>(`/productions/${pid}/roles`),
-      apiRequest<Membership[]>(`/productions/${pid}/members`)
+      apiRequest<Role[]>(`/productions/${id}/roles`),
+      apiRequest<Membership[]>(`/productions/${id}/members`)
     ]);
+    if (id !== pid) return;
     roles = roleList;
     members = memberList;
   }
@@ -85,7 +87,7 @@
       newRoleName = "";
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "배역을 추가하지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "배역을 추가하지 못했어요");
     } finally {
       saving = false;
     }
@@ -110,10 +112,10 @@
     saving = true;
     try {
       await apiRequest(`/productions/${pid}/roles/${role.id}`, { method: "DELETE" });
-      toast.success(`${role.name} 배역을 삭제했습니다`);
+      toast.success(`${role.name} 배역을 삭제했어요`);
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "삭제하지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "삭제하지 못했어요");
     } finally {
       saving = false;
     }
@@ -133,11 +135,11 @@
         method: "POST",
         body: JSON.stringify({ targetRoleId: mergeTargetId })
       });
-      toast.success(`${mergeSource.name} → ${target?.name ?? "대상"} 배역으로 합쳤습니다`);
+      toast.success(`${mergeSource.name} → ${target?.name ?? "대상"} 배역으로 합쳤어요`);
       mergeSource = null;
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "합치지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "합치지 못했어요");
     } finally {
       merging = false;
     }
@@ -146,7 +148,7 @@
   async function assignSelectedTo(role: Role) {
     if (!selectedMembershipId) return;
     if (role.assignments.some((a) => a.membership.id === selectedMembershipId)) {
-      toast.info("이미 이 배역에 배정된 배우입니다");
+      toast.info("이미 이 배역에 배정된 배우예요");
       return;
     }
     saving = true;
@@ -158,7 +160,7 @@
       selectedMembershipId = null;
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "배정하지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "배정하지 못했어요");
     } finally {
       saving = false;
     }
@@ -170,7 +172,7 @@
       await apiRequest(`/productions/${pid}/roles/${role.id}/assignments/${assignment.id}`, { method: "DELETE" });
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "해제하지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "해제하지 못했어요");
     } finally {
       saving = false;
     }
@@ -187,17 +189,20 @@
       candidates = [];
       return;
     }
+    const id = pid;
     searching = true;
     try {
-      const params = new URLSearchParams({ productionId: pid, q, profileType: "ACTOR", take: "8" });
+      const params = new URLSearchParams({ productionId: id, q, profileType: "ACTOR", take: "8" });
       const result = await apiRequest<{ users: Candidate[] } | Candidate[]>(`/users/search?${params.toString()}`);
+      if (id !== pid) return;
       const list = Array.isArray(result) ? result : (result.users ?? []);
       const memberIds = new Set(members.map((m) => m.user.id));
       candidates = list.filter((c) => !memberIds.has(c.id));
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "검색하지 못했습니다");
+      if (id !== pid) return;
+      toast.error(error instanceof Error ? error.message : "검색하지 못했어요");
     } finally {
-      searching = false;
+      if (id === pid) searching = false;
     }
   }
 
@@ -209,36 +214,53 @@
         method: "POST",
         body: JSON.stringify({ userIds: [candidate.id], roles: ["ACTOR"], primaryRole: "ACTOR" })
       });
-      toast.success(`${candidate.name}님을 배우로 추가했습니다. 배역을 눌러 배정하세요.`);
+      toast.success(`${candidate.name}님을 배우로 추가했어요. 배역을 눌러 배정해 주세요.`);
       query = "";
       candidates = [];
       await load();
       const added = members.find((m) => m.user.id === candidate.id);
       if (added) selectedMembershipId = added.id;
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "추가하지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "추가하지 못했어요");
     } finally {
       saving = false;
     }
   }
 
   $effect(() => {
-    void pid;
+    const id = pid;
+    // 공연이 바뀌면 이전 공연의 배역·멤버·선택 상태가 남지 않도록 모두 비운다.
+    roles = [];
+    members = [];
+    selectedMembershipId = null;
+    newRoleName = "";
+    query = "";
+    candidates = [];
+    searching = false;
+    mergeSource = null;
+    mergeTargetId = "";
+    confirmingRoleId = null;
+    clearTimeout(confirmTimer);
+    if (searchTimer) clearTimeout(searchTimer);
     loading = true;
     forbidden = false;
     (async () => {
       try {
         await load();
       } catch (error) {
+        if (id !== pid) return;
         if (error instanceof ApiError && error.status === 403) {
           forbidden = true;
         } else {
-          toast.error(error instanceof Error ? error.message : "캐스팅 정보를 불러오지 못했습니다");
+          toast.error(error instanceof Error ? error.message : "캐스팅 정보를 불러오지 못했어요");
         }
       } finally {
-        loading = false;
+        if (id === pid) loading = false;
       }
     })();
+    return () => {
+      if (searchTimer) clearTimeout(searchTimer);
+    };
   });
 </script>
 
@@ -249,18 +271,18 @@
 <div class="mx-auto w-full max-w-5xl">
   <div class="py-2">
     <h1 class="text-xl font-bold tracking-tight">캐스팅</h1>
-    <p class="text-muted-foreground text-sm">배우를 고른 뒤 배역을 눌러 배정합니다. 한 배역에 여러 명도 됩니다. 배역은 대본의 화자로도 쓰입니다.</p>
+    <p class="text-muted-foreground text-sm">배우를 고른 뒤 배역을 눌러 배정해요. 한 배역에 여러 명도 돼요. 배역은 대본의 화자로도 쓰여요.</p>
   </div>
 
   {#if forbidden}
     <section class="bg-card mt-2 rounded-2xl border p-8 text-center" role="alert">
       <h2 class="font-semibold">이 화면을 관리할 권한이 없어요</h2>
-      <p class="text-muted-foreground mt-2 text-sm">캐스팅은 제작진만 편집할 수 있습니다.</p>
+      <p class="text-muted-foreground mt-2 text-sm">캐스팅은 제작진만 편집할 수 있어요.</p>
     </section>
   {:else if !loading && looksDuplicated}
     <div class="border-border/60 bg-muted/40 text-muted-foreground mt-1 flex items-start gap-2 rounded-xl border px-4 py-2.5 text-sm">
       <GitMergeIcon class="text-foreground mt-0.5 size-4 shrink-0" />
-      <span>같은 인물이 여러 배역으로 나뉘어 있을 수 있어요. 배역 카드의 <b class="text-foreground">합치기</b>로 하나로 모으면 배정·대본·큐가 함께 옮겨집니다.</span>
+      <span>같은 인물이 여러 배역으로 나뉘어 있을 수 있어요. 배역 카드의 <b class="text-foreground">합치기</b>로 하나로 모으면 배정·대본·큐가 함께 옮겨져요.</span>
     </div>
   {/if}
 
@@ -271,7 +293,7 @@
       <!-- 배우 풀 -->
       <div class="bg-card h-fit rounded-2xl p-4">
         <p class="font-semibold">배역 없는 배우 <span class="text-muted-foreground/70 text-sm">{poolActors.length}</span></p>
-        <p class="text-muted-foreground mt-0.5 text-xs">배우를 누르면 선택돼요. 오른쪽 배역을 눌러 배정하세요.</p>
+        <p class="text-muted-foreground mt-0.5 text-xs">배우를 누르면 선택돼요. 오른쪽 배역을 눌러 배정해 주세요.</p>
 
         <div class="mt-3 grid gap-1.5">
           {#each poolActors as member (member.id)}
@@ -290,7 +312,7 @@
             </button>
           {/each}
           {#if poolActors.length === 0}
-            <p class="text-muted-foreground px-1 py-3 text-sm">배역 없는 배우가 없습니다.</p>
+            <p class="text-muted-foreground px-1 py-3 text-sm">배역 없는 배우가 없어요.</p>
           {/if}
         </div>
 
@@ -319,7 +341,7 @@
               {/each}
             </div>
           {:else if query.trim().length >= 2}
-            <p class="text-muted-foreground mt-2 text-xs">검색 결과가 없습니다.</p>
+            <p class="text-muted-foreground mt-2 text-xs">검색 결과가 없어요.</p>
           {/if}
         </div>
       </div>
@@ -328,7 +350,7 @@
       <div class="grid gap-2">
         {#if selectedActor}
           <div class="border-primary/30 bg-primary/5 text-primary flex items-center gap-2 rounded-xl border px-4 py-2 text-sm">
-            <span class="font-semibold">{selectedActor.user.name}</span> 선택됨 — 배정할 배역을 누르세요.
+            <span class="font-semibold">{selectedActor.user.name}</span> 선택됨 — 배정할 배역을 눌러 주세요.
             <button type="button" class="ms-auto text-xs underline-offset-2 hover:underline" onclick={() => (selectedMembershipId = null)}>
               선택 해제
             </button>
@@ -380,7 +402,7 @@
                 </Badge>
               {/each}
               {#if role.assignments.length === 0 && !selectedActor}
-                <span class="text-muted-foreground text-xs">아직 배정된 배우가 없습니다.</span>
+                <span class="text-muted-foreground text-xs">아직 배정된 배우가 없어요.</span>
               {/if}
               {#if selectedActor}
                 <Button
@@ -408,7 +430,7 @@
 
         {#if roles.length === 0}
           <p class="text-muted-foreground px-2 text-sm">
-            아직 배역이 없습니다. 배역을 만들면 배우를 배정하고 대본 편집에서 화자로 선택할 수 있습니다.
+            아직 배역이 없어요. 배역을 만들면 배우를 배정하고 대본 편집에서 화자로 선택할 수 있어요.
           </p>
         {/if}
       </div>

@@ -1,15 +1,16 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
   import type { Snippet } from "svelte";
+  import BrandMark from "$lib/components/ui/brand-mark.svelte";
 
   let { children }: { children: Snippet } = $props();
 
-  // 서비스가 하는 일 — 타이핑되는 문장들
+  // 배우·스태프·연출가에게 와닿는 문장들(타이핑)
   const PHRASES = [
-    "대본을 붙여넣으면 장면과 큐가 정리됩니다.",
-    "배우는 내 대사만, 조명은 내 큐만 봅니다.",
-    "리허설은 타임라인을 재생하며 맞춥니다.",
-    "출석 응답과 공지가 공연 안에서 끝납니다."
+    "가입하면 맞는 공연에 연결해 드려요.",
+    "공연 여러 개에 함께 참여할 수 있어요.",
+    "공연 안에서 미리 연습해 보세요.",
+    "일정과 메모도 공연 안에서 주고받아요."
   ];
 
   let typed = $state("");
@@ -59,7 +60,7 @@
   <!-- 왼쪽: 폼 -->
   <div class="flex flex-col p-6 sm:p-10">
     <a href="/" class="flex items-center gap-2.5 font-semibold">
-      <span class="bg-primary text-primary-foreground flex size-8 items-center justify-center rounded-lg">아</span>
+      <BrandMark size={32} />
       아트브릿지
     </a>
     <div class="flex flex-1 items-center justify-center py-10">
@@ -67,7 +68,12 @@
         {@render children()}
       </div>
     </div>
-    <p class="text-muted-foreground/60 text-center text-xs">리딩뮤지컬 제작·진행 플랫폼</p>
+    <ul class="text-muted-foreground mx-auto mb-3 grid max-w-sm gap-1.5 text-center text-xs lg:hidden">
+      <li>가입하면 맞는 공연에 연결해 드려요</li>
+      <li>여러 공연에 함께 참여할 수 있어요</li>
+      <li>공연 안에서 연습하고 일정·메모를 주고받아요</li>
+    </ul>
+    <p class="text-muted-foreground/60 text-center text-xs">리딩뮤지컬 공연 참여 플랫폼</p>
   </div>
 
   <!-- 오른쪽: 타이포그래픽 서비스 소개 -->
@@ -77,7 +83,7 @@
       radial-gradient(ellipse 70% 55% at 75% 10%, color-mix(in oklab, var(--primary) 16%, transparent), transparent 65%),
       linear-gradient(165deg, color-mix(in oklab, var(--primary) 7%, var(--background)), var(--background) 55%);"
   >
-    <p class="text-primary text-sm font-bold tracking-[0.18em] uppercase">아트브릿지가 하는 일</p>
+    <p class="text-primary text-sm font-bold tracking-[0.18em] uppercase">배우 · 스태프 · 연출가를 위한</p>
 
     <!-- 타이핑 타이포그래피 -->
     <div class="min-h-[9.5rem] xl:min-h-[11rem]">
@@ -89,18 +95,18 @@
     <div class="text-muted-foreground grid max-w-md gap-4 text-[17px] leading-relaxed">
       <p>
         <span class="text-primary me-3 font-mono text-sm font-bold">01</span>
-        관리자는 공연을 만들고 대본을 등록합니다.
+        가입하고 프로필과 가능한 일정을 적으면,
       </p>
       <p>
         <span class="text-primary me-3 font-mono text-sm font-bold">02</span>
-        배우·스태프는 본인 공연에서 담당 큐와 일정만 정리합니다.
+        운영팀이 맞는 공연에 배정합니다(여러 공연도 가능).
       </p>
       <p>
         <span class="text-primary me-3 font-mono text-sm font-bold">03</span>
-        공연 당일엔 큐시트를 슬라이드처럼 재생하며 진행합니다.
+        공연 안에서 연습하고, 일정에 답하고, 메모를 나눕니다.
       </p>
     </div>
 
-    <p class="text-muted-foreground/60 text-sm">대본 · 큐시트 · 일정 · 소통 — 공연 하나에 전부 들어 있습니다.</p>
+    <p class="text-muted-foreground/60 text-sm">공연마다 연습 · 일정 · 메모 · 공지가 따로 열립니다.</p>
   </div>
 </div>

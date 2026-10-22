@@ -17,9 +17,11 @@
     links = null; error = ""; zoom = 100;
     async function load() {
       try {
-        const result = await apiRequest<{ url: string; expiresAt: string }>(`/assets/${id}/url`);
+        const result = await apiRequest<{ url: string; expiresAt: string; downloadUrl?: string }>(`/assets/${id}/url`);
         if (!active) return;
         links = referenceUrls(result.url);
+        // 클라우드 저장소(R2)는 내려받기 방식이 서명에 들어가 있어 서버가 내려받기용 주소를 따로 준다.
+        if (result.downloadUrl) links = { open: links.open, download: referenceUrls(result.downloadUrl).open };
         const expires = Date.parse(result.expiresAt);
         timer = setTimeout(() => void load(), Number.isFinite(expires) ? Math.max(1000, expires - Date.now() - 15000) : 540000);
       } catch (failure) { if (active) { links = null; error = failure instanceof Error ? failure.message : "파일을 열지 못했습니다."; } }

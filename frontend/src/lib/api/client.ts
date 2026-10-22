@@ -299,17 +299,25 @@ export async function streamNdjson(
   }
 }
 
-export async function uploadSignedObject(upload: SignedObjectRequest, body: BodyInit, contentType?: string) {
+export async function uploadSignedObject(upload: SignedObjectRequest, body: BodyInit, contentType?: string, init: { signal?: AbortSignal } = {}) {
   const headers = new Headers();
   if (contentType) {
     headers.set("content-type", contentType);
   }
-  const response = await fetch(upload.url, {
-    method: upload.method || "PUT",
-    headers,
-    body,
-    credentials: "omit"
-  });
+  let response: Response;
+  try {
+    response = await fetch(upload.url, {
+      method: upload.method || "PUT",
+      headers,
+      body,
+      credentials: "omit",
+      signal: init.signal
+    });
+  } catch (failure) {
+    if (failure instanceof DOMException && failure.name === "AbortError") throw failure;
+    // 브라우저가 저장소에 닿지 못한 경우(대개 저장소의 허용 주소(CORS) 설정이 없거나 네트워크가 끊김).
+    throw new ApiError("파일 저장소에 연결하지 못했어요. 네트워크를 확인하고, 계속되면 관리자에게 저장소 허용 주소(CORS) 설정을 확인해 달라고 요청해 주세요.", 0);
+  }
   if (!response.ok) {
     throw new ApiError(`파일 업로드에 실패했어요. (${response.status})`, response.status);
   }

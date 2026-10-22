@@ -9,7 +9,6 @@
     ok: boolean;
     message: string;
     expiresInMinutes?: number;
-    devResetUrl?: string;
   };
 
   let email = $state("");
@@ -54,11 +53,6 @@
             링크는 {result.expiresInMinutes}분 동안 유효합니다.
           {/if}
         </p>
-        {#if result.devResetUrl}
-          <a class="text-primary mt-3 inline-block text-sm underline underline-offset-4" href={result.devResetUrl}>
-            (개발용) 바로 재설정하기
-          </a>
-        {/if}
       </div>
       <Button variant="outline" class="w-full" href="/login">로그인으로 돌아가기</Button>
     {:else}

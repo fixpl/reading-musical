@@ -1,4 +1,4 @@
-import { apiRequest } from "./client";
+import { apiRequest, getAccessToken } from "./client";
 
 export type MyProduction = {
   id: string;
@@ -12,14 +12,15 @@ export type MyProduction = {
 
 const PREP_ROLES = new Set(["PRODUCER", "DIRECTOR", "MUSIC_DIRECTOR", "STAGE_MANAGER"]);
 
-let cache: { at: number; items: MyProduction[] } | null = null;
+let cache: { at: number; token: string | null; items: MyProduction[] } | null = null;
 
 export async function listMyProductions(options: { fresh?: boolean } = {}) {
-  if (!options.fresh && cache && Date.now() - cache.at < 30_000) {
+  const token = getAccessToken();
+  if (!options.fresh && cache && cache.token === token && Date.now() - cache.at < 30_000) {
     return cache.items;
   }
   const items = await apiRequest<MyProduction[]>("/productions");
-  cache = { at: Date.now(), items };
+  cache = { at: Date.now(), token, items };
   return items;
 }
 

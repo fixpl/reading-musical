@@ -1,3 +1,4 @@
+import { clearSwr } from "./swr";
 import { apiRequest, clearTokens, getAccessToken } from "./client";
 
 export type PlatformRole = "SUPER_ADMIN" | "ORG_ADMIN" | "MEMBER";
@@ -21,7 +22,7 @@ export function isAdminRole(role: PlatformRole | undefined | null) {
 }
 
 export function homePathFor(role: PlatformRole | undefined | null) {
-  return isAdminRole(role) ? "/admin" : "/app";
+  return role === "SUPER_ADMIN" ? "/admin" : "/app";
 }
 
 export async function fetchCurrentUser(options: { fresh?: boolean } = {}) {
@@ -49,6 +50,7 @@ export async function fetchCurrentUser(options: { fresh?: boolean } = {}) {
 }
 
 export async function logout() {
+  clearSwr();
   try {
     await apiRequest("/auth/logout", { method: "POST" });
   } catch {

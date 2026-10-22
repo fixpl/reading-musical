@@ -1,4 +1,4 @@
-import { apiRequest } from "./client";
+import { apiRequest, uploadSignedObject } from "./client";
 import { referenceFileMetadata } from "$lib/domain/composition-attachments";
 import type { MediaAsset } from "$lib/domain/composition";
 
@@ -17,10 +17,8 @@ export async function transferReferenceFile(ticket: ReferenceUploadTicket, file:
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 120000);
   try {
-    // Signed upload requests deliberately omit cookies and access tokens.
-    const response = await fetch(ticket.upload.url, { method: ticket.upload.method || "PUT", credentials: "omit",
-      headers: { "content-type": metadata.mimeType }, body: file, signal: controller.signal });
-    if (!response.ok) throw new Error(`파일 업로드에 실패했습니다. (${response.status}) 다시 시도하세요.`);
+    // 서명 주소로의 업로드는 쿠키·토큰 없이 보낸다(uploadSignedObject가 처리).
+    await uploadSignedObject(ticket.upload, file, metadata.mimeType, { signal: controller.signal });
     return ticket.asset;
   } catch (error) {
     if (controller.signal.aborted) throw new Error("업로드 시간이 초과되었습니다. 연결을 확인하고 다시 시도하세요.");

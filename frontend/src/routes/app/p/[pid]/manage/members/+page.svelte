@@ -70,6 +70,59 @@
 
   const addRoleLabel = $derived(PRODUCTION_ROLE_LABELS[addTab] ?? addTab);
 
+  // 아직 가입하지 않은 사람은 이메일로 초대한다. 선택한 직군이 초대 역할이 된다.
+  let inviteEmail = $state("");
+  let inviting = $state(false);
+  let inviteResult = $state<{ email: string; url: string } | null>(null);
+  type PendingInvite = { id: string; email: string; role: string; expiresAt: string; inviteUrl: string };
+  let invites = $state<PendingInvite[]>([]);
+  async function loadInvites() {
+    const id = pid;
+    try {
+      const list = await apiRequest<PendingInvite[]>(`/productions/${id}/invitations`);
+      if (id === pid) invites = list;
+    } catch {
+      if (id === pid) invites = [];
+    }
+  }
+  async function revokeInvite(invite: PendingInvite) {
+    if (!window.confirm(`${invite.email} 초대를 취소할까요? 보낸 링크는 더 이상 쓸 수 없어요.`)) return;
+    try {
+      await apiRequest(`/productions/${pid}/invitations/${invite.id}`, { method: "DELETE" });
+      toast.success("초대를 취소했어요.");
+      await loadInvites();
+    } catch (error) { toast.error(error instanceof Error ? error.message : "초대를 취소하지 못했어요"); }
+  }
+  async function copyLink(url: string) {
+    try { await navigator.clipboard.writeText(url); toast.success("초대 링크를 복사했어요."); }
+    catch { toast.error("복사하지 못했어요."); }
+  }
+  async function sendInvite(event: SubmitEvent) {
+    event.preventDefault();
+    const email = inviteEmail.trim();
+    if (!email || inviting) return;
+    inviting = true;
+    inviteResult = null;
+    try {
+      const result = await apiRequest<{ email: string; inviteUrl: string }>(`/productions/${pid}/invitations`, {
+        method: "POST", body: JSON.stringify({ email, role: addTab })
+      });
+      inviteResult = { email: result.email, url: result.inviteUrl };
+      inviteEmail = "";
+      toast.success(`${result.email}로 초대 메일을 보냈어요.`);
+      await loadInvites();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "초대하지 못했어요");
+    } finally {
+      inviting = false;
+    }
+  }
+  async function copyInvite() {
+    if (!inviteResult) return;
+    try { await navigator.clipboard.writeText(inviteResult.url); toast.success("초대 링크를 복사했어요."); }
+    catch { toast.error("복사하지 못했어요. 링크를 직접 선택해 복사해 주세요."); }
+  }
+
   function memberGroup(group: { roles: string[] }) {
     return members.filter((member) => member.roles.some((item) => group.roles.includes(item.role)));
   }
@@ -79,30 +132,47 @@
   }
 
   async function loadMembers() {
+    const id = pid;
     const [memberList, roleList] = await Promise.all([
-      apiRequest<Membership[]>(`/productions/${pid}/members`),
-      apiRequest<CastingRole[]>(`/productions/${pid}/roles`).catch(() => [] as CastingRole[])
+      apiRequest<Membership[]>(`/productions/${id}/members`),
+      apiRequest<CastingRole[]>(`/productions/${id}/roles`).catch(() => [] as CastingRole[])
     ]);
+    if (id !== pid) return;
     members = memberList;
     castingRoles = roleList;
   }
 
-  async function loadPool() {
-    poolLoading = true;
+  const POOL_PAGE = 40;
+  let poolRaw = 0; // 서버에서 지금까지 받은 후보 수(다음 페이지 시작 위치)
+  let poolHasMore = $state(false);
+  let poolMoreLoading = $state(false);
+
+  // append=true 이면 이미 보이는 뒤에 다음 페이지를 이어 붙인다.
+  async function loadPool(append = false) {
+    const id = pid;
+    if (append) poolMoreLoading = true; else poolLoading = true;
     try {
       const tab = TABS.find((t) => t.role === addTab) ?? TABS[0];
-      const params = new URLSearchParams({ productionId: pid, take: "40" });
+      const params = new URLSearchParams({ productionId: id, take: String(POOL_PAGE), skip: String(append ? poolRaw : 0) });
       const q = query.trim();
       if (q.length >= 2) params.set("q", q);
       else params.set("profileType", tab.profileType);
       const result = await apiRequest<{ users: Candidate[] } | Candidate[]>(`/users/search?${params.toString()}`);
+      if (id !== pid) return;
       const list = Array.isArray(result) ? result : (result.users ?? []);
       const memberIds = new Set(members.map((m) => m.user.id));
-      pool = list.filter((c) => !memberIds.has(c.id));
+      const fresh = list.filter((c) => !memberIds.has(c.id));
+      poolRaw = (append ? poolRaw : 0) + list.length;
+      poolHasMore = list.length >= POOL_PAGE;
+      pool = append ? [...pool, ...fresh.filter((c) => !pool.some((p) => p.id === c.id))] : fresh;
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "회원을 불러오지 못했습니다");
+      if (id !== pid) return;
+      toast.error(error instanceof Error ? error.message : "회원을 불러오지 못했어요");
     } finally {
-      poolLoading = false;
+      if (id === pid) {
+        poolLoading = false;
+        poolMoreLoading = false;
+      }
     }
   }
 
@@ -133,12 +203,12 @@
         method: "POST",
         body: JSON.stringify({ userIds: [...selectedIds], roles: [addTab], primaryRole: addTab })
       });
-      toast.success(`${selectedIds.size}명을 ${addRoleLabel}(으)로 추가했습니다`);
+      toast.success(`${selectedIds.size}명을 ${addRoleLabel}(으)로 추가했어요`);
       selectedIds = new Set();
       await loadMembers();
       await loadPool();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "추가하지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "추가하지 못했어요");
     } finally {
       saving = false;
     }
@@ -176,11 +246,11 @@
           body: JSON.stringify({ assignments: editDisciplines.map((discipline) => ({ discipline })) })
         });
       }
-      toast.success("저장했습니다");
+      toast.success("저장했어요");
       editTarget = null;
       await loadMembers();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "저장하지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "저장하지 못했어요");
     } finally {
       saving = false;
     }
@@ -206,34 +276,58 @@
     saving = true;
     try {
       await apiRequest(`/productions/${pid}/members/${editTarget.id}`, { method: "DELETE" });
-      toast.success("멤버를 내보냈습니다");
+      toast.success("멤버를 내보냈어요");
       editTarget = null;
       await loadMembers();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "내보내지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "내보내지 못했어요");
     } finally {
       saving = false;
     }
   }
 
   $effect(() => {
-    void pid;
+    const id = pid;
+    // 공연이 바뀌면 이전 공연의 멤버·후보·선택 상태가 남지 않도록 모두 비운다.
+    members = [];
+    castingRoles = [];
+    pool = [];
+    poolRaw = 0;
+    poolHasMore = false;
+    poolLoading = false;
+    poolMoreLoading = false;
+    query = "";
+    selectedIds = new Set();
+    editTarget = null;
+    invites = [];
+    inviteResult = null;
+    inviteEmail = "";
+    confirmingRemove = false;
+    clearTimeout(removeConfirmTimer);
+    if (searchTimer) clearTimeout(searchTimer);
     loading = true;
     forbidden = false;
     (async () => {
       try {
         await loadMembers();
+        if (id !== pid) return;
         await loadPool();
+        if (id !== pid) return;
+        void loadInvites();
       } catch (error) {
+        if (id !== pid) return;
         if (error instanceof ApiError && error.status === 403) {
           forbidden = true;
         } else {
-          toast.error(error instanceof Error ? error.message : "멤버를 불러오지 못했습니다");
+          toast.error(error instanceof Error ? error.message : "멤버를 불러오지 못했어요");
         }
       } finally {
-        loading = false;
+        if (id === pid) loading = false;
       }
     })();
+    return () => {
+      if (searchTimer) clearTimeout(searchTimer);
+    };
   });
 </script>
 
@@ -244,7 +338,7 @@
 <div class="mx-auto w-full max-w-5xl">
   <div class="py-2">
     <h1 class="text-xl font-bold tracking-tight">멤버</h1>
-    <p class="text-muted-foreground text-sm">직군 탭에서 회원을 골라 한 번에 추가하고, 멤버를 눌러 역할·직무를 정합니다.</p>
+    <p class="text-muted-foreground text-sm">직군 탭에서 회원을 골라 한 번에 추가하고, 멤버를 눌러 역할·직무를 정해요.</p>
   </div>
 
   {#if loading}
@@ -252,7 +346,7 @@
   {:else if forbidden}
     <section class="bg-card mt-2 rounded-2xl border p-8 text-center" role="alert">
       <h2 class="font-semibold">이 화면을 관리할 권한이 없어요</h2>
-      <p class="text-muted-foreground mt-2 text-sm">멤버 관리는 제작진만 할 수 있습니다.</p>
+      <p class="text-muted-foreground mt-2 text-sm">멤버 관리는 제작진만 할 수 있어요.</p>
     </section>
   {:else}
     <div class="mt-2 grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
@@ -303,8 +397,8 @@
         {/each}
         {#if members.length === 0}
           <div class="bg-card rounded-2xl px-6 py-14 text-center">
-            <p class="font-semibold">아직 멤버가 없습니다</p>
-            <p class="text-muted-foreground mt-1 text-sm">오른쪽에서 직군을 고르고 회원을 선택해 추가하세요.</p>
+            <p class="font-semibold">아직 멤버가 없어요</p>
+            <p class="text-muted-foreground mt-1 text-sm">오른쪽에서 직군을 고르고 회원을 선택해 추가해 주세요.</p>
           </div>
         {/if}
       </div>
@@ -339,7 +433,7 @@
             {/each}
           {:else if pool.length === 0}
             <p class="text-muted-foreground px-1 py-4 text-center text-sm">
-              {query.trim().length >= 2 ? "검색 결과가 없습니다." : "이 직군에 추가할 회원이 없습니다."}
+              {query.trim().length >= 2 ? "검색 결과가 없어요." : "이 직군에 추가할 회원이 없어요."}
             </p>
           {:else}
             {#each pool as candidate (candidate.id)}
@@ -365,6 +459,9 @@
                 </Badge>
               </button>
             {/each}
+            {#if poolHasMore}
+              <Button variant="outline" class="h-10" disabled={poolMoreLoading} onclick={() => loadPool(true)}>{poolMoreLoading ? "불러오는 중…" : "더 보기"}</Button>
+            {/if}
           {/if}
         </div>
 
@@ -376,6 +473,35 @@
           </Button>
         </div>
       </div>
+
+      <!-- 이메일 초대 -->
+      <div class="bg-card rounded-2xl border p-4">
+        <p class="font-semibold">아직 가입하지 않았나요? 이메일로 초대</p>
+        <p class="text-muted-foreground mt-1 text-xs leading-relaxed">초대 메일의 링크로 가입하고 수락하면 <strong class="text-foreground">{addRoleLabel}</strong>(으)로 이 공연에 들어와요. 링크는 72시간 동안 유효해요.</p>
+        <form class="mt-3 flex flex-wrap gap-2" onsubmit={sendInvite}>
+          <Input type="email" class="min-w-0 flex-1" placeholder="name@example.com" bind:value={inviteEmail} disabled={inviting} aria-label="초대할 이메일" required />
+          <Button type="submit" disabled={inviting || !inviteEmail.trim()}>{inviting ? "보내는 중…" : `${addRoleLabel}(으)로 초대`}</Button>
+        </form>
+        {#if invites.length}
+          <div class="mt-3 space-y-1.5">
+            <p class="text-muted-foreground text-xs font-semibold">보낸 초대 {invites.length}건 (수락 대기)</p>
+            {#each invites as invite (invite.id)}
+              <div class="flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2 text-sm">
+                <span class="min-w-0 flex-1"><span class="block truncate font-medium">{invite.email}</span>
+                  <span class="text-muted-foreground text-xs">{PRODUCTION_ROLE_LABELS[invite.role] ?? invite.role} · {new Date(invite.expiresAt).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}까지</span></span>
+                <Button size="sm" variant="outline" onclick={() => copyLink(invite.inviteUrl)}>링크 복사</Button>
+                <Button size="sm" variant="ghost" class="text-destructive" onclick={() => revokeInvite(invite)}>취소</Button>
+              </div>
+            {/each}
+          </div>
+        {/if}
+        {#if inviteResult}
+          <div class="bg-muted/50 mt-3 space-y-1.5 rounded-xl p-3 text-xs">
+            <p><strong>{inviteResult.email}</strong>에게 보냈어요. 메일이 오지 않으면 아래 링크를 직접 전달해 주세요.</p>
+            <div class="flex items-center gap-2"><code class="min-w-0 flex-1 truncate">{inviteResult.url}</code><Button size="sm" variant="outline" onclick={copyInvite}>복사</Button></div>
+          </div>
+        {/if}
+      </div>
     </div>
   {/if}
 </div>
@@ -385,7 +511,7 @@
   <Dialog.Content class="sm:max-w-md">
     <Dialog.Header>
       <Dialog.Title>{editTarget?.user.name}</Dialog.Title>
-      <Dialog.Description>이 공연에서 맡는 역할을 고르세요. 여러 개도 됩니다.</Dialog.Description>
+      <Dialog.Description>이 공연에서 맡는 역할을 골라 주세요. 여러 개도 돼요.</Dialog.Description>
     </Dialog.Header>
     <div class="grid gap-4">
       <div class="grid gap-2">

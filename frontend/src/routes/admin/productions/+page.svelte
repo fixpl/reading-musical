@@ -1,5 +1,8 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { goto } from "$app/navigation";
+  import { onMount, onDestroy } from "svelte";
+  import ProductionImpact, { type DeletionImpact } from "$lib/components/admin/ProductionImpact.svelte";
+  import ConfirmAction from "$lib/components/admin/ConfirmAction.svelte";
   import { toast } from "svelte-sonner";
   import * as Card from "$lib/components/ui/card";
   import * as Dialog from "$lib/components/ui/dialog";
@@ -10,6 +13,7 @@
   import { Input } from "$lib/components/ui/input";
   import { Label } from "$lib/components/ui/label";
   import { apiRequest } from "$lib/api/client";
+  import { peek, remember } from "$lib/api/swr";
   import { PHASE_LABELS, VISIBILITY_LABELS, formatDate, formatRelative } from "$lib/domain/labels";
   import StickyNoteIcon from "@lucide/svelte/icons/sticky-note";
   import ExternalLinkIcon from "@lucide/svelte/icons/external-link";
@@ -38,8 +42,10 @@
     inquiry: { id: string; orgName: string } | null;
   };
 
-  let productions = $state<Production[]>([]);
-  let loading = $state(true);
+  // 받아 둔 목록이 있으면 먼저 보여 주고 뒤에서 새로 받는다(메뉴를 옮길 때 빈 화면이 번쩍이지 않도록).
+  let productions = $state<Production[]>(peek<Production[]>("admin:productions") ?? []);
+  let loading = $state(!peek("admin:productions"));
+  let loadError = $state("");
 
   let memoTarget = $state<Production | null>(null);
   let memos = $state<Memo[]>([]);
@@ -69,14 +75,14 @@
           synopsis: createSynopsis.trim() || undefined
         })
       });
-      toast.success("공연을 등록했습니다. 워크스페이스에서 참여자와 큐시트를 준비하세요.");
+      toast.success("공연을 만들었습니다. 대본 파일을 올리면 AI가 장면·배역·큐를 만들어 줍니다.");
       createOpen = false;
       createTitle = "";
       createVenue = "";
       createDate = "";
       createSynopsis = "";
-      await load();
-      void created;
+      // 곧바로 구성 화면의 "대본 등록"으로 보내 첫 대본을 올리게 한다(구성이 비어 있으면 그 탭이 기본으로 열린다).
+      await goto(`/app/p/${created.id}/composition`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "공연을 등록하지 못했습니다");
     } finally {
@@ -87,11 +93,13 @@
   onMount(load);
 
   async function load() {
-    loading = true;
+    if (!productions.length) loading = true;
+    loadError = "";
     try {
-      productions = await apiRequest<Production[]>("/productions");
+      productions = remember("admin:productions", await apiRequest<Production[]>("/productions"));
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "공연 목록을 불러오지 못했습니다");
+      loadError = error instanceof Error ? error.message : "공연 목록을 불러오지 못했어요";
+      toast.error(loadError);
     } finally {
       loading = false;
     }
@@ -130,6 +138,7 @@
 
   async function deleteMemo(memo: Memo) {
     if (!memoTarget) return;
+    if (!await confirmation.ask("이 기획 메모를 삭제할까요? 삭제한 메모는 되돌릴 수 없어요.", "메모 삭제", "삭제")) return;
     try {
       await apiRequest(`/productions/${memoTarget.id}/planning-memos/${memo.id}`, { method: "DELETE" });
       memos = memos.filter((item) => item.id !== memo.id);
@@ -140,18 +149,37 @@
 
   // 공연 삭제(소프트) — 실제 데이터는 남고 목록에서만 사라진다. 휴지통에서 복구 가능.
   let deleteTarget = $state<Production | null>(null);
+  let inspectionOnly = $state(false);
+  let impact = $state<DeletionImpact | null>(null);
+  let impactLoading = $state(false);
+  let impactError = $state("");
+  let participantsConfirmed = $state(false);
+  let impactSequence = 0;
+  let confirmation: { ask: (message: string, heading?: string, label?: string) => Promise<boolean> };
+  onDestroy(() => { impactSequence += 1; });
+  async function inspectProduction(production: Production, readOnly = false) {
+    const current = ++impactSequence; deleteTarget = production; inspectionOnly = readOnly;
+    impact = null; impactLoading = true; impactError = ""; participantsConfirmed = false;
+    try { const result = await apiRequest<DeletionImpact>(`/admin/productions/${production.id}/deletion-impact`); if (current === impactSequence) impact = result; }
+    catch (error) { if (current === impactSequence) impactError = error instanceof Error ? error.message : "연결 정보를 확인하지 못했습니다."; }
+    finally { if (current === impactSequence) impactLoading = false; }
+  }
+  function closeInspection() { if (deleting) return; impactSequence += 1; deleteTarget = null; impact = null; impactLoading = false; }
   let deleting = $state(false);
   let showTrash = $state(false);
   let trash = $state<Production[]>([]);
   let trashLoading = $state(false);
+  let trashError = $state("");
   let restoringId = $state<string | null>(null);
 
   async function loadTrash() {
     trashLoading = true;
+    trashError = "";
     try {
       trash = await apiRequest<Production[]>("/productions/deleted");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "삭제된 공연을 불러오지 못했습니다");
+      trashError = error instanceof Error ? error.message : "삭제된 공연을 불러오지 못했어요";
+      toast.error(trashError);
       trash = [];
     } finally {
       trashLoading = false;
@@ -164,7 +192,7 @@
   }
 
   async function confirmDelete() {
-    if (!deleteTarget) return;
+    if (!deleteTarget || deleting || impactLoading || !impact || inspectionOnly || impact.liveSessions > 0 || (impact.counts.members > 0 && !participantsConfirmed)) return;
     deleting = true;
     try {
       await apiRequest(`/productions/${deleteTarget.id}`, { method: "DELETE" });
@@ -180,6 +208,8 @@
   }
 
   async function restoreProduction(production: Production) {
+    if (restoringId) return;
+    if (!await confirmation.ask(`‘${production.title}’ 공연을 복구할까요? 기존 배정과 공개 설정도 돌아오므로 일정과 참여자 안내를 확인해 주세요.`, "공연 복구", "복구")) return;
     restoringId = production.id;
     try {
       await apiRequest(`/productions/${production.id}/restore`, { method: "POST" });
@@ -193,8 +223,13 @@
   }
 </script>
 
-<div class="flex items-center justify-between gap-2">
-  <p class="text-muted-foreground text-sm">모든 공연을 관리합니다. 워크스페이스에서 대본·큐·일정을 다룹니다.</p>
+<svelte:head><title>공연 — 운영 콘솔</title></svelte:head>
+<ConfirmAction bind:this={confirmation} />
+<div class="flex flex-wrap items-end justify-between gap-3">
+  <div>
+    <h1 class="text-2xl font-bold tracking-tight">공연</h1>
+    <p class="text-muted-foreground mt-1 text-sm leading-6">공연을 만들고 참여자를 배정합니다. 대본·영상·큐·일정은 공연 워크스페이스에서 다뤄요.</p>
+  </div>
   <div class="flex shrink-0 gap-1.5">
     <Button variant={showTrash ? "secondary" : "ghost"} size="sm" onclick={toggleTrash}>
       <Trash2Icon />
@@ -211,11 +246,16 @@
   <Card.Root class="border-dashed">
     <Card.Header class="pb-3">
       <Card.Title class="text-sm">삭제된 공연</Card.Title>
-      <Card.Description>삭제해도 데이터는 남아 있어요. 복구하면 목록으로 되돌아옵니다.</Card.Description>
+      <Card.Description>휴지통의 공연은 자료와 참여자 연결을 보존합니다. 연결 정보를 확인한 뒤 복구할 수 있습니다.</Card.Description>
     </Card.Header>
     <Card.Content>
       {#if trashLoading}
         <Skeleton class="h-16 w-full" />
+      {:else if trashError}
+        <div class="grid justify-items-center gap-2 py-2 text-center">
+          <p role="alert" class="text-destructive text-sm">{trashError}</p>
+          <Button type="button" variant="outline" size="sm" onclick={loadTrash}>다시 시도</Button>
+        </div>
       {:else if trash.length === 0}
         <p class="text-muted-foreground py-2 text-center text-sm">삭제된 공연이 없습니다.</p>
       {:else}
@@ -228,6 +268,7 @@
                   삭제됨 {item.deletedAt ? formatRelative(item.deletedAt) : ""}
                 </p>
               </div>
+              <Button type="button" variant="ghost" size="sm" onclick={() => inspectProduction(item, true)}>연결 정보</Button>
               <Button
                 variant="outline"
                 size="sm"
@@ -252,6 +293,13 @@
       <Skeleton class="h-36 w-full" />
     {/each}
   </div>
+{:else if loadError && productions.length === 0}
+  <Card.Root>
+    <Card.Content class="grid justify-items-center gap-3 py-14 text-center">
+      <p role="alert" class="text-destructive text-sm">{loadError}</p>
+      <Button type="button" variant="outline" size="sm" onclick={load}>다시 시도</Button>
+    </Card.Content>
+  </Card.Root>
 {:else if productions.length === 0}
   <Card.Root>
     <Card.Content class="py-14 text-center">
@@ -295,9 +343,9 @@
                 variant="ghost"
                 size="icon"
                 class="text-muted-foreground hover:text-destructive size-8 shrink-0"
-                title="공연 삭제"
-                aria-label="공연 삭제"
-                onclick={() => (deleteTarget = production)}
+                title="휴지통으로 이동"
+                aria-label={`${production.title} 휴지통으로 이동`}
+                onclick={() => inspectProduction(production)}
               >
                 <Trash2Icon />
               </Button>
@@ -305,7 +353,8 @@
           </div>
           <div class="text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 text-xs">
             <span class="font-medium">제작 관리</span>
-            <a class="hover:text-foreground underline-offset-2 hover:underline" href={`/app/p/${production.id}/manage/script`}>대본 편집</a>
+            <a class="hover:text-foreground underline-offset-2 hover:underline" href={`/admin/inquiries?productionId=${production.id}`}>연결 신청·상담</a>
+            <a class="hover:text-foreground underline-offset-2 hover:underline" href={`/app/p/${production.id}/composition`}>구성·대본</a>
             <a class="hover:text-foreground underline-offset-2 hover:underline" href={`/app/p/${production.id}/manage/casting`}>캐스팅</a>
             <a class="hover:text-foreground underline-offset-2 hover:underline" href={`/app/p/${production.id}/manage/members`}>멤버</a>
             <a class="hover:text-foreground underline-offset-2 hover:underline" href={`/app/p/${production.id}/manage/settings`}>공연 설정</a>
@@ -403,21 +452,13 @@
 </Dialog.Root>
 
 <!-- 공연 삭제 확인 -->
-<Dialog.Root open={deleteTarget !== null} onOpenChange={(open) => !open && (deleteTarget = null)}>
-  <Dialog.Content class="sm:max-w-md">
-    <Dialog.Header>
-      <Dialog.Title>공연 삭제</Dialog.Title>
-      <Dialog.Description>
-        {#if deleteTarget}<span class="text-foreground font-semibold">「{deleteTarget.title}」</span>{/if} 공연을 삭제할까요?
-      </Dialog.Description>
-    </Dialog.Header>
-    <div class="bg-muted/50 text-muted-foreground rounded-xl px-4 py-3 text-sm">
-      목록과 참여자·배우 화면에서 사라지지만, <span class="text-foreground font-medium">데이터는 지워지지 않고 보관</span>됩니다.
-      "삭제된 공연"에서 언제든 복구할 수 있어요.
+<Dialog.Root bind:open={() => deleteTarget !== null, (open) => { if (!open) closeInspection(); }}>
+  <Dialog.Content showCloseButton={!deleting} class="flex max-h-[90dvh] flex-col sm:max-w-2xl">
+    <Dialog.Header><Dialog.Title>{inspectionOnly ? "삭제된 공연 연결 정보" : "휴지통으로 이동"}</Dialog.Title><Dialog.Description>{deleteTarget?.title} 공연의 참여자·자료·연결 신청을 확인해 주세요.</Dialog.Description></Dialog.Header>
+    <div class="min-h-0 space-y-4 overflow-y-auto pr-1">
+      {#if impactLoading}<Skeleton class="h-44 w-full" />{:else if impact}<ProductionImpact {impact} />{#if !inspectionOnly && impact.counts.members > 0}<label class="flex cursor-pointer items-start gap-3 rounded-lg border p-4 text-sm leading-7"><input type="checkbox" bind:checked={participantsConfirmed} disabled={deleting} class="mt-1.5 size-4 shrink-0" /><span>이 공연의 참여자 접근과 일정에 미치는 영향을 확인했습니다. 회원 계정과 다른 공연 배정은 유지됩니다.</span></label>{/if}{/if}
+      {#if impactError}<p role="alert" class="text-sm text-destructive">{impactError}</p><Button type="button" variant="outline" onclick={() => deleteTarget && inspectProduction(deleteTarget, inspectionOnly)}>다시 확인</Button>{/if}
     </div>
-    <Dialog.Footer class="gap-2">
-      <Button variant="ghost" onclick={() => (deleteTarget = null)} disabled={deleting}>취소</Button>
-      <Button variant="destructive" onclick={confirmDelete} disabled={deleting}>삭제</Button>
-    </Dialog.Footer>
+    <Dialog.Footer class="gap-2 border-t pt-4"><Button type="button" variant="outline" onclick={closeInspection} disabled={deleting}>{inspectionOnly ? "닫기" : "취소"}</Button>{#if !inspectionOnly}<Button type="button" variant="destructive" onclick={confirmDelete} disabled={deleting || impactLoading || !impact || impact.liveSessions > 0 || (impact.counts.members > 0 && !participantsConfirmed)}>{deleting ? "처리 중…" : "휴지통으로 이동"}</Button>{/if}</Dialog.Footer>
   </Dialog.Content>
 </Dialog.Root>

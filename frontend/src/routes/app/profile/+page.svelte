@@ -1,5 +1,8 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, onDestroy } from "svelte";
+  import { page } from "$app/stores";
+  import { invalidate } from "$app/navigation";
+  import PolicyConsent from "$lib/components/site/PolicyConsent.svelte";
   import { toast } from "svelte-sonner";
   import * as Card from "$lib/components/ui/card";
   import * as Select from "$lib/components/ui/select";
@@ -8,7 +11,7 @@
   import { Input } from "$lib/components/ui/input";
   import { Label } from "$lib/components/ui/label";
   import { Skeleton } from "$lib/components/ui/skeleton";
-  import { apiRequest, uploadSignedObject, type SignedObjectRequest } from "$lib/api/client";
+  import { apiRequest, saveTokens, uploadSignedObject, type AuthTokens, type SignedObjectRequest } from "$lib/api/client";
   import { fileSha256Checksum } from "$lib/api/checksum";
   import { fetchCurrentUser } from "$lib/api/auth";
   import { PROFILE_TYPE_LABELS } from "$lib/domain/labels";
@@ -34,6 +37,13 @@
   let me = $state<Me | null>(null);
   let loading = $state(true);
   let saving = $state(false);
+  let profilePrivacyConsent = $state(false);
+  const profilePolicy = $derived($page.data.site?.policies.find((item) => item.kind === "PROFILE_PRIVACY"));
+  let seenPolicyId = "";
+  $effect(() => {
+    const id = profilePolicy?.id || "";
+    if (seenPolicyId !== id) { seenPolicyId = id; profilePrivacyConsent = false; }
+  });
 
   let name = $state("");
   let phone = $state("");
@@ -48,6 +58,24 @@
   let photoFile = $state<File | null>(null);
   let photoPreviewUrl = $state("");
   let localPreview = "";
+  onDestroy(() => { if (localPreview) URL.revokeObjectURL(localPreview); });
+
+  const addsOptionalData = $derived.by(() => {
+    if (!me) return false;
+    const details = me.profileDetails ?? {};
+    const oldSpecialties = Array.isArray(details.specialties) ? details.specialties : [];
+    return Boolean(photoFile || (photoAssetId && photoAssetId !== me.photoAssetId)
+      || (phone.trim() && phone.trim() !== (me.phone || "").trim())
+      || (birthDate && birthDate !== me.birthDate?.slice(0, 10))
+      || (address.trim() && address.trim() !== (me.address || "").trim())
+      || (voiceRange.trim() && voiceRange.trim() !== details.voiceRange)
+      || specialtiesText.split(",").map((item) => item.trim()).filter(Boolean).some((item) => !oldSpecialties.includes(item)));
+  });
+
+  function clearPhotoLink() {
+    if (localPreview) URL.revokeObjectURL(localPreview);
+    localPreview = ""; photoFile = null; photoAssetId = ""; photoPreviewUrl = "";
+  }
 
   onMount(async () => {
     try {
@@ -81,6 +109,10 @@
   function onPhotoChange(event: Event) {
     const input = event.currentTarget as HTMLInputElement;
     const file = input.files?.[0] ?? null;
+    if (!file) return;
+    if (!["image/png", "image/jpeg", "image/webp"].includes(imageMime(file)) || file.size > 10 * 1024 * 1024) {
+      toast.error("10MB 이하의 PNG·JPEG·WebP 사진을 선택해 주세요."); input.value = ""; return;
+    }
     photoFile = file;
     if (localPreview) URL.revokeObjectURL(localPreview);
     if (file) {
@@ -98,7 +130,7 @@
     return "image/jpeg";
   }
 
-  async function uploadPhotoIfNeeded(): Promise<string | null> {
+  async function uploadPhotoIfNeeded(documentId?: string): Promise<string | null> {
     if (!photoFile) return photoAssetId.trim() || null;
     const mimeType = imageMime(photoFile);
     const checksum = await fileSha256Checksum(photoFile);
@@ -106,6 +138,8 @@
       method: "POST",
       body: JSON.stringify({
         purpose: "PROFILE_PHOTO",
+        profilePrivacyConsent,
+        profilePrivacyDocumentId: documentId,
         fileName: photoFile.name,
         mimeType,
         size: photoFile.size,
@@ -113,6 +147,8 @@
       })
     });
     await uploadSignedObject(created.upload, photoFile, mimeType);
+    // Reuse a completed upload if the following profile save needs to be retried.
+    photoAssetId = created.asset.id; photoFile = null;
     return created.asset.id;
   }
 
@@ -130,30 +166,78 @@
     return Object.keys(details).length > 0 ? details : null;
   }
 
+  // 비밀번호 변경
+  let currentPassword = $state("");
+  let newPassword = $state("");
+  let confirmPassword = $state("");
+  let changingPassword = $state(false);
+
+  const passwordPolicyOk = $derived(/^(?=.*[A-Za-z])(?=.*\d).{8,}$/.test(newPassword));
+  const passwordMismatch = $derived(confirmPassword.length > 0 && newPassword !== confirmPassword);
+
+  async function changePassword(event: SubmitEvent) {
+    event.preventDefault();
+    if (!passwordPolicyOk) {
+      toast.error("비밀번호는 8자 이상이며 영문과 숫자를 모두 포함해야 해요");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      toast.error("새 비밀번호 확인이 일치하지 않아요");
+      return;
+    }
+    changingPassword = true;
+    try {
+      const result = await apiRequest<{ tokens: AuthTokens }>("/auth/password/change", {
+        method: "POST",
+        body: JSON.stringify({ currentPassword, newPassword })
+      });
+      saveTokens(result.tokens);
+      currentPassword = newPassword = confirmPassword = "";
+      toast.success("비밀번호를 변경했습니다. 다른 기기에서는 다시 로그인해야 해요");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "비밀번호를 변경하지 못했습니다");
+    } finally {
+      changingPassword = false;
+    }
+  }
+
   async function save(event: SubmitEvent) {
     event.preventDefault();
+    if (saving || !me) return;
+    if (addsOptionalData && (!profilePolicy || !profilePrivacyConsent)) {
+      toast.error("새 선택 프로필 정보를 저장하려면 개인정보 안내에 동의해 주세요. 기존 정보를 지우는 경우에는 필요하지 않습니다.");
+      return;
+    }
+    const documentId = profilePolicy?.id;
     saving = true;
     try {
-      const nextPhotoAssetId = await uploadPhotoIfNeeded();
-      await apiRequest("/users/me/profile", {
+      const nextPhotoAssetId = await uploadPhotoIfNeeded(documentId);
+      const updated = await apiRequest<Me>("/users/me/profile", {
         method: "PATCH",
         body: JSON.stringify({
           name: name.trim(),
-          phone: phone.trim() || undefined,
-          birthDate: birthDate || undefined,
-          address: address.trim() || undefined,
+          phone: phone.trim() || null,
+          birthDate: birthDate || null,
+          address: address.trim() || null,
+          profilePrivacyConsent,
+          profilePrivacyDocumentId: documentId,
           profileType,
           profileDetails: buildDetails(),
           photoAssetId: nextPhotoAssetId
         })
       });
-      me = await apiRequest<Me>("/auth/me");
+      me = updated;
       photoAssetId = me.photoAssetId ?? "";
       photoFile = null;
+      profilePrivacyConsent = false;
       await fetchCurrentUser({ fresh: true });
       toast.success("프로필을 저장했습니다");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "저장하지 못했습니다");
+      if (error && typeof error === "object" && "code" in error && error.code === "POLICY_CHANGED") {
+        profilePrivacyConsent = false;
+        await invalidate("site:public");
+      }
     } finally {
       saving = false;
     }
@@ -161,7 +245,7 @@
 </script>
 
 <svelte:head>
-  <title>프로필 — 아트브릿지</title>
+  <title>프로필 — {$page.data.site?.info.siteName || "아트브릿지"}</title>
 </svelte:head>
 
 <div class="mx-auto w-full max-w-xl">
@@ -184,6 +268,8 @@
     <Card.Root class="mt-2">
       <Card.Content>
         <form class="grid gap-5" onsubmit={save}>
+          <fieldset class="grid gap-5" disabled={saving}>
+          <p class="text-xs leading-6 text-muted-foreground">연락처·생년월일·지역·전문 분야·사진은 선택 항목입니다. 필요한 항목만 입력하세요. 연락처·생년월일·지역은 비운 후 저장하면 프로필에서 제거됩니다.</p>
           <!-- 사진 -->
           <div class="flex items-center gap-4">
             {#if photoPreviewUrl}
@@ -196,7 +282,7 @@
               </div>
             {/if}
             <div class="min-w-0">
-              <p class="font-semibold">프로필 사진</p>
+              <p class="font-semibold">프로필 사진 <span class="text-xs font-normal text-muted-foreground">선택</span></p>
               <p class="text-muted-foreground text-xs">공연 참여자 목록에 함께 보입니다.</p>
             </div>
             <label
@@ -206,6 +292,8 @@
               <input type="file" accept="image/png,image/jpeg,image/webp" class="hidden" onchange={onPhotoChange} />
             </label>
           </div>
+
+          {#if photoAssetId || photoFile}<div class="flex items-center gap-3"><Button type="button" size="sm" variant="outline" onclick={clearPhotoLink}>사진 연결 해제</Button><p class="text-xs text-muted-foreground">저장하면 프로필 표시가 해제됩니다. 원본 파일 파기 요청은 운영팀 문의를 이용해 주세요.</p></div>{/if}
 
           <div class="grid gap-2">
             <Label for="name">이름</Label>
@@ -251,9 +339,45 @@
             </div>
           </div>
 
+          <PolicyConsent doc={profilePolicy} label="선택 프로필 개인정보 수집·이용에 동의합니다." bind:checked={profilePrivacyConsent} />
+          <p class="text-xs leading-6 text-muted-foreground">새 선택정보·사진을 추가하거나 변경할 때 확인합니다. 기존 정보를 지우거나 이름·활동 직군만 변경할 때에는 동의하지 않아도 저장할 수 있습니다.</p>
+          {#if !profilePolicy}<p class="text-xs leading-6">선택 프로필 안내가 준비되지 않아 새 선택정보·사진을 저장할 수 없습니다. <button type="button" class="underline" onclick={() => invalidate("site:public")}>다시 확인</button></p>{/if}
+          <div class="flex flex-wrap gap-4 text-sm"><a href="/app/privacy" class="underline underline-offset-4">마케팅 수신 동의 관리</a><a href="/support" class="underline underline-offset-4">개인정보 문의·권리 행사</a></div>
           <div class="flex justify-end">
             <Button type="submit" disabled={saving || !name.trim()}>
               {saving ? "저장 중..." : "저장"}
+            </Button>
+          </div>
+          </fieldset>
+        </form>
+      </Card.Content>
+    </Card.Root>
+
+    <Card.Root class="mt-4">
+      <Card.Header>
+        <Card.Title>비밀번호 변경</Card.Title>
+      </Card.Header>
+      <Card.Content>
+        <form class="grid gap-4" onsubmit={changePassword}>
+          <div class="grid gap-2">
+            <Label for="currentPassword">현재 비밀번호</Label>
+            <Input id="currentPassword" type="password" autocomplete="current-password" bind:value={currentPassword} required />
+          </div>
+          <div class="grid gap-2">
+            <Label for="newPassword">새 비밀번호</Label>
+            <Input id="newPassword" type="password" autocomplete="new-password" bind:value={newPassword} required minlength={8} />
+            <p class="text-muted-foreground text-xs">8자 이상, 영문과 숫자를 모두 포함해 주세요.</p>
+          </div>
+          <div class="grid gap-2">
+            <Label for="confirmPassword">새 비밀번호 확인</Label>
+            <Input id="confirmPassword" type="password" autocomplete="new-password" bind:value={confirmPassword} required />
+            {#if passwordMismatch}
+              <p class="text-destructive text-xs">새 비밀번호가 일치하지 않아요.</p>
+            {/if}
+          </div>
+          <div class="flex justify-end">
+            <Button type="submit" disabled={changingPassword || !currentPassword || !passwordPolicyOk || newPassword !== confirmPassword}>
+              {changingPassword ? "변경 중..." : "비밀번호 변경"}
             </Button>
           </div>
         </form>

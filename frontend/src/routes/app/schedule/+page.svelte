@@ -42,6 +42,7 @@
   let attendances = $state<MyAttendance[]>([]);
   let availabilities = $state<Availability[]>([]);
   let loading = $state(true);
+  let loadError = $state<string | null>(null);
   let responding = $state<string | null>(null);
 
   // 달력 ↔ 목록 보기 + 일정 클릭 시 상세
@@ -78,19 +79,27 @@
 
   async function load() {
     loading = true;
+    loadError = null;
     try {
+      let productionsFailed = false;
       const [scheduleResult, availabilityResult, productionsResult] = await Promise.all([
         apiRequest<{ attendances: MyAttendance[] }>("/schedule/me"),
         apiRequest<Availability[]>("/availabilities"),
-        listMyProductions().catch(() => [] as MyProduction[])
+        listMyProductions().catch(() => {
+          productionsFailed = true;
+          return [] as MyProduction[];
+        })
       ]);
+      if (productionsFailed) {
+        toast.error("공연 목록을 불러오지 못했어요. 공연과 공유하는 일정 등록은 새로고침 후 다시 시도해 주세요.");
+      }
       myProductions = productionsResult;
       attendances = scheduleResult.attendances.sort(
         (a, b) => new Date(a.event.startAt).getTime() - new Date(b.event.startAt).getTime()
       );
       availabilities = availabilityResult;
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "일정을 불러오지 못했습니다");
+      loadError = error instanceof Error ? error.message : "일정을 불러오지 못했어요";
     } finally {
       loading = false;
     }
@@ -359,6 +368,7 @@
   }
 
   async function removeBlock(block: Availability) {
+    if (!window.confirm("이 개인 일정을 삭제할까요?")) return;
     try {
       await apiRequest(`/availabilities/${block.id}`, { method: "DELETE" });
       availabilities = availabilities.filter((item) => item.id !== block.id);
@@ -411,6 +421,12 @@
 
   {#if loading}
     <Skeleton class="mt-2 h-[480px] w-full rounded-2xl" />
+  {:else if loadError}
+    <div class="bg-card mt-2 flex flex-col items-center gap-3 rounded-2xl p-8 text-center" role="alert">
+      <p class="text-sm font-semibold">일정을 불러오지 못했어요</p>
+      <p class="text-muted-foreground text-xs">{loadError}</p>
+      <Button size="sm" variant="outline" onclick={load}>다시 시도</Button>
+    </div>
   {:else}
     {#if view === "calendar"}
     <div class="mt-2 grid gap-4 lg:grid-cols-[minmax(0,1fr)_330px]">

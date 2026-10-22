@@ -10,14 +10,23 @@
   import SectionForm from "./composition-section-form.svelte";
   import MediaLinks from "./composition-media-links.svelte";
   import ImportForm from "./composition-import-form.svelte";
-  import Reading from "./composition-reading.svelte";
+  import ScriptRegister from "./script-register.svelte";
+  import VideoBatch from "./composition-video-batch.svelte";
+  import MediaBoard from "./composition-media-board.svelte";
+  import SceneMedia from "./composition-scene-media.svelte";
+  import SceneLineEditor from "./scene-line-editor.svelte";
   import Attachments from "./composition-attachments.svelte";
   import { formatTime, sectionOrder, type CompositionBoard, type ImportPreview } from "$lib/domain/composition";
   let { pid }: { pid: string } = $props();
-  type Tab = "section" | "media" | "attachments" | "reading" | "import";
+  type Tab = "register" | "videos" | "lines" | "section" | "media" | "attachments" | "import";
   let board = $state<CompositionBoard | null>(null);
   let selectedId = $state("");
   let tab = $state<Tab>("section");
+  let showMore = $state(false);
+  // "AI 없이 직접 만들기"로 들어와 아직 아무것도 쓰지 않은 첫 장 하나뿐인 상태 — AI 등록으로 되돌아갈 수 있게 안내한다.
+  const blankStart = $derived(Boolean(board?.canEdit) && board?.sections.length === 1 && !board.sections[0].scriptText.trim() && !board.sections[0].lyrics.trim() && !board.sections[0].media.length && !board.sections[0].sourceSceneId);
+  // 구성이 아직 없는 처음 화면은 대본 등록만 보여 준다(구간 선택·탭은 구성이 생긴 뒤에).
+  const firstRun = $derived(Boolean(board?.canEdit) && (board?.sections.length ?? 0) === 0 && tab === "register");
   let loading = $state(true);
   let busy = $state(false);
   let saving = $state(false);
@@ -25,28 +34,30 @@
   let attachmentDirty = $state(false);
   let stale = $state(false);
   let error = $state("");
-  let sectionDirty = $state(false), mediaDirty = $state(false), importDirty = $state(false);
+  let sectionDirty = $state(false), mediaDirty = $state(false), importDirty = $state(false), registerDirty = $state(false), videoDirty = $state(false), lineDirty = $state(false), lineSaving = $state(false);
   let resetKey = $state(0);
   let disposed = false;
-  const unsaved = $derived(sectionDirty || mediaDirty || importDirty || attachmentDirty);
-  const locked = $derived(busy || transferring || loading || stale);
+  const unsaved = $derived(sectionDirty || mediaDirty || importDirty || attachmentDirty || registerDirty || videoDirty || lineDirty);
+  const locked = $derived(busy || transferring || loading || stale || lineSaving);
   const selected = $derived(board?.sections.find((s) => s.id === selectedId));
-  const rootCount = $derived(board?.sections.filter((s) => !s.parentId).length ?? 0);
+  const chapterCount = $derived(board?.sections.filter((s) => s.kind === "CHAPTER" || s.kind === "ACT").length ?? 0);
+  const sceneCount = $derived(board?.sections.filter((s) => s.kind === "SCENE").length ?? 0);
+  const otherCount = $derived((board?.sections.length ?? 0) - chapterCount - sceneCount);
   const base = $derived(`/productions/${pid}/composition`);
 
-  function clearDraftFlags() { sectionDirty = false; mediaDirty = false; importDirty = false; attachmentDirty = false; resetKey += 1; }
+  function clearDraftFlags() { sectionDirty = false; mediaDirty = false; importDirty = false; attachmentDirty = false; registerDirty = false; videoDirty = false; lineDirty = false; resetKey += 1; }
   function canLeaveDraft() {
-    if (busy || transferring) return false;
+    if (busy || transferring || lineSaving) return false;
     if (unsaved && !window.confirm("저장하지 않은 입력이 있습니다. 필요한 내용을 복사했거나 입력을 버려도 괜찮으면 계속하세요.")) return false;
     clearDraftFlags(); return true;
   }
   beforeNavigate((navigation) => {
-    if (saving || transferring) { navigation.cancel(); toast.info("파일 업로드 또는 저장 요청을 처리 중입니다."); return; }
+    if (saving || transferring || lineSaving) { navigation.cancel(); toast.info("파일 업로드 또는 저장 요청을 처리 중입니다."); return; }
     if (unsaved && !window.confirm("저장하지 않은 입력을 남기고 이동할까요?")) navigation.cancel();
   });
   onMount(() => {
     void reload(false);
-    const unload = (event: BeforeUnloadEvent) => { if (unsaved || saving || transferring) { event.preventDefault(); event.returnValue = ""; } };
+    const unload = (event: BeforeUnloadEvent) => { if (unsaved || saving || transferring || lineSaving) { event.preventDefault(); event.returnValue = ""; } };
     window.addEventListener("beforeunload", unload);
     return () => window.removeEventListener("beforeunload", unload);
   });
@@ -57,9 +68,16 @@
     if (disposed) return;
     const firstLoad = !board;
     board = result;
-    const wanted = preferred ?? selectedId;
+    // 큐시트 등에서 ?section=구간ID&tab=lines 로 들어오면 그 구간의 그 탭을 연다.
+    const params = firstLoad && typeof location !== "undefined" ? new URL(location.href).searchParams : null;
+    const linked = params?.get("section");
+    const wanted = preferred ?? (linked && result.sections.some((s) => s.id === linked) ? linked : selectedId);
+    if (params?.get("tab") === "lines" && result.canEdit) tab = "lines";
+    // ?tab=videos 로 들어오면 영상 연결 화면을 바로 연다(구성이 비어 있으면 대본 등록이 먼저).
+    if (params?.get("tab") === "videos" && result.sections.length) tab = "videos";
     selectedId = result.sections.some((s) => s.id === wanted) ? wanted : sectionOrder(result.sections)[0]?.id ?? "";
-    if (firstLoad && !result.canEdit) tab = "reading";
+    // 아직 구성이 없으면 대본 등록부터 시작한다.
+    if (firstLoad && result.canEdit && result.sections.length === 0) tab = "register";
     stale = false;
   }
   async function reload(confirmDraft = true) {
@@ -99,13 +117,35 @@
     const count = board?.sections.filter((s) => s.parentId === parentId).length ?? 0;
     if (await mutate("/sections", { parentId, kind: parentId ? "ACT" : "CHAPTER", title: `${count + 1}${parentId ? '막' : '장'}` })) tab = "section";
   }
+  // 연결된 자료를 해제한다(확인은 자료 창에서 이미 받았다).
+  async function unlinkMedia(sectionId: string, mediaId: string) {
+    await mutate(`/sections/${sectionId}/media/${mediaId}`, {}, 'DELETE', selectedId);
+  }
+  function openMediaSettings(sectionId: string) {
+    if (!canLeaveDraft()) return;
+    selectedId = sectionId; tab = 'media';
+  }
   async function archive(id: string) {
     const title = board?.sections.find((s) => s.id === id)?.title ?? "구간";
     if (window.confirm(`“${title}”와 하위 구간을 보관할까요? 원본은 남고 아래 보관함에서 복원할 수 있습니다.`)) await mutate(`/sections/${id}/archive`);
   }
+  // 비어 있는 첫 장을 보관하고 대본 등록(AI) 첫 화면으로 돌아간다.
+  async function backToRegister() {
+    const blank = board?.sections[0];
+    if (!blank || !blankStart || !canLeaveDraft()) return;
+    if (await mutate(`/sections/${blank.id}/archive`)) tab = 'register';
+  }
   async function reorder(parentId: string | null, sectionIds: string[]) {
     if (!window.confirm("같은 단계의 구간을 새 순서대로 자동 연결합니다. 지정했던 시작 위치는 자동으로 바뀌며 자료의 상대 시간은 유지됩니다. 이동할까요?")) return;
     await mutate("/reorder", { parentId, sectionIds }, "POST", selectedId);
+  }
+  // 대본(큐시트)과 이 구간의 글을 한 방향으로 맞춘다.
+  async function syncFrom(direction: 'PULL' | 'PUSH') {
+    if (!selected) return;
+    const message = direction === 'PULL'
+      ? `“${selected.title}” 구간의 글을 대본(큐시트)의 글로 바꿉니다. 이 구간에서 따로 고친 글은 사라집니다. 진행할까요?`
+      : `대본(큐시트)의 줄을 “${selected.title}” 구간의 글로 바꿉니다. 그대로인 줄은 시간·주석이 유지되고, 지워진 줄에 걸린 주석·음악 큐는 연결이 끊깁니다. 진행할까요?`;
+    if (window.confirm(message)) await mutate(`/sections/${selected.id}/sync`, { direction }, 'POST', selected.id);
   }
   async function preview(source: { rawText?: string; scriptId?: string }): Promise<ImportPreview> {
     return apiRequest<ImportPreview>(`${base}/imports/preview`, { method: "POST", body: JSON.stringify(source) });
@@ -124,34 +164,77 @@
 <svelte:head><title>장·막 구성 — {board?.production.title ?? '공연'} · 아트브릿지</title></svelte:head>
 <div class="composition-workspace mx-auto w-full min-w-0 max-w-7xl space-y-4">
   <header class="flex flex-wrap items-start justify-between gap-3">
-    <div><div class="flex flex-wrap items-center gap-2"><h1 class="text-2xl font-bold tracking-tight">장·막 구성</h1>{#if board}<Badge variant="secondary">{board.canEdit ? '제작 편집' : '열람 전용'}</Badge>{/if}</div><p class="mt-1 text-sm leading-relaxed text-muted-foreground">구간을 만들고, 대본·가사·자료를 연결해 공연 순서를 정리하세요.</p></div>
-    <div class="flex flex-wrap gap-2"><Button href={`/app/p/${pid}`} variant="ghost" size="sm">공연 홈</Button><Button href={`/app/p/${pid}/cuesheet`} variant="outline" size="sm">기존 큐시트</Button><Button variant="outline" size="sm" disabled={busy || transferring} onclick={() => reload()}>새로고침</Button></div>
+    <div><div class="flex flex-wrap items-center gap-2"><h1 class="text-2xl font-bold tracking-tight">장·막 구성</h1>{#if board}<Badge variant="secondary">{board.canEdit ? '제작 편집' : '열람 전용'}</Badge>{/if}</div><p class="mt-1 text-sm leading-relaxed text-muted-foreground">대본을 올리면 AI가 장면별로 정리해 줍니다. 장면마다 영상을 붙이고 글을 고쳐 공연 순서를 완성하세요.</p></div>
+    <div class="flex flex-wrap gap-2"><Button href={`/app/p/${pid}`} variant="ghost" size="sm">공연 홈</Button><Button href={`/app/p/${pid}/cuesheet`} variant="outline" size="sm">큐시트</Button><Button variant="outline" size="sm" disabled={busy || transferring} onclick={() => reload()}>새로고침</Button></div>
   </header>
   {#if error}<div role="alert" class="rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm leading-relaxed text-destructive">{error}</div>{/if}
   {#if loading}<div class="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)]"><Skeleton class="h-80 rounded-2xl" /><Skeleton class="h-[32rem] rounded-2xl" /></div>
   {:else if board}
-    <div class="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl border bg-card p-3 text-sm"><span>상위 구간 <strong>{rootCount}개</strong></span><span>전체 구성 <strong>{board.sections.length}개</strong></span><span>예상 시간 <strong class="font-mono tabular-nums">{formatTime(board.durationMs)}</strong></span>{#if unsaved}<span class="ml-auto text-primary">저장하지 않은 변경</span>{:else}<span class="ml-auto text-xs text-muted-foreground">저장 버전 {board.revision}</span>{/if}</div>
-    <div class="grid min-w-0 items-start gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
-      <SectionList sections={board.sections} {selectedId} canEdit={board.canEdit} busy={locked} onSelect={choose} onCreate={(parentId) => void create(parentId)} onReorder={(parentId, ids) => void reorder(parentId, ids)} onDuplicate={(id) => void mutate(`/sections/${id}/duplicate`)} onArchive={(id) => void archive(id)} />
+    {#if board.sections.length}<div class="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl border bg-card p-3 text-sm">{#if chapterCount}<span>장·막 <strong>{chapterCount}개</strong></span>{/if}{#if sceneCount}<span>장면 <strong>{sceneCount}개</strong></span>{/if}{#if otherCount}<span>기타 구간 <strong>{otherCount}개</strong></span>{/if}<span>예상 시간 <strong class="font-mono tabular-nums">{formatTime(board.durationMs)}</strong></span>{#if unsaved}<span class="ml-auto text-primary">저장하지 않은 변경</span>{/if}</div>{/if}
+    <div class={["grid min-w-0 items-start gap-4", board.sections.length > 0 && "lg:grid-cols-[280px_minmax(0,1fr)]"]}>
+      {#if board.sections.length}
+      <!-- 좁은 화면: 긴 목록 대신 구간 선택 상자를 위에 둔다(편집 영역이 바로 보이도록). -->
+      <div class="rounded-2xl border bg-card p-3 lg:hidden">
+        <label class="grid gap-1 text-xs font-medium text-muted-foreground">고칠 장면 고르기
+          <select class="bg-background h-12 w-full rounded-lg border px-3 text-base text-foreground" value={selectedId} disabled={locked} onchange={(event) => choose(event.currentTarget.value)}>
+            {#each sectionOrder(board.sections) as section (section.id)}<option value={section.id}>{section.parentId ? '↳ ' : ''}{section.title} · {formatTime(section.timing.startMs)}</option>{/each}
+          </select>
+        </label>
+        {#if board.canEdit}<div class="mt-2 flex flex-wrap gap-2"><Button size="sm" variant="outline" class="min-h-10" disabled={locked} onclick={() => void create(null)}>막·장 추가</Button><Button size="sm" variant="outline" class="min-h-10" disabled={locked || !selected || !!selected.parentId} onclick={() => void create(selectedId)}>이 막에 장면 추가</Button></div>{/if}
+      </div>
+      <div class="hidden lg:block">
+              <SectionList sections={board.sections} {selectedId} canEdit={board.canEdit} busy={locked} onSelect={choose} onCreate={(parentId) => void create(parentId)} onReorder={(parentId, ids) => void reorder(parentId, ids)} onDuplicate={(id) => void mutate(`/sections/${id}/duplicate`)} onArchive={(id) => void archive(id)} />
+      </div>
+      {/if}
       <div class="min-w-0 overflow-hidden rounded-2xl border bg-card">
+        {#if !firstRun}
         <nav class="flex flex-wrap gap-1 border-b p-2" aria-label="구성 작업 선택">
-          {#each [{ id: 'section', label: '구간 편집' }, { id: 'media', label: '재생 자료' }, { id: 'attachments', label: '참고 첨부' }, { id: 'reading', label: '대본 미리보기' }, ...(board.canEdit ? [{ id: 'import', label: '전체 가져오기' }] : [])] as item (item.id)}<Button variant={tab === item.id ? 'default' : 'ghost'} size="sm" aria-pressed={tab === item.id} disabled={busy || transferring} onclick={() => changeTab(item.id as Tab)}>{item.label}</Button>{/each}
+          {#each [...(board.canEdit ? [{ id: 'register', label: '대본 등록' }] : []), { id: 'videos', label: '영상·자료' }, { id: 'section', label: '글 고치기' }, ...(board.canEdit ? [{ id: 'lines', label: '줄별 고치기' }] : [])] as item (item.id)}<Button variant={tab === item.id ? 'default' : 'ghost'} size="sm" aria-pressed={tab === item.id} disabled={busy || transferring} onclick={() => changeTab(item.id as Tab)}>{item.label}</Button>{/each}
+          <Button variant={['media', 'attachments', 'import'].includes(tab) ? 'default' : 'ghost'} size="sm" aria-expanded={showMore || ['media', 'attachments', 'import'].includes(tab)} onclick={() => (showMore = !showMore)}>더 보기 {showMore || ['media', 'attachments', 'import'].includes(tab) ? '▴' : '▾'}</Button>
+          <Button href={`/app/p/${pid}/live${selectedId ? `?section=${selectedId}` : ''}`} variant="outline" size="sm" class="ms-auto">연습 화면 미리보기</Button>
         </nav>
+        {#if showMore || ['media', 'attachments', 'import'].includes(tab)}
+        <nav class="bg-muted/30 flex flex-wrap gap-1 border-b p-2" aria-label="더 보기">
+          {#each [{ id: 'media', label: '자료 설정 (길이·음량·악보)' }, { id: 'attachments', label: '참고 파일 첨부' }, ...(board.canEdit ? [{ id: 'import', label: '대본 직접 나누기' }] : [])] as item (item.id)}<Button variant={tab === item.id ? 'default' : 'ghost'} size="sm" aria-pressed={tab === item.id} disabled={busy || transferring} onclick={() => changeTab(item.id as Tab)}>{item.label}</Button>{/each}
+        </nav>
+        {/if}
+        {/if}
         <div class="p-4 sm:p-6">
+          {#if tab === 'register' && board.canEdit}
+            <!-- 등록 마법사는 저장 뒤 화면이 새로고침되어도 '완료' 안내가 남도록 키 블록 밖에 둔다. -->
+            <ScriptRegister {pid} {busy} hasSections={board.sections.length > 0} bind:dirty={registerDirty} onPreview={preview} onCompose={(draft) => mutate('/imports/apply', { sections: draft.sections }, 'POST', undefined, 'register')} onManual={() => { if (canLeaveDraft()) { tab = 'section'; if (!board?.sections.length) void create(null); } }} onVideos={() => { if (canLeaveDraft()) tab = 'videos'; }} />
+            {#if firstRun && board.scripts.length}<p class="mt-5 rounded-xl border border-dashed p-3 text-sm leading-relaxed">이미 등록된 대본이 {board.scripts.length}개 있습니다. <button type="button" class="text-primary font-semibold underline underline-offset-4" onclick={() => changeTab('import')}>그 대본으로 장·막 구성 만들기</button></p>{/if}
+          {:else if tab === 'lines' && board.canEdit}
+            {#if selected?.sourceSceneId && selected.sourceScriptId}
+              <div class="mb-4"><p class="text-xs text-muted-foreground">{selected.parentId ? `${board.sections.find((s) => s.id === selected.parentId)?.title ?? ''} / ` : ''}선택한 구간</p></div>
+              <SceneLineEditor {pid} scriptId={selected.sourceScriptId} sceneId={selected.sourceSceneId} sceneTitle={selected.title} canEdit={board.canEdit} onChanged={() => fetchBoard(selected!.id)} onDirty={(dirty) => lineDirty = dirty} onWorking={(working) => lineSaving = working} />
+            {:else}
+              <div class="py-10 text-center"><h2 class="text-lg font-semibold">이 항목은 줄별로 고칠 수 없습니다</h2><p class="mx-auto mt-2 max-w-md text-sm leading-relaxed text-muted-foreground">AI로 만든 장면(예: 제1장 새벽의 우체국)만 줄별로 고칠 수 있습니다. 위에서 장면을 고르거나, 이 항목은 ‘글 고치기’에서 고치세요.</p></div>
+            {/if}
+          {:else if tab === 'videos'}
+            <div class="space-y-8">
+              <MediaBoard {pid} sections={board.sections} canEdit={board.canEdit} onChanged={() => fetchBoard(selectedId)} onUnlink={unlinkMedia} onSettings={openMediaSettings} />
+              {#if board.canEdit}<div class="border-t pt-6"><VideoBatch {pid} sections={board.sections} {busy} bind:dirty={videoDirty} onDone={() => fetchBoard()} /></div>{/if}
+            </div>
+          {:else}
           {#key `${selectedId}-${board.revision}-${resetKey}-${tab}`}
+            {#if blankStart && tab === 'section'}<div class="mb-4 space-y-2 rounded-xl border border-primary/30 bg-primary/5 p-3 text-sm leading-relaxed"><p><strong>아직 비어 있는 첫 장입니다.</strong> 직접 써도 되고, 대본 파일이나 글이 있으면 AI가 한 번에 장면·배역·큐를 만들어 줍니다.</p><Button size="sm" disabled={locked} onclick={() => void backToRegister()}>AI로 대본 등록하러 가기</Button></div>{/if}
             {#if tab === 'import' && board.canEdit}<ImportForm scripts={board.scripts} {busy} bind:dirty={importDirty} onPreview={preview} onApply={async (draft) => { const done = await mutate('/imports/apply', { sections: draft.sections, sourceAssetId: draft.sourceAssetId }, 'POST', undefined, 'import'); if (done) tab = 'section'; return done; }} />
-            {:else if tab === 'reading'}<Reading {pid} sections={board.sections} durationMs={board.durationMs} {selectedId} />
             {:else if selected}
-              <div class="mb-5"><p class="text-xs text-muted-foreground">{selected.parentId ? `${board.sections.find((s) => s.id === selected.parentId)?.title ?? ''} / ` : ''}선택한 구간</p><h2 class="mt-1 break-words text-lg font-semibold">{selected.title}</h2>{#if selected.sourceScriptId}<p class="mt-1 text-xs text-muted-foreground">기존 대본에서 가져온 사본입니다. <a href={`/app/p/${pid}/script`} class="underline">기존 대본 보기</a></p>{/if}</div>
-              {#if tab === 'section'}<SectionForm section={selected} sections={board.sections} canEdit={board.canEdit} {busy} bind:dirty={sectionDirty} onSave={(fields) => mutate(`/sections/${selected!.id}`, fields, 'PATCH', selected!.id, 'section')} />
+              <div class="mb-5"><p class="text-xs text-muted-foreground">{selected.parentId ? `${board.sections.find((s) => s.id === selected.parentId)?.title ?? ''} / ` : ''}선택한 구간</p><h2 class="mt-1 break-words text-lg font-semibold">{selected.title}</h2>{#if selected.syncState === 'SYNCED'}<p class="mt-1 text-xs text-emerald-700 dark:text-emerald-400">✓ 큐시트·대본과 같은 글입니다. 여기서 고치면 대본 줄도 함께 바뀌고, 대본 편집에서 고쳐도 이 구간이 따라옵니다.</p>
+                {:else if selected.syncState === 'DIVERGED'}<div class="mt-2 space-y-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs leading-relaxed"><p><strong>큐시트(대본)의 글과 달라졌습니다.</strong> 어느 쪽이 맞는지 골라 한쪽으로 맞추세요. 맞추기 전에는 서로 자동으로 따라가지 않습니다.</p><div class="flex flex-wrap gap-2"><Button size="sm" variant="outline" disabled={locked || !board.canEdit} onclick={() => void syncFrom('PULL')}>대본의 글로 이 구간 갱신</Button><Button size="sm" variant="outline" disabled={locked || !board.canEdit} onclick={() => void syncFrom('PUSH')}>이 구간의 글로 대본 갱신</Button></div></div>
+                {:else if selected.sourceScriptId}<p class="mt-1 text-xs text-muted-foreground">기존 대본에서 가져온 사본입니다. <a href={`/app/p/${pid}/script`} class="underline">기존 대본 보기</a></p>{/if}</div>
+              {#if tab === 'section'}<SceneMedia {pid} sections={board.sections} section={selected} canEdit={board.canEdit} onChanged={() => fetchBoard(selected!.id)} onUnlink={unlinkMedia} onSettings={openMediaSettings} onManage={() => changeTab('videos')} />
+              <SectionForm section={selected} sections={board.sections} canEdit={board.canEdit} {busy} bind:dirty={sectionDirty} onSave={(fields) => mutate(`/sections/${selected!.id}`, fields, 'PATCH', selected!.id, 'section')} />
               {:else if tab === 'attachments'}<Attachments {pid} section={selected} sections={board.sections} {busy} {stale} canEdit={board.canEdit} bind:dirty={attachmentDirty} bind:transferring onAttach={(assetIds) => mutate(`/sections/${selected!.id}/attachments`, { assetIds }, 'POST', selected!.id, 'attachments')} onUnlink={(id) => { if (window.confirm('이 구간에서 참고 첨부를 해제할까요? 원본과 다른 구간의 첨부는 유지됩니다.')) void mutate(`/sections/${selected!.id}/media/${id}`, {}, 'DELETE', selected!.id); }} />
               {:else}<MediaLinks {pid} section={selected} {busy} canEdit={board.canEdit} bind:dirty={mediaDirty} onSave={(id, fields) => mutate(`/sections/${selected!.id}/media${id ? `/${id}` : ''}`, fields, id ? 'PATCH' : 'POST', selected!.id, 'media')} onUnlink={(id) => { if (window.confirm('이 구간에서 자료 연결을 해제할까요? 원본 파일은 유지됩니다.')) void mutate(`/sections/${selected!.id}/media/${id}`, {}, 'DELETE', selected!.id); }} />{/if}
             {:else}<div class="py-14 text-center"><h2 class="text-lg font-semibold">아직 구성된 구간이 없습니다</h2><p class="mx-auto mt-2 max-w-md text-sm leading-relaxed text-muted-foreground">‘장 추가’로 첫 구간을 만들거나 ‘전체 가져오기’에서 기존 대본을 나누어 시작하세요.</p></div>{/if}
           {/key}
+          {/if}
         </div>
       </div>
     </div>
     {#if board.canEdit && board.archived.length}<details class="rounded-xl border bg-card p-4"><summary class="cursor-pointer text-sm font-medium">보관함 · {board.archived.length}개 구간</summary><p class="mt-2 text-xs text-muted-foreground">상위 구간을 복원하면 함께 보관했던 하위 구간도 복원됩니다.</p><div class="mt-3 space-y-2">{#each board.archived.filter((s) => !s.parentId || !board!.archived.some((p) => p.id === s.parentId)) as item (item.id)}<div class="flex items-center justify-between gap-3 rounded-lg bg-muted/30 p-3"><span class="min-w-0 break-words text-sm">{item.title}</span><Button size="sm" variant="outline" disabled={locked} onclick={() => void mutate(`/sections/${item.id}/restore`)}>복원</Button></div>{/each}</div></details>{/if}
-    <p class="text-xs leading-relaxed text-muted-foreground">기존 대본·큐시트·일정은 보존됩니다. 새 장·막 구성과 기존 큐시트의 편집 내용은 자동 동기화되지 않습니다.</p>
+    <p class="text-xs leading-relaxed text-muted-foreground">저장한 장·막 구성은 <a class="underline" href={`/app/p/${pid}/live`}>개인 연습</a>과 대본 화면에 반영됩니다. 기존 대본·큐시트 원본은 별도로 보존하며, 원본 장면에 연결된 큐는 연습에서 구간 시작에 맞춰 재배치합니다.</p>
   {:else}<div class="rounded-2xl border p-8 text-center"><p class="text-sm text-muted-foreground">공연 접근 권한과 장·막 구성 DB 업데이트 상태를 확인하세요.</p><Button class="mt-4" variant="outline" disabled={busy} onclick={() => reload(false)}>다시 불러오기</Button></div>{/if}
 </div>
