@@ -5,6 +5,7 @@ import { CurrentUser } from "../common/decorators/current-user.decorator";
 import { JwtAuthGuard } from "../common/guards/jwt-auth.guard";
 import { RolesGuard } from "../common/guards/roles.guard";
 import type { RequestUser } from "../common/types/request-user";
+import { AdminOpsService } from "./admin-ops.service";
 import { AdminService } from "./admin.service";
 import {
   AdminListQueryDto,
@@ -12,9 +13,11 @@ import {
   CreateChecklistTemplateDto,
   CreateOrganizationDto,
   ProfileRequestDto,
+  SetUserPasswordDto,
   UpdateChecklistTemplateDto,
   UpdateOrganizationDto,
-  UpdateSystemSettingDto
+  UpdateSystemSettingDto,
+  UpdateUserProfileDto
 } from "./dto";
 
 @ApiTags("admin")
@@ -23,7 +26,19 @@ import {
 @PlatformRoles("SUPER_ADMIN")
 @Controller("admin")
 export class AdminController {
-  constructor(private readonly adminService: AdminService) {}
+  constructor(private readonly adminService: AdminService, private readonly ops: AdminOpsService) {}
+
+  // 공연별 준비 현황(참여자·대본·영상·큐·일정)과 확인이 필요한 일.
+  @Get("overview")
+  overview() {
+    return this.ops.overview();
+  }
+
+  // AI·저장소(R2 CORS 포함)·메일·DB 상태 점검. refresh=1이면 캐시를 쓰지 않는다.
+  @Get("system-health")
+  systemHealth(@Query("refresh") refresh?: string) {
+    return this.ops.health(refresh === "1");
+  }
 
   @Get()
   getConsole(@CurrentUser() user: RequestUser) {
@@ -57,6 +72,11 @@ export class AdminController {
   @Get("users")
   listUsers(@Query() query: AdminListQueryDto) {
     return this.adminService.listUsers(query);
+  }
+
+  @Get("members/search")
+  searchMembers(@Query() query: AdminListQueryDto) {
+    return this.adminService.searchMembers(query);
   }
 
   @Get("members")
@@ -93,9 +113,24 @@ export class AdminController {
     return this.adminService.changeUserStatus(userId, dto, user);
   }
 
+  @Patch("users/:userId")
+  updateUserProfile(@Param("userId") userId: string, @Body() dto: UpdateUserProfileDto, @CurrentUser() user: RequestUser) {
+    return this.adminService.updateUserProfile(userId, dto, user);
+  }
+
+  @Post("users/:userId/password")
+  setUserPassword(@Param("userId") userId: string, @Body() dto: SetUserPasswordDto, @CurrentUser() user: RequestUser) {
+    return this.adminService.setUserPassword(userId, dto, user);
+  }
+
   @Post("users/:userId/profile-request")
   requestProfile(@Param("userId") userId: string, @Body() dto: ProfileRequestDto, @CurrentUser() user: RequestUser) {
     return this.adminService.requestProfile(userId, dto, user);
+  }
+
+  @Get("activity-logs/search")
+  searchActivityLogs(@Query() query: AdminListQueryDto) {
+    return this.adminService.searchActivityLogs(query);
   }
 
   @Get("activity-logs")

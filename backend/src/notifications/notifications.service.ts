@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import type { RequestUser } from "../common/types/request-user";
@@ -118,9 +119,26 @@ export class NotificationsService {
 
   async createNotifications(inputs: CreateNotificationInput[]) {
     const unique = this.uniqueInputs(inputs);
+    if (unique.length === 0) return [];
+    const ids = unique.map(() => randomUUID());
+    const rows = await this.prisma.notification.createManyAndReturn({
+      data: unique.map((input, index) => ({
+        id: ids[index],
+        userId: input.userId,
+        productionId: input.productionId ?? null,
+        type: input.type,
+        payload: input.payload ?? {}
+      })),
+      include: { production: { select: { id: true, title: true, currentPhase: true } } }
+    });
+    const byId = new Map(rows.map((row) => [row.id, row]));
     const created = [];
-    for (const input of unique) {
-      created.push(await this.createNotification(input));
+    for (let index = 0; index < unique.length; index += 1) {
+      const row = byId.get(ids[index]);
+      if (!row) continue;
+      const serialized = this.serialize(row);
+      this.gateway.emitNotificationCreated(unique[index].userId, serialized);
+      created.push(serialized);
     }
     return created;
   }
@@ -188,6 +206,20 @@ export class NotificationsService {
     const beforeRoles = this.stringListValue(payload.beforeRoles);
     const productionRoot = productionId ? `/app/p/${productionId}` : "/app";
 
+    if (type === "board.notice_created") {
+      return {
+        title: "새 공지가 올라왔어요",
+        body: `${this.stringValue(payload.authorName) || "제작진"}: ${this.stringValue(payload.postTitle) || "공지"}`,
+        href: `${productionRoot}/board/${this.stringValue(payload.postId)}`
+      };
+    }
+    if (type === "board.comment_created") {
+      return {
+        title: payload.mine === true ? "내 글에 댓글이 달렸어요" : "내가 댓글 단 글에 새 댓글이 있어요",
+        body: `${this.stringValue(payload.authorName) || "멤버"}: ${this.stringValue(payload.snippet) || this.stringValue(payload.postTitle)}`,
+        href: `${productionRoot}/board/${this.stringValue(payload.postId)}`
+      };
+    }
     if (type === "profile.request") {
       return {
         title: "프로필 보완 요청",

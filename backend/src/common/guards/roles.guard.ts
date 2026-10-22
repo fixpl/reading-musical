@@ -1,5 +1,7 @@
-import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from "@nestjs/common";
+import { CanActivate, ExecutionContext, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
+import { PATH_METADATA } from "@nestjs/common/constants";
+import { ALLOW_DELETED_PRODUCTION } from "../decorators/allow-deleted-production.decorator";
 import type { PlatformRole, ProductionRole } from "@prisma/client";
 import { PrismaService } from "../../prisma/prisma.service";
 import { PLATFORM_ROLES_KEY } from "../decorators/platform-roles.decorator";
@@ -29,11 +31,20 @@ export class RolesGuard implements CanActivate {
       context.getClass()
     ]);
 
+    const request = context.switchToHttp().getRequest<RequestLike>();
+    const controllerPath = this.reflector.get<string>(PATH_METADATA, context.getClass());
+    const scopedId = request.params?.productionId ?? request.params?.pid
+      ?? ((controllerPath === "productions" || productionRoles?.length) ? request.params?.id : undefined);
+    const allowDeleted = this.reflector.getAllAndOverride<boolean>(ALLOW_DELETED_PRODUCTION, [context.getHandler(), context.getClass()]);
+    if (scopedId && !allowDeleted) {
+      const production = await this.prisma.production.findUnique({ where: { id: scopedId }, select: { deletedAt: true } });
+      if (production?.deletedAt) throw new NotFoundException("공연을 찾을 수 없습니다.");
+    }
+
     if (!platformRoles?.length && !productionRoles?.length) {
       return true;
     }
 
-    const request = context.switchToHttp().getRequest<RequestLike>();
     const user = request.user;
     if (!user) {
       throw new ForbiddenException("이 작업을 할 권한이 없어요");

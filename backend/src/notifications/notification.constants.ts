@@ -5,6 +5,7 @@ export const CHANGE_NOTIFICATION_TYPES = [
   "schedule.event_updated",
   "schedule.event_canceled",
   "schedule.attendance_reminder",
+  "board.notice_created",
   "script.version_created",
   "script.version_restored",
   "music.cue_created",

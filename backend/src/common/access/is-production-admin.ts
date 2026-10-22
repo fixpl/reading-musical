@@ -34,5 +34,5 @@ export async function isProductionAdmin(
     prisma.production.findUnique({ where: { id: productionId }, select: { organizationId: true } }),
     prisma.user.findUnique({ where: { id: user.id }, select: { organizationId: true } })
   ]);
-  return Boolean(production && dbUser && production.organizationId === dbUser.organizationId);
+  return Boolean(dbUser?.organizationId && production?.organizationId === dbUser.organizationId);
 }

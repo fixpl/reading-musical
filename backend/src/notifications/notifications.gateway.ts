@@ -24,6 +24,7 @@ type GuestReadingSocket = {
   accessId: string;
   productionId: string;
   eventId: string;
+  expiresAt: number;
 };
 
 type ReadingSessionJoinBody = {
@@ -140,6 +141,10 @@ export class NotificationsGateway implements OnGatewayConnection, OnGatewayDisco
       if (guestReading.productionId !== productionId || guestReading.eventId !== eventId) {
         return { ok: false, message: "게스트 링크와 다른 리딩 일정에는 접근할 수 없어요." };
       }
+      if (guestReading.expiresAt <= Date.now()) {
+        this.closeGuestSocket(client);
+        return { ok: false, message: "게스트 리딩 링크가 만료되었거나 회수됐어요." };
+      }
       await client.join(this.readingSessionRoom(eventId));
       return { ok: true, mode: "guest", room: this.readingSessionRoom(eventId) };
     }
@@ -198,24 +203,68 @@ export class NotificationsGateway implements OnGatewayConnection, OnGatewayDisco
   emitReadingSessionEvent(eventId: string, event: unknown) {
     const type = this.readingEventType(event);
     const room = this.readingSessionRoom(eventId);
+    this.disconnectExpiredGuests(eventId);
     this.server?.to(room).emit("reading-session.event", event);
     this.server?.to(room).emit(`reading-session.${type}`, event);
+  }
+
+  /** 철회된 게스트 링크로 붙어 있는 소켓을 모두 끊는다. */
+  disconnectGuestAccess(accessId: string) {
+    this.forEachGuestSocket((socket) => {
+      if (socket.data.guestReading?.accessId === accessId) this.closeGuestSocket(socket);
+    });
+  }
+
+  private disconnectExpiredGuests(eventId: string) {
+    const now = Date.now();
+    this.forEachGuestSocket((socket) => {
+      const guest = socket.data.guestReading;
+      if (guest && guest.eventId === eventId && guest.expiresAt <= now) this.closeGuestSocket(socket);
+    });
+  }
+
+  private forEachGuestSocket(callback: (socket: NotificationSocket) => void) {
+    // With a namespaced gateway, @WebSocketServer() is the Namespace, whose `sockets` is a Map.
+    const sockets = (this.server as unknown as { sockets?: Map<string, NotificationSocket> } | undefined)?.sockets;
+    if (!sockets || typeof sockets.values !== "function") return;
+    for (const socket of Array.from(sockets.values())) {
+      if (socket.data?.guestReading) callback(socket);
+    }
+  }
+
+  private closeGuestSocket(socket: NotificationSocket) {
+    socket.emit("notification.error", { message: "게스트 리딩 링크가 만료되었거나 회수됐어요." });
+    socket.disconnect(true);
+  }
+
+  emitBoardChanged(userIds: string[], productionId: string, postId: string) {
+    // Refetch through current API authorization. Do not broadcast private text
+    // or use production rooms whose membership may have changed since login.
+    if (userIds.length) this.server?.to(userIds.map((id) => this.userRoom(id))).emit("board.changed", { productionId, postId });
   }
 
   private async connectGuestReading(client: NotificationSocket, token: string) {
     try {
       const access = await this.prisma.guestReadingAccess.findUnique({
         where: { token },
-        select: { id: true, productionId: true, eventId: true, expiresAt: true, revokedAt: true }
+        select: {
+          id: true,
+          productionId: true,
+          eventId: true,
+          expiresAt: true,
+          revokedAt: true,
+          production: { select: { deletedAt: true } }
+        }
       });
-      if (!access || access.revokedAt || access.expiresAt.getTime() <= Date.now()) {
+      if (!access || access.revokedAt || access.production.deletedAt || access.expiresAt.getTime() <= Date.now()) {
         throw new Error("inactive guest token");
       }
 
       client.data.guestReading = {
         accessId: access.id,
         productionId: access.productionId,
-        eventId: access.eventId
+        eventId: access.eventId,
+        expiresAt: access.expiresAt.getTime()
       };
       await client.join(this.readingSessionRoom(access.eventId));
       client.emit("reading-session.connected", {
@@ -230,12 +279,10 @@ export class NotificationsGateway implements OnGatewayConnection, OnGatewayDisco
     }
   }
 
+  // 토큰은 auth·Authorization 헤더로만 받는다. query string은 프록시 로그에 남아 받지 않는다.
   private extractToken(client: NotificationSocket) {
     const authToken = this.stringValue(client.handshake.auth?.token);
     if (authToken) return authToken;
-
-    const queryToken = this.stringValue(client.handshake.query?.token);
-    if (queryToken) return queryToken;
 
     const header = client.handshake.headers.authorization;
     if (typeof header === "string" && header.toLowerCase().startsWith("bearer ")) {
@@ -247,9 +294,7 @@ export class NotificationsGateway implements OnGatewayConnection, OnGatewayDisco
   private extractGuestReadingToken(client: NotificationSocket) {
     return (
       this.stringValue(client.handshake.auth?.guestReadingToken) ||
-      this.stringValue(client.handshake.auth?.guestToken) ||
-      this.stringValue(client.handshake.query?.guestReadingToken) ||
-      this.stringValue(client.handshake.query?.guestToken)
+      this.stringValue(client.handshake.auth?.guestToken)
     );
   }
 
