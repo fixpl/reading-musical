@@ -198,6 +198,15 @@ Svelte 문법 컴파일은 전체 타입 검사·번들·SSR/브라우저 통합
 | 시간표 | 원문 시간 보존, 시간 없는 항목 추정 표시, 2초 큐 유지, 시작/길이 저장 후 새로고침, 선택 대본·장면 반복 |
 | 실제 출력 | iOS/Android/PC 미디어 형식·권한·signed URL, 소리 켜기, 전체화면 자막/배경과 스태프 메모 미노출 |
 
+### UI 컴포넌트 Storybook
+
+`frontend/src/lib/components/ui` 컴포넌트의 변형·크기·다크·모바일 폭과 접근성은 Storybook으로 확인합니다.
+
+- 실행: `npm --prefix frontend run storybook` (http://127.0.0.1:6006). 상단 툴바에서 테마(다크/라이트)와 뷰포트(모바일 등)를 바꾸고, 접근성 탭에서 점검합니다.
+- 정적 빌드 확인: `npm --prefix frontend run build-storybook` (결과 `frontend/storybook-static/`은 git에서 제외).
+- 새 UI 컴포넌트를 `ui/` 아래에 추가하면 같은 폴더에 `<이름>.stories.svelte`도 함께 추가합니다. 스토리는 `apiRequest`·소켓·라우트 store에 의존하지 않고, 문구는 `~해요`체로 씁니다.
+- Storybook은 개발 도구라 `npm run build`와 배포 이미지에는 포함되지 않습니다.
+
 ## 8. 문제 해결과 운영 경계
 
 | 증상 | 확인 |
