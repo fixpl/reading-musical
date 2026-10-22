@@ -42,4 +42,5 @@ tests/smoke/*
 !tests/smoke/production-cache-contract.cjs
 !tests/smoke/scene-line-draft-contract.cjs
 !tests/smoke/timeline-export-contract.cjs
+!tests/smoke/guest-reading-lifecycle-contract.cjs
 PRD.md

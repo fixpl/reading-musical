@@ -65,6 +65,7 @@ try {
     run(path.join(root, 'tests/smoke/production-cache-contract.cjs'), [], root, 'production account isolation regression');
     run(path.join(root, 'tests/smoke/rehearsal-timeline-contract.cjs'), [], root, 'composition rehearsal regression');
     run(path.join(root, 'tests/smoke/scene-line-draft-contract.cjs'), [], root, 'scene line unsaved draft regression');
+    run(path.join(root, 'tests/smoke/guest-reading-lifecycle-contract.cjs'), [], root, 'guest reading access lifecycle regression');
     run(path.join(root, 'tests/smoke/community-realtime-contract.cjs'), [], root, 'community realtime invalidation regression');
     run(path.join(root, 'tests/smoke/performance-timeline-contract.cjs'), [], root, 'performance timeline regression');
     run(path.join(root, 'tests/smoke/timeline-export-contract.cjs'), [], root, 'timeline video export regression');

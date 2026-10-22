@@ -4,7 +4,12 @@
 
 ## TODO
 
-3차 사이클 카드 B-39~B-59 구현 완료. 전체 check·test·build가 통과했어요. 코드 커밋 후 브라우저 검증 결과를 아래에 이어 기록해요.
+### B-60 [med] 게스트 접근 철회 뒤 이전 공연 내용이 화면에 남음
+- 위치: `FE/routes/(legacy)/r/[token]/+page.svelte` notification.error·disconnect 처리
+- 결함: 연결된 QA 게스트 링크 철회 또는 공연 soft delete 후 오류 메시지만 바뀌고 workspace의 공연·일정·장면 내용이 계속 표시돼요. 2026-10-23 실제 브라우저에서 재현했어요.
+- 수정: 접근 철회·만료·삭제 오류는 workspace·readingSession·큐/장면 등 보호 상태를 지우고 소켓을 정리해 접근 종료 화면만 표시해요. 일시적인 연결 장애와는 구분해요.
+- 상태: 수정 완료. 접근 종료 뒤 내용 제거·늦은 REST/socket 무효화, 일시 장애 fallback 보존. guest 수명 회귀 10개 및 전체 check/test/build PASS. 코드 커밋·재기동 후 B-19·B-37 브라우저 재검증 대기.
+- 완료: B-19·B-37 실제 브라우저 재검증과 관련 회귀·check/test.
 
 ## 보류 (이번 사이클 제외 — 사용자 결정·큰 작업)
 
