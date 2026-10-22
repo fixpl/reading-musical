@@ -10,11 +10,18 @@ coverage/
 !.env.*.example
 *.log
 .DS_Store
-.claude
+# Share the agent workflow (agents, skills, project settings); keep local state private.
+.claude/*
+!.claude/agents/
+!.claude/skills/
+!.claude/settings.json
 .playwright-mcp
 # local tooling state
 .omx/
 .local-dev/
+
+# Local verification screenshots and logs (kept out of the repository).
+artifacts/
 
 # Runtime asset bodies are local/persistent data, not source code.
 .asset-objects/
@@ -29,4 +36,8 @@ tests/smoke/*
 !tests/smoke/performance-timeline-contract.cjs
 !tests/smoke/composition-ui-contract.cjs
 !tests/smoke/local-dev-contract.mjs
+!tests/smoke/rehearsal-timeline-contract.cjs
+!tests/smoke/rehearsal-lanes-contract.cjs
+!tests/smoke/community-realtime-contract.cjs
+!tests/smoke/production-cache-contract.cjs
 PRD.md
