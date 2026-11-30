@@ -2,7 +2,7 @@
 	import { type VariantProps, tv } from "tailwind-variants";
 
 	export const pageContainerVariants = tv({
-		base: "mx-auto w-full",
+		base: "mx-auto min-w-0 w-full",
 		variants: {
 			size: {
 				narrow: "max-w-xl",

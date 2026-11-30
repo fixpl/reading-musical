@@ -3,25 +3,31 @@
   import ImportDialog from "$lib/components/app/cuesheet-import-dialog.svelte";
   import { goto } from "$app/navigation";
   import { page } from "$app/stores";
-  import { tick, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import { toast } from "svelte-sonner";
   import * as Dialog from "$lib/components/ui/dialog";
   import * as Select from "$lib/components/ui/select";
   import { Badge } from "$lib/components/ui/badge";
   import { Button } from "$lib/components/ui/button";
+  import { ConfirmDialog, type ConfirmAsk } from "$lib/components/ui/confirm-dialog";
   import { Input } from "$lib/components/ui/input";
   import { Label } from "$lib/components/ui/label";
   import { Skeleton } from "$lib/components/ui/skeleton";
   import { Textarea } from "$lib/components/ui/textarea";
-  import { apiRequest, streamNdjson, uploadForm, uploadSignedObject, type StreamEvent } from "$lib/api/client";
+  import { apiRequest, uploadForm, uploadSignedObject } from "$lib/api/client";
+  import { assertCurrentSession, captureSession, isCurrentSession, type ClientSession } from "$lib/api/session";
   import CueStudio from "$lib/components/app/cue-studio.svelte";
   import { formatTime, mediaOwner, type CompositionBoard, type CompositionSection } from "$lib/domain/composition";
   import { cueSheetModel } from "$lib/domain/cue-sheet-model";
   import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import Settings2Icon from "@lucide/svelte/icons/settings-2";
-  import SparklesIcon from "@lucide/svelte/icons/sparkles";
+  import BookOpenIcon from "@lucide/svelte/icons/book-open";
   import MonitorIcon from "@lucide/svelte/icons/monitor";
+
+  let disposed = false;
+  const viewSession = captureSession();
+  onDestroy(() => { disposed = true; });
 
   type Track = {
     id: string;
@@ -115,6 +121,7 @@
     "oklch(0.6 0.118 184.704)"
   ];
 
+  let confirmation: { ask: ConfirmAsk };
   let board = $state<Board | null>(null);
   let title = $state("큐시트");
   let loading = $state(true);
@@ -220,7 +227,7 @@
   const canManage = $derived(board?.viewer.canManageTracks ?? false);
   const showMineToggle = $derived(canEditSomething && !canManage);
 
-  // "내 큐만"은 숨기지 않고 맥락 행을 흐리게 남긴다 — 목업 ②의 표 방식.
+  // 담당 큐를 강조할 때 앞뒤 흐름을 볼 수 있도록 다른 큐도 남겨 둔다.
   const mineCount = $derived(model.cues.filter((cue) => editableSet.has(cue.trackId)).length);
 
   const sceneGroups = $derived.by(() => {
@@ -306,33 +313,33 @@
     return () => clearInterval(timer);
   });
 
-  async function load() {
+  async function load(id = pid, session: ClientSession = captureSession()) {
+    if (disposed || id !== pid || !isCurrentSession(session)) return;
     loading = true;
     loadError = "";
-    const id = pid;
     try {
       const [result, composition] = await Promise.all([
-        apiRequest<Board>(`/productions/${id}/cue-sheet`),
-        apiRequest<CompositionBoard>(`/productions/${id}/composition`)
+        apiRequest<Board>(`/productions/${id}/cue-sheet`, { session }),
+        apiRequest<CompositionBoard>(`/productions/${id}/composition`, { session })
       ]);
-      if (id !== pid) return;
+      if (disposed || id !== pid || !isCurrentSession(session)) return;
       title = result.production.title;
       board = result;
       compositionSections = composition.sections;
       compositionRevision = composition.revision;
       const [roles, assets, signed] = await Promise.all([
-        apiRequest<CastingRole[]>(`/productions/${id}/roles`).catch(() => []),
-        apiRequest<MediaAsset[]>(`/assets?productionId=${id}`).catch(() => []),
-        result.production.backgroundAsset ? apiRequest<{ url: string; mime: string }>(`/assets/${result.production.backgroundAsset.id}/url`).catch(() => null) : Promise.resolve(null)
+        apiRequest<CastingRole[]>(`/productions/${id}/roles`, { session }).catch(() => []),
+        apiRequest<MediaAsset[]>(`/assets?productionId=${id}`, { session }).catch(() => []),
+        result.production.backgroundAsset ? apiRequest<{ url: string; mime: string }>(`/assets/${result.production.backgroundAsset.id}/url`, { session }).catch(() => null) : Promise.resolve(null)
       ]);
-      if (id !== pid) return;
+      if (disposed || id !== pid || !isCurrentSession(session)) return;
       castingRoles = roles;
       mediaAssets = assets;
       backgroundVideo = signed ? { url: signed.url, mime: signed.mime } : null;
     } catch (error) {
-      if (id === pid) loadError = error instanceof Error ? error.message : "큐시트를 불러오지 못했어요";
+      if (!disposed && id === pid && isCurrentSession(session)) loadError = error instanceof Error ? error.message : "큐시트를 불러오지 못했어요";
     } finally {
-      if (id === pid) loading = false;
+      if (!disposed && id === pid && isCurrentSession(session)) loading = false;
     }
   }
 
@@ -341,39 +348,49 @@
     upload: { url: string; method?: string };
   };
 
-  async function uploadMediaFile(file: File, purpose: "BACKGROUND_VIDEO" | "CUE_MEDIA") {
+  async function uploadMediaFile(file: File, purpose: "BACKGROUND_VIDEO" | "CUE_MEDIA", id: string, session: ClientSession) {
+    assertCurrentSession(session);
     const created = await apiRequest<AssetCreateResponse>("/assets", {
       method: "POST",
+      session,
       body: JSON.stringify({
         purpose,
-        productionId: pid,
+        productionId: id,
         fileName: file.name,
         mimeType: file.type,
         size: file.size
       })
     });
-    await uploadSignedObject(created.upload, file, file.type);
+    assertCurrentSession(session);
+    await uploadSignedObject(created.upload, file, file.type, { session });
+    assertCurrentSession(session);
     return created.asset;
   }
 
   async function onPickBackground(event: Event) {
+    const session = captureSession(); const id = pid;
     const input = event.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
     input.value = "";
-    if (!file) return;
+    if (!file || disposed || !isCurrentSession(viewSession)) return;
     backgroundUploading = true;
     try {
-      const asset = await uploadMediaFile(file, "BACKGROUND_VIDEO");
-      await apiRequest(`/productions/${pid}/background-video`, {
+      const asset = await uploadMediaFile(file, "BACKGROUND_VIDEO", id, session);
+      assertCurrentSession(session);
+      if (disposed || id !== pid) return;
+      await apiRequest(`/productions/${id}/background-video`, {
         method: "PATCH",
+        session,
         body: JSON.stringify({ assetId: asset.id })
       });
+      if (disposed || id !== pid || !isCurrentSession(session)) return;
       toast.success("배경 영상을 등록했어요. 타임라인 재생이 영상에 맞춰져요.");
-      await load();
+      await load(id, session);
     } catch (error) {
+      if (disposed || id !== pid || !isCurrentSession(session)) return;
       toast.error(error instanceof Error ? error.message : "배경 영상을 올리지 못했어요");
     } finally {
-      backgroundUploading = false;
+      if (!disposed && id === pid && isCurrentSession(session)) backgroundUploading = false;
     }
   }
 
@@ -394,20 +411,26 @@
   }
 
   async function onPickCueMedia(event: Event) {
+    const session = captureSession(); const id = pid;
     const input = event.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
     input.value = "";
-    if (!file) return;
+    if (!file || disposed || !isCurrentSession(viewSession)) return;
     mediaUploading = true;
     try {
-      const asset = await uploadMediaFile(file, "CUE_MEDIA");
-      mediaAssets = await apiRequest<MediaAsset[]>(`/assets?productionId=${pid}`).catch(() => mediaAssets);
+      const asset = await uploadMediaFile(file, "CUE_MEDIA", id, session);
+      assertCurrentSession(session);
+      if (disposed || id !== pid) return;
+      const assets = await apiRequest<MediaAsset[]>(`/assets?productionId=${id}`, { session }).catch(() => mediaAssets);
+      if (disposed || id !== pid || !isCurrentSession(session)) return;
+      mediaAssets = assets;
       formAssetId = asset.id;
       toast.success("파일을 올렸어요. 이 큐에 연결돼요.");
     } catch (error) {
+      if (disposed || id !== pid || !isCurrentSession(session)) return;
       toast.error(error instanceof Error ? error.message : "파일을 올리지 못했어요");
     } finally {
-      mediaUploading = false;
+      if (!disposed && id === pid && isCurrentSession(session)) mediaUploading = false;
     }
   }
 
@@ -441,7 +464,7 @@
     formTrackId = trackId && editableSet.has(trackId) ? trackId : (editable[0]?.id ?? "");
     formSceneId = compositionSections.find(section => section.id === sceneId)?.sourceSceneId ?? sceneId ?? "";
     if (sceneId && compositionSections.some(section => section.id === sceneId && !section.sourceSceneId)) {
-      toast.info("이 구간의 글·행동은 장·막 구성에서 편집해 주세요. 새 큐에는 연결할 대본 장면을 선택해 주세요.");
+      toast.info("이 장면의 글·행동은 장·막 구성에서 편집해 주세요. 새 큐에는 연결할 대본 장면을 선택해 주세요.");
       formSceneId = "";
     }
     formCueNumber = "";
@@ -521,10 +544,12 @@
 
   async function deleteCue() {
     if (!editingCue) return;
-    if (!window.confirm("이 큐를 삭제할까요? 삭제한 큐는 이 화면에서 개별로 되돌릴 수 없어요.")) return;
+    const cue = editingCue, productionId = pid;
+    const answer = await confirmation.ask({ title: "큐 삭제", description: `${cue.cueNumber} 큐를 삭제할까요? 삭제한 큐는 이 화면에서 개별로 되돌릴 수 없어요.`, confirmLabel: "큐 삭제", destructive: true });
+    if (!answer.confirmed || productionId !== pid) return;
     cueSaving = true;
     try {
-      await apiRequest(`/productions/${pid}/cue-sheet/cues/${editingCue.id}`, { method: "DELETE" });
+      await apiRequest(`/productions/${pid}/cue-sheet/cues/${cue.id}`, { method: "DELETE" });
       cueOpen = false;
       await load();
     } catch (error) {
@@ -536,7 +561,9 @@
 
   // 타임라인 큐 상세에서 바로 삭제(소프트) — 되돌리기는 트랙 관리의 큐 전체 되돌리기.
   async function studioDeleteCue(cueId: string) {
-    if (!window.confirm("이 큐를 삭제할까요? 삭제한 큐는 이 화면에서 개별로 되돌릴 수 없어요.")) return;
+    const productionId = pid;
+    const answer = await confirmation.ask({ title: "큐 삭제", description: "이 큐를 삭제할까요? 삭제한 큐는 이 화면에서 개별로 되돌릴 수 없어요.", confirmLabel: "큐 삭제", destructive: true });
+    if (!answer.confirmed || productionId !== pid) return;
     cueId = model.cueSources.get(cueId)?.id ?? cueId;
     try {
       await apiRequest(`/productions/${pid}/cue-sheet/cues/${cueId}`, { method: "DELETE" });
@@ -567,7 +594,7 @@
       const source = model.cueSources.get(cueId);
       const section = compositionSections.find(item => item.id === source?.sectionId);
       if (section && (startMs < section.timing.startMs || startMs >= section.timing.startMs + section.timing.durationMs)) {
-        throw new Error("큐는 연결된 구간 안에서 이동해 주세요. 구간을 바꾸려면 큐 수정에서 장면을 선택해 주세요.");
+        throw new Error("큐는 연결된 장면 안에서 이동해 주세요. 장면을 바꾸려면 큐 수정에서 장면을 선택해 주세요.");
       }
       startMs = Math.max(0, startMs - (source?.offsetMs ?? 0));
       cueId = source?.id ?? cueId;
@@ -673,23 +700,12 @@
     }
   }
 
-  // 트랙 삭제는 그 트랙의 큐가 함께 지워지므로 두 번 눌러 확정한다.
-  let confirmingTrackId = $state<string | null>(null);
-  let trackConfirmTimer: ReturnType<typeof setTimeout> | undefined;
-  let confirmingReset = $state(false);
-  let resetConfirmTimer: ReturnType<typeof setTimeout> | undefined;
   let resetting = $state(false);
 
-  function requestRemoveTrack(track: Track) {
-    if (confirmingTrackId === track.id) {
-      confirmingTrackId = null;
-      clearTimeout(trackConfirmTimer);
-      void removeTrack(track);
-      return;
-    }
-    confirmingTrackId = track.id;
-    clearTimeout(trackConfirmTimer);
-    trackConfirmTimer = setTimeout(() => (confirmingTrackId = null), 3000);
+  async function requestRemoveTrack(track: Track) {
+    const productionId = pid;
+    const answer = await confirmation.ask({ title: "트랙 삭제", description: `${track.name} 트랙과 연결된 큐를 함께 삭제할까요? 다른 담당자의 트랙은 유지돼요.`, confirmLabel: "트랙 삭제", destructive: true });
+    if (answer.confirmed && productionId === pid) await removeTrack(track);
   }
 
   async function removeTrack(track: Track) {
@@ -702,16 +718,10 @@
     }
   }
 
-  function requestResetCues() {
-    if (confirmingReset) {
-      confirmingReset = false;
-      clearTimeout(resetConfirmTimer);
-      void resetCues();
-      return;
-    }
-    confirmingReset = true;
-    clearTimeout(resetConfirmTimer);
-    resetConfirmTimer = setTimeout(() => (confirmingReset = false), 3000);
+  async function requestResetCues() {
+    const productionId = pid;
+    const answer = await confirmation.ask({ title: "큐 전체 삭제", description: `이 공연의 큐 ${board?.cues.length ?? 0}개를 모두 삭제할까요? 트랙과 담당자는 유지되며, 삭제한 직후 안내에서 되돌릴 수 있어요.`, confirmLabel: "큐 전체 삭제", destructive: true });
+    if (answer.confirmed && productionId === pid) await resetCues();
   }
 
   async function resetCues() {
@@ -722,11 +732,11 @@
       });
       await load();
       // 소프트 삭제라 데이터는 남아 있다 — 바로 되돌리기 제공.
-      toast.success(`큐 ${result.removedCues}개를 비웠어요. 데이터는 보관돼요.`, {
+      toast.success(`큐 ${result.removedCues}개를 삭제했어요. 바로 되돌릴 수 있어요.`, {
         action: { label: "되돌리기", onClick: () => void restoreCues() }
       });
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "큐시트를 초기화하지 못했어요");
+      toast.error(error instanceof Error ? error.message : "큐를 삭제하지 못했어요. 다시 시도해 주세요.");
     } finally {
       resetting = false;
     }
@@ -774,11 +784,11 @@
         { method: "POST" }
       );
       await load();
-      toast.success(`배우 큐 ${result.tagged}개를 인물별로 정리했어요`, {
+      toast.success(`배우 큐 ${result.tagged}개를 배역별로 나눴어요.`, {
         description: result.total > result.tagged ? `${result.total - result.tagged}개는 인물이 특정되지 않아 미지정으로 남았어요.` : undefined
       });
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "자동 태깅에 실패했어요");
+      toast.error(error instanceof Error ? error.message : "배역별로 나누지 못했어요. 다시 시도해 주세요.");
     } finally {
       autotagging = false;
     }
@@ -799,22 +809,23 @@
   <title>큐시트 — {title}</title>
 </svelte:head>
 
-<div class="mx-auto w-full {view === 'timeline' ? 'max-w-[1500px]' : 'max-w-5xl'}">
-  <div class="flex flex-wrap items-center gap-1 py-2">
-    <Button href={`/app/p/${pid}`} variant="ghost" size="icon" class="-ms-2 size-8" aria-label="공연 홈으로">
+<div class="mx-auto min-w-0 w-full {view === 'timeline' ? 'max-w-[1500px]' : 'max-w-5xl'}">
+  <div class="flex min-w-0 flex-wrap items-start gap-3 py-2">
+    <Button href={`/app/p/${pid}`} variant="ghost" size="icon" class="-ms-2 size-11" aria-label="공연 홈으로">
       <ChevronLeftIcon />
     </Button>
-    <div>
-      <h1 class="text-xl font-bold tracking-tight">큐시트</h1>
-      <p class="text-muted-foreground text-sm">{title}</p>
+    <div class="min-w-0 flex-1">
+      <h1 class="text-xl font-semibold tracking-tight sm:text-2xl">큐시트</h1>
+      <p class="text-muted-foreground mt-1 text-sm leading-6">장면별 큐와 앞뒤 흐름을 확인해요. 담당 트랙의 큐를 눌러 수정할 수 있어요.</p>
     </div>
-    <div class="ms-auto flex flex-wrap items-center gap-1.5">
+    <div class="flex w-full flex-wrap items-center gap-2 lg:ms-auto lg:w-auto">
       {#if board && board.tracks.length > 0}
-        <div class="bg-muted flex rounded-lg p-0.5">
+        <div class="bg-muted flex rounded-lg p-0.5" role="group" aria-label="큐시트 보기 방식">
           <Button
             variant={view === "timeline" ? "secondary" : "ghost"}
             size="sm"
-            class="h-7 px-3 text-xs whitespace-nowrap"
+            class="min-h-11 px-3 whitespace-nowrap"
+            aria-pressed={view === "timeline"}
             onclick={() => chooseView("timeline")}
           >
             타임라인
@@ -822,29 +833,30 @@
           <Button
             variant={view === "list" ? "secondary" : "ghost"}
             size="sm"
-            class="h-7 px-3 text-xs whitespace-nowrap"
+            class="min-h-11 px-3 whitespace-nowrap"
+            aria-pressed={view === "list"}
             onclick={() => chooseView("list")}
           >
-            표
+            목록
           </Button>
         </div>
       {/if}
       {#if canManage}
-        <Button variant="outline" size="sm" class="h-8 whitespace-nowrap" href={`/app/p/${pid}/composition`}>
-          <SparklesIcon />
+        <Button variant="outline" size="sm" class="min-h-11 whitespace-nowrap" href={`/app/p/${pid}/composition`}>
+          <BookOpenIcon aria-hidden="true" />
           대본 등록
         </Button>
-        {#if canManage}<Button variant="outline" size="sm" class="h-8 whitespace-nowrap" onclick={() => (importOpen = true)} title="엑셀·구글시트의 큐시트 표를 가져와요">엑셀에서 가져오기</Button>{/if}
-        <Button variant="outline" size="sm" class="h-8 whitespace-nowrap" disabled={!board?.cues.length} onclick={printSheet} title="인쇄하거나 PDF로 저장해요">인쇄</Button>
-        <Button variant="outline" size="sm" class="h-8 whitespace-nowrap" disabled={!board?.cues.length} onclick={exportCsv} title="엑셀·한글 문서에서 열 수 있는 표(CSV)로 내려받아요">
+        <Button variant="outline" size="sm" class="min-h-11 whitespace-nowrap" onclick={() => (importOpen = true)} title="엑셀·구글시트의 큐시트 표를 가져와요">엑셀에서 가져오기</Button>
+        <Button variant="outline" size="sm" class="min-h-11 whitespace-nowrap" disabled={!board?.cues.length} onclick={printSheet} title="인쇄하거나 PDF로 저장해요">인쇄</Button>
+        <Button variant="outline" size="sm" class="min-h-11 whitespace-nowrap" disabled={!board?.cues.length} onclick={exportCsv} title="엑셀·한글 문서에서 열 수 있는 표(CSV)로 내려받아요">
           엑셀로 내보내기
         </Button>
-        <Button variant="outline" size="sm" class="h-8 whitespace-nowrap" onclick={openTracks}>
+        <Button variant="outline" size="sm" class="min-h-11 whitespace-nowrap" onclick={openTracks}>
           <Settings2Icon />
           트랙
         </Button>
         <label
-          class="border-input hover:bg-accent inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-3 text-sm font-medium whitespace-nowrap transition-colors {backgroundUploading
+          class="border-input hover:bg-accent inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-3 text-sm font-medium whitespace-nowrap transition-colors focus-within:ring-ring focus-within:ring-2 {backgroundUploading
             ? 'pointer-events-none opacity-50'
             : ''}"
           title="공연 뒷배경으로 재생할 영상을 올려요 (MP4, 최대 500MB)"
@@ -854,7 +866,7 @@
           <input
             type="file"
             accept="video/mp4,.mp4"
-            class="hidden"
+            class="sr-only"
             onchange={onPickBackground}
             disabled={backgroundUploading}
           />
@@ -863,7 +875,8 @@
           <Button
             variant="ghost"
             size="sm"
-            class="h-8 whitespace-nowrap"
+            class="min-h-11 whitespace-nowrap"
+            aria-label="배경 영상 해제"
             onclick={clearBackground}
             disabled={backgroundUploading}
           >
@@ -872,7 +885,7 @@
         {/if}
       {/if}
       {#if canEditSomething && (board?.tracks.length ?? 0) > 0}
-        <Button size="sm" class="h-8 whitespace-nowrap" onclick={() => openCreateCue()}>
+        <Button size="touch" class="whitespace-nowrap" onclick={() => openCreateCue()}>
           <PlusIcon />
           큐 추가
         </Button>
@@ -883,25 +896,26 @@
   {#if board}
     <div class="text-muted-foreground flex flex-wrap items-center gap-2 text-xs" role="status">
       <span>{model.composed ? `연습과 같은 최신 공연 구성 · 버전 ${compositionRevision}` : "원본 대본 타임라인"} · 전체 {formatTime(model.totalMs)}</span>
-      <Button variant="ghost" size="sm" class="min-h-11" disabled={loading} onclick={load}>최신 내용 불러오기</Button>
-      {#if canManage && model.composed}<a class="min-h-11 inline-flex items-center underline" href={`/app/p/${pid}/composition`}>구간 시간 편집</a>{/if}
+      <Button variant="ghost" size="sm" class="min-h-11" disabled={loading} onclick={() => load()}>최신 내용 불러오기</Button>
+      {#if canManage && model.composed}<a class="min-h-11 inline-flex items-center underline" href={`/app/p/${pid}/composition`}>장면 시간 편집</a>{/if}
     </div>
   {/if}
-  {#if loadError}<p role="alert" class="text-destructive mt-3 text-sm">{loadError} {board ? "현재 표시된 내용은 이전 조회 결과예요." : ""}<Button variant="outline" class="ms-2 min-h-11" onclick={load}>다시 불러오기</Button></p>{/if}
+  {#if loadError}<p role="alert" class="text-destructive mt-3 text-sm">{loadError} {board ? "현재 표시된 내용은 이전 조회 결과예요." : ""}<Button variant="outline" class="ms-2 min-h-11" onclick={() => load()}>다시 불러오기</Button></p>{/if}
   {#if !initialLoading && model.unplacedCues.length}
     <details class="mt-3 rounded-xl border border-amber-400/40 bg-amber-400/5 p-3 text-sm">
       <summary class="min-h-11 cursor-pointer font-medium">현재 공연 구성에 배치되지 않은 큐 {model.unplacedCues.length}개</summary>
-      <p class="text-muted-foreground mb-2">연결 장면이 없거나 구간 시간 밖에 있는 큐예요. 장면 연결·구간 길이를 확인해 주세요. 현재 타임라인과 내보내기에는 포함되지 않아요.</p>
+      <p class="text-muted-foreground mb-2">연결 장면이 없거나 장면 시간 밖에 있는 큐예요. 장면 연결과 장면 길이를 확인해 주세요. 현재 타임라인과 내보내기에는 포함되지 않아요.</p>
       {#each model.unplacedCues as cue (cue.id)}<button type="button" class="block min-h-11 w-full rounded-lg px-2 text-start hover:bg-muted" disabled={!editableSet.has(cue.trackId)} onclick={() => openEditCue(cue)}>{trackName(cue.trackId)} · {cue.cueNumber} · {cue.content}</button>{/each}
     </details>
   {/if}
 
   {#if showMineToggle}
-    <div class="mt-1 flex gap-1.5">
+    <div class="mt-1 flex gap-1.5" role="group" aria-label="큐 범위">
       <Button
         variant={onlyMine ? "ghost" : "secondary"}
         size="sm"
-        class="h-7 px-3 text-xs"
+        class="min-h-11 px-3"
+        aria-pressed={!onlyMine}
         onclick={() => (onlyMine = false)}
       >
         전체
@@ -909,10 +923,11 @@
       <Button
         variant={onlyMine ? "secondary" : "ghost"}
         size="sm"
-        class="h-7 px-3 text-xs"
+        class="min-h-11 px-3"
+        aria-pressed={onlyMine}
         onclick={() => (onlyMine = true)}
       >
-        내 큐만
+        내 큐 강조
       </Button>
     </div>
   {/if}
@@ -925,7 +940,7 @@
         <span class="bg-muted rounded-md px-1.5 py-0.5">{role.name}</span>
       {/each}
       {#if canManage}
-        <a href={`/app/p/${pid}/manage/casting`} class="hover:text-foreground ms-1 underline underline-offset-2">캐스팅</a>
+        <a href={`/app/p/${pid}/manage/casting`} class="hover:text-foreground ms-1 underline underline-offset-2">배역 배정</a>
       {/if}
     </div>
   {/if}
@@ -942,13 +957,13 @@
     <div class="bg-card mt-4 rounded-2xl px-6 py-14 text-center">
       <p class="font-semibold">큐시트가 아직 준비되지 않았어요</p>
       <p class="text-muted-foreground mt-1 text-sm">
-        트랙(해설·배우·음악·효과음·영상·조명)을 만들고 각 담당자가 자기 큐를 작성해요.
+        제작진이 음향·조명 등 트랙과 담당자를 정하면 이곳에서 큐를 확인할 수 있어요.
       </p>
       {#if canManage}
         <div class="mt-5 flex flex-wrap justify-center gap-2">
           <Button size="sm" onclick={createDefaultTracks} disabled={trackSaving}>기본 트랙 만들기</Button>
           <Button size="sm" variant="outline" href={`/app/p/${pid}/composition`}>
-            <SparklesIcon />
+            <BookOpenIcon aria-hidden="true" />
             대본으로 초안 만들기
           </Button>
           <Button size="sm" variant="outline" onclick={openTracks}>직접 구성</Button>
@@ -958,7 +973,7 @@
   {:else if view === "timeline"}
     <div class="border-primary/20 bg-primary/5 text-muted-foreground mt-4 flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs lg:hidden">
       <MonitorIcon class="size-4 shrink-0" />
-      <span>타임라인은 화면이 넓은 PC에서 보기 편해요. 모바일에서는 <span class="text-foreground font-medium">표</span> 보기를 추천해요.</span>
+      <span>모바일에서 큐를 빠르게 확인하려면 <span class="text-foreground font-medium">목록</span>으로 열어 보세요.</span>
     </div>
     <div class="mt-4 overflow-x-auto">
       <CueStudio
@@ -985,12 +1000,12 @@
   {:else if model.cues.length === 0}
     <div class="bg-card mt-4 rounded-2xl px-6 py-14 text-center">
       <p class="font-semibold">아직 등록된 큐가 없어요</p>
-      <p class="text-muted-foreground mt-1 text-sm">큐 추가 버튼으로 첫 큐를 등록해 보세요.</p>
+      <p class="text-muted-foreground mt-1 text-sm">{canEditSomething ? "큐 추가 버튼으로 첫 큐를 등록해 주세요." : "담당자가 큐를 등록하면 이곳에서 확인할 수 있어요."}</p>
     </div>
   {:else if onlyMine && mineCount === 0}
     <div class="bg-card mt-4 rounded-2xl px-6 py-14 text-center">
       <p class="font-semibold">내 담당 큐가 없어요</p>
-      <p class="text-muted-foreground mt-1 text-sm">담당 트랙에 큐를 추가해 보세요.</p>
+      <p class="text-muted-foreground mt-1 text-sm">{canEditSomething ? "담당 트랙에 큐를 추가해 주세요." : "담당 트랙 배정은 제작진에게 확인해 주세요."}</p>
     </div>
   {:else}
     <!-- 표 (데스크톱) — 인쇄할 때는 이 표만 나온다 -->
@@ -1016,6 +1031,8 @@
             {#each group.cues as cue (cue.id)}
               {@const color = trackColor.get(cue.trackId) ?? PALETTE[0]}
               {@const mine = editableSet.has(cue.trackId)}
+              <!-- 마우스로는 행 어디든 눌러 열고, 키보드로는 큐 번호 버튼으로 열어요 -->
+              <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
               <tr
                 class="border-border/50 border-b transition-opacity last:border-0
                   {mine ? 'bg-primary/[0.04] hover:bg-accent/60 cursor-pointer' : ''}
@@ -1023,7 +1040,11 @@
                 onclick={() => mine && openEditCue(cue)}
               >
                 <td class="px-4 py-2.5 font-mono text-[13px] font-bold whitespace-nowrap tabular-nums" style={`color:${color};`}>
-                  {cue.cueNumber}
+                  {#if mine}
+                    <button type="button" class="focus-visible:ring-ring rounded font-bold focus-visible:ring-2 focus-visible:outline-none" aria-label={`${cue.cueNumber} 큐 수정`}>{cue.cueNumber}</button>
+                  {:else}
+                    {cue.cueNumber}
+                  {/if}
                   <span class="text-muted-foreground mt-1 block whitespace-nowrap text-xs font-normal">{formatTime(cue.startMs ?? 0)}</span>
                 </td>
                 <td class="px-3 py-2.5 whitespace-nowrap">
@@ -1048,7 +1069,7 @@
       </table>
       <p class="text-muted-foreground/60 border-t px-4 py-2 text-[11.5px]">
         {#if canEditSomething}
-          {onlyMine ? "흐린 행은 내 큐가 아닌 구간(맥락용)이에요 · " : ""}내 트랙 행만 눌러서 수정할 수 있어요
+          {onlyMine ? "흐린 행은 맥락을 보여 주는 다른 사람의 큐예요 · " : ""}내 트랙 행만 눌러서 수정할 수 있어요
         {:else}
           큐시트는 읽기 전용이에요.
         {/if}
@@ -1066,9 +1087,10 @@
               {@const mine = editableSet.has(cue.trackId)}
               <button
                 type="button"
-                class="bg-card flex items-start gap-4 rounded-2xl px-5 py-4 text-start transition-opacity {mine
+                class="bg-card flex min-w-0 items-start gap-4 rounded-2xl px-5 py-4 text-start transition-opacity {mine
                   ? 'hover:bg-accent/60 cursor-pointer transition-colors'
                   : 'cursor-default'} {onlyMine && !mine ? 'opacity-40' : ''}"
+                disabled={!mine}
                 onclick={() => openEditCue(cue)}
               >
                 <span class="w-10 shrink-0 pt-0.5 font-mono text-sm font-bold tabular-nums" style={`color: ${color};`}>
@@ -1168,7 +1190,7 @@
             </Select.Content>
           </Select.Root>
           {#if castingRoles.length === 0}
-            <p class="text-muted-foreground text-xs">아직 배역이 없어요. 캐스팅에서 배역을 만들면 여기서 고를 수 있어요.</p>
+            <p class="text-muted-foreground text-xs">아직 배역이 없어요. 배역 배정에서 배역을 만들면 여기서 고를 수 있어요.</p>
           {/if}
         </div>
       {/if}
@@ -1219,7 +1241,7 @@
               {formAssetId
                 ? (() => {
                     const found = mediaAssets.find((asset) => asset.id === formAssetId);
-                    return found ? `${found.kind === "VIDEO" ? "🎬" : "🎵"} ${mediaName(found)}` : "첨부 파일";
+                    return found ? `${found.kind === "VIDEO" ? "영상" : "음원"} · ${mediaName(found)}` : "첨부 파일";
                   })()
                 : "첨부 없음"}
             </Select.Trigger>
@@ -1228,13 +1250,13 @@
               {#each mediaAssets as asset (asset.id)}
                 <Select.Item
                   value={asset.id}
-                  label={`${asset.kind === "VIDEO" ? "🎬" : "🎵"} ${mediaName(asset)}`}
+                  label={`${asset.kind === "VIDEO" ? "영상" : "음원"} · ${mediaName(asset)}`}
                 />
               {/each}
             </Select.Content>
           </Select.Root>
           <label
-            class="border-input hover:bg-accent inline-flex h-9 shrink-0 cursor-pointer items-center rounded-md border px-3 text-xs font-medium whitespace-nowrap transition-colors {mediaUploading
+            class="border-input hover:bg-accent inline-flex min-h-11 shrink-0 cursor-pointer items-center rounded-md border px-3 text-xs font-medium whitespace-nowrap transition-colors focus-within:ring-ring focus-within:ring-2 {mediaUploading
               ? 'pointer-events-none opacity-50'
               : ''}"
             title="영상(MP4) 또는 음원(mp3·wav·m4a·aac)을 올려요"
@@ -1243,7 +1265,7 @@
             <input
               type="file"
               accept="video/mp4,.mp4,audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/aac,audio/x-m4a"
-              class="hidden"
+              class="sr-only"
               onchange={onPickCueMedia}
               disabled={mediaUploading}
             />
@@ -1266,7 +1288,7 @@
         <div class="flex gap-2">
           <Button type="button" variant="ghost" onclick={() => (cueOpen = false)}>취소</Button>
           <Button type="submit" disabled={cueSaving || !formTrackId || !formContent.trim()}>
-            {cueSaving ? "저장 중..." : "저장"}
+            {cueSaving ? "저장 중…" : "저장"}
           </Button>
         </div>
       </Dialog.Footer>
@@ -1280,7 +1302,7 @@
     <Dialog.Header>
       <Dialog.Title>트랙 관리</Dialog.Title>
       <Dialog.Description>
-        트랙은 부서나 사람 단위예요. 담당자를 지정하면 그 사람이 직접 큐를 작성해요.
+        트랙은 부서나 사람 단위예요. 담당자를 지정하면 그 사람 이름의 전용 트랙(타임라인 레인)이 생기고, 본인이 직접 큐를 작성해요.
       </Dialog.Description>
     </Dialog.Header>
 
@@ -1290,7 +1312,8 @@
           <span class="size-2.5 shrink-0 rounded-full" style={`background: ${PALETTE[index % PALETTE.length]};`}></span>
           <span class="min-w-0 flex-1 truncate text-sm font-medium">{track.name}</span>
           <select
-            class="border-input bg-background h-8 max-w-36 rounded-md border px-2 text-xs"
+            class="border-input bg-background min-h-11 max-w-36 rounded-md border px-2 text-xs"
+            aria-label={`${track.name} 담당자`}
             value={track.ownerMembership?.id ?? ""}
             onchange={(event) => setTrackOwner(track, event.currentTarget.value)}
           >
@@ -1302,10 +1325,10 @@
           <Button
             variant="ghost"
             size="sm"
-            class={`h-7 px-2 text-xs ${confirmingTrackId === track.id ? "text-destructive font-semibold" : "text-muted-foreground"}`}
+            class="min-h-11 px-3 text-xs text-destructive"
             onclick={() => requestRemoveTrack(track)}
           >
-            {confirmingTrackId === track.id ? "한 번 더 누르면 삭제돼요" : "삭제"}
+            트랙 삭제
           </Button>
         </div>
       {/each}
@@ -1315,7 +1338,8 @@
       <div class="grid grid-cols-2 gap-2">
         <Input bind:value={newTrackName} maxlength={40} placeholder="새 트랙 이름" />
         <select
-          class="border-input bg-background h-9 rounded-md border px-2 text-sm"
+          class="border-input bg-background min-h-11 rounded-md border px-2 text-sm"
+          aria-label="새 트랙 담당자"
           bind:value={newTrackOwner}
           onchange={(event) => {
             const person = people.find((item) => item.id === event.currentTarget.value);
@@ -1328,9 +1352,6 @@
           {/each}
         </select>
       </div>
-      <p class="text-muted-foreground/70 text-xs">
-        담당자를 고르면 그 사람 이름의 전용 트랙(타임라인 레인)이 생기고, 본인이 직접 큐를 써요.
-      </p>
       <div class="flex items-center justify-between gap-2">
         <Button
           type="button"
@@ -1349,46 +1370,46 @@
       <div class="border-border/60 grid gap-2 rounded-xl border border-dashed p-3">
         <div>
           <p class="text-sm font-semibold">배우 큐 정리</p>
-          <p class="text-muted-foreground text-xs">대본 지문(무대 동작)으로 배우 큐를 만들고, 배우 큐를 내용 속 배역 이름으로 자동 태깅해 인물별 줄(▸)로 갈라 봐요.</p>
+          <p class="text-muted-foreground text-xs">대본 지문(무대 동작)으로 배우 큐를 만들고, 배우 큐를 내용 속 배역 이름으로 배역별로 나눠 인물별 줄(▸)로 보여 줘요.</p>
         </div>
         <div class="flex flex-wrap gap-2">
           <Button
             type="button"
             variant="outline"
             size="sm"
-            class="h-8 px-2.5 text-xs"
+            class="min-h-11 px-3 text-xs"
             onclick={generateActorCues}
             disabled={generatingActor}
           >
-            {generatingActor ? "만드는 중..." : "대본 지문에서 배우 큐 만들기"}
+            {generatingActor ? "만드는 중…" : "대본 지문에서 배우 큐 만들기"}
           </Button>
           <Button
             type="button"
             variant="outline"
             size="sm"
-            class="h-8 px-2.5 text-xs"
+            class="min-h-11 px-3 text-xs"
             onclick={autotagActors}
             disabled={autotagging}
           >
-            {autotagging ? "정리 중..." : "인물 자동 태깅"}
+            {autotagging ? "나누는 중…" : "배역별로 나누기"}
           </Button>
         </div>
       </div>
 
       <div class="border-destructive/20 grid gap-2 rounded-xl border border-dashed p-3">
         <div>
-          <p class="text-sm font-semibold">큐시트 초기화</p>
-          <p class="text-muted-foreground text-xs">잘못 등록한 큐를 한 번에 비워요. 트랙·담당자는 그대로 남고, 데이터는 보관돼 바로 되돌릴 수 있어요.</p>
+          <p class="text-sm font-semibold">큐 전체 삭제</p>
+          <p class="text-muted-foreground text-xs">잘못 등록한 큐를 한 번에 삭제해요. 트랙·담당자는 그대로 남고, 삭제한 직후에는 되돌릴 수 있어요.</p>
         </div>
         <Button
           type="button"
           variant="ghost"
           size="sm"
-          class={`h-8 justify-self-start px-2.5 text-xs ${confirmingReset ? "text-destructive font-semibold" : "text-muted-foreground"}`}
+          class="min-h-11 justify-self-start px-3 text-sm text-destructive"
           onclick={requestResetCues}
           disabled={resetting}
         >
-          {confirmingReset ? `한 번 더 누르면 큐 ${board?.cues.length ?? 0}개가 지워져요` : "큐 전체 지우기"}
+          큐 전체 삭제
         </Button>
       </div>
     {/if}
@@ -1398,6 +1419,8 @@
 {#if importOpen}
   <ImportDialog {pid} onClose={() => (importOpen = false)} onDone={load} />
 {/if}
+
+<ConfirmDialog bind:this={confirmation} />
 
 <style>
   @media print {

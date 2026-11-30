@@ -4,6 +4,7 @@
   import * as DropdownMenu from "$lib/components/ui/dropdown-menu";
   import * as Sidebar from "$lib/components/ui/sidebar";
   import { useSidebar } from "$lib/components/ui/sidebar";
+  import { PLATFORM_ROLE_LABELS } from "$lib/domain/labels";
   import { logout, type CurrentUser } from "$lib/api/auth";
   import { toggleMode } from "mode-watcher";
   import ChevronsUpDownIcon from "@lucide/svelte/icons/chevrons-up-down";
@@ -15,13 +16,10 @@
 
   const sidebar = useSidebar();
 
-  const roleLabel = $derived(
-    user?.platformRole === "SUPER_ADMIN" ? "운영자" : user?.platformRole === "ORG_ADMIN" ? "단체 관리자" : "멤버"
-  );
+  const roleLabel = $derived(PLATFORM_ROLE_LABELS[user?.platformRole ?? "MEMBER"] ?? "회원");
 
   async function handleLogout() {
-    await logout();
-    await goto("/login");
+    if (await logout()) await goto("/login");
   }
 </script>
 
@@ -39,7 +37,7 @@
               <Avatar.Fallback class="rounded-lg">{user?.name?.slice(0, 1) ?? "?"}</Avatar.Fallback>
             </Avatar.Root>
             <div class="grid flex-1 text-start text-sm leading-tight">
-              <span class="truncate font-medium">{user?.name ?? "..."}</span>
+              <span class="truncate font-medium">{user?.name ?? "…"}</span>
               <span class="text-muted-foreground truncate text-xs">{roleLabel}</span>
             </div>
             <ChevronsUpDownIcon class="ms-auto size-4" />
@@ -70,7 +68,7 @@
         </DropdownMenu.Item>
         <DropdownMenu.Item onclick={toggleMode}>
           <MoonIcon />
-          다크 모드 전환
+          화면 밝기 바꾸기
         </DropdownMenu.Item>
         <DropdownMenu.Separator />
         <DropdownMenu.Item onclick={handleLogout}>

@@ -42,7 +42,7 @@
     <label class="flex w-fit items-center gap-2 text-sm"><input type="checkbox" bind:checked={onlyMissing} />영상이 없는 장면만 보기 <span class="text-muted-foreground text-xs">({missingCount}개)</span></label>
   {/if}
   {#if !scenes.length}
-    <p class="text-muted-foreground rounded-xl border border-dashed p-6 text-center text-sm">{onlyMissing ? "모든 장면에 영상이 연결되어 있습니다." : "아직 장면이 없습니다."}</p>
+    <p class="text-muted-foreground rounded-xl border border-dashed p-6 text-center text-sm">{onlyMissing ? "모든 장면에 영상이 연결돼 있어요." : "아직 장면이 없어요."}</p>
   {:else}
     <div class="overflow-hidden rounded-xl border">
       <table class="w-full text-sm">
@@ -76,7 +76,7 @@
         </tbody>
       </table>
     </div>
-    <p class="text-muted-foreground text-xs leading-relaxed">연결된 이름을 누르면 미리 보고, 다른 파일로 바꾸거나 연결을 해제할 수 있습니다. “없음”인 장면은 아래에서 파일을 올려 연결하세요.</p>
+    <p class="text-muted-foreground text-xs leading-relaxed">연결된 이름을 누르면 미리 보고, 다른 파일로 바꾸거나 연결을 해제할 수 있어요. 영상이 없는 장면은 아래에서 파일을 올려 연결해 주세요.</p>
   {/if}
 </section>
 

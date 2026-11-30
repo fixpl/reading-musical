@@ -1,7 +1,7 @@
 // AI가 만든 대본 초안을 사람이 검수·수정할 때 쓰는 순수 함수. 서버로 보내는 초안 형식을 그대로 유지한다.
 export type DraftLine = { kind: string; speaker: string | null; text: string; startMs?: number | null; durationMs?: number | null; [key: string]: unknown };
 export type DraftCue = { track: string; seconds?: number | null; [key: string]: unknown };
-export type DraftScene = { title: string; summary: string | null; lines: DraftLine[]; cues: DraftCue[] };
+export type DraftScene = { title: string; summary: string | null; lines: DraftLine[]; cues: DraftCue[]; reviewId?: string };
 export type DraftAct = { title: string; scenes: DraftScene[] };
 export type DraftCharacter = { name: string; description: string };
 export type Draft = { acts: DraftAct[]; characters?: DraftCharacter[] };

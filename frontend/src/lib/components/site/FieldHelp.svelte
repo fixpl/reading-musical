@@ -12,7 +12,7 @@
     {id}
     type="button"
     aria-label={`${title} 도움말`}
-    class="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+    class="inline-flex size-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring md:size-7"
   >
     <span aria-hidden="true" class="inline-flex size-4 items-center justify-center rounded-full border border-current text-[10px] font-semibold leading-none">?</span>
   </Popover.Trigger>
@@ -31,7 +31,7 @@
     >
       <div class="flex items-start justify-between gap-3">
         <h2 id={`${id}-title`} class="pt-0.5 text-xs font-semibold leading-5">{title}</h2>
-        <Popover.Close type="button" aria-label={`${title} 도움말 닫기`} class="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"><XIcon aria-hidden="true" class="size-3.5" /></Popover.Close>
+        <Popover.Close type="button" aria-label={`${title} 도움말 닫기`} class="inline-flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring md:size-7"><XIcon aria-hidden="true" class="size-3.5" /></Popover.Close>
       </div>
       <p id={`${id}-content`} class="mt-1 whitespace-pre-line text-xs leading-6 text-muted-foreground [word-break:keep-all] [overflow-wrap:anywhere]">{text}</p>
     </Popover.Content>

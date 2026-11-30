@@ -37,6 +37,10 @@ export function sectionOrder(sections: CompositionSection[]): CompositionSection
   const sorted = [...sections].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
   return sorted.filter((s) => !s.parentId).flatMap((root) => [root, ...sorted.filter((s) => s.parentId === root.id)]);
 }
+export function hasScriptMaterial(section: Pick<CompositionSection, "scriptText" | "lyrics">): boolean {
+  return Boolean(section.lyrics.trim() || section.scriptText.trim() && !isNotesOnly(section));
+}
+
 export function activeSection(sections: CompositionSection[], timeMs: number): CompositionSection | null {
   return sections.filter((s) => timeMs >= s.timing.startMs && timeMs < s.timing.startMs + s.timing.durationMs)
     .sort((a, b) => b.timing.depth - a.timing.depth)[0] ?? null;
@@ -72,13 +76,13 @@ export function formatTime(ms: number): string {
   return `${h ? `${h}:` : ""}${String(Math.floor(sec / 60) % 60).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
 }
 export function secondsInput(value: string, nullable = true, minimumMs = 0): number | null {
-  if (!value.trim()) { if (nullable) return null; throw new Error("시간을 입력하세요."); }
+  if (!value.trim()) { if (nullable) return null; throw new Error("시간을 입력해 주세요."); }
   // 초(210, 3.5) 또는 분:초(3:30)로 입력할 수 있다.
   const clock = value.trim().match(/^(\d+):(\d{1,2}(?:\.\d+)?)$/);
   const number = clock ? (Number(clock[2]) < 60 ? Number(clock[1]) * 60 + Number(clock[2]) : NaN) : Number(value);
-  if (!Number.isFinite(number) || number < 0 || number > 86400) throw new Error("시간은 초(210) 또는 분:초(3:30)로 입력하세요. 최대 24시간입니다.");
+  if (!Number.isFinite(number) || number < 0 || number > 86400) throw new Error("시간은 초(210) 또는 분:초(3:30)로 입력해 주세요. 최대 24시간까지 입력할 수 있어요.");
   const ms = Math.round(number * 1000);
-  if (ms < minimumMs) throw new Error(`길이는 ${minimumMs / 1000}초 이상이어야 합니다.`);
+  if (ms < minimumMs) throw new Error(`길이는 ${minimumMs / 1000}초 이상으로 입력해 주세요.`);
   return ms;
 }
 export function acceptsAsset(asset: Pick<MediaAsset, "mime">, slot: MediaSlot): boolean {

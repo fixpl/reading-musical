@@ -167,6 +167,8 @@
   };
   type RealtimeStatus = "idle" | "connected" | "fallback" | "error";
 
+  const RUN_SHEET_STATUS_LABELS: Record<RunSheetStatus, string> = { DRAFT: "초안", LOCKED: "확정본", COMPLETED: "완료본" };
+
   const token = $derived(page.params.token ?? "");
 
   let workspace = $state<GuestReadingWorkspace | null>(null);
@@ -175,7 +177,7 @@
   let selectedItemId = $state("");
   let followCurrent = $state(true);
   let realtimeStatus = $state<RealtimeStatus>("idle");
-  let realtimeMessage = $state("실시간 연결 준비");
+  let realtimeMessage = $state("실시간 연결을 준비하고 있어요.");
   let realtimeSocket: ReadingSocket | null = null;
   let realtimeSocketKey = "";
   let realtimeReloading = false;
@@ -228,7 +230,7 @@
 
     try {
       realtimeStatus = "idle";
-      realtimeMessage = "게스트 리딩 실시간 연결 중";
+      realtimeMessage = "실시간으로 연결하는 중…";
       const { io } = (await import("socket.io-client")) as SocketModule;
       if (disposed || accessEnded || socketKey !== token) return;
       const socket = io(getWsBaseUrl(), {
@@ -239,15 +241,15 @@
       realtimeSocket = socket;
       realtimeSocketKey = socketKey;
 
-      socket.on("reading-session.connected", (payload: { room?: string }) => {
+      socket.on("reading-session.connected", () => {
         if (!isCurrentSocket(socket, socketKey)) return;
         realtimeStatus = "connected";
-        realtimeMessage = `실시간 연결됨 · ${payload?.room ?? "reading-session"}`;
+        realtimeMessage = "실시간으로 연결됐어요.";
       });
-      socket.on("connect_error", (error: Error) => {
+      socket.on("connect_error", () => {
         if (!isCurrentSocket(socket, socketKey)) return;
         realtimeStatus = "fallback";
-        realtimeMessage = `실시간 연결 실패, REST 갱신 유지 · ${error.message}`;
+        realtimeMessage = "실시간 연결이 끊겨 새로고침으로 갱신해요.";
       });
       socket.on("notification.error", (payload: { message?: string }) => {
         if (!isCurrentSocket(socket, socketKey)) return;
@@ -258,16 +260,16 @@
         if (!isCurrentSocket(socket, socketKey)) return;
         if (realtimeStatus === "connected") {
           realtimeStatus = "fallback";
-          realtimeMessage = "실시간 연결 해제, REST 갱신 유지";
+          realtimeMessage = "실시간 연결이 끊겨 새로고침으로 갱신해요.";
         }
       });
       socket.on("reading-session.event", (event: ReadingRealtimeEvent) => {
         if (isCurrentSocket(socket, socketKey)) handleRealtimeReadingEvent(event);
       });
-    } catch (error) {
+    } catch {
       if (disposed || accessEnded || socketKey !== token) return;
       realtimeStatus = "fallback";
-      realtimeMessage = error instanceof Error ? `실시간 모듈 로드 실패 · ${error.message}` : "실시간 모듈 로드 실패";
+      realtimeMessage = "실시간 연결이 끊겨 새로고침으로 갱신해요.";
     }
   }
 
@@ -434,6 +436,10 @@
   }
 </script>
 
+<svelte:head>
+  <title>{workspace ? `게스트 낭독 — ${workspace.production.title}` : "게스트 낭독"}</title>
+</svelte:head>
+
 <main class="page">
   <div class="container">
     {#if loading}
@@ -442,7 +448,7 @@
       <article class="card">
         <h1>게스트 리딩에 접근할 수 없어요</h1>
         <p class="error">{errorMessage}</p>
-        <a class="button" href="/">처음으로 이동</a>
+        <a class="button" href="/">홈으로</a>
       </article>
     {:else if workspace}
       <div class="toolbar">
@@ -474,12 +480,12 @@
         <article>
           <span class="badge">권한</span>
           <h2>읽기 전용</h2>
-          <p>대본·진행표·큐 로그 조회만 가능</p>
+          <p>대본·진행표·큐 기록만 볼 수 있어요.</p>
         </article>
         <article>
           <span class="badge">재생 정책</span>
-          <h2>수동 확인</h2>
-          <p>참여자 자동재생 금지 · {workspace.liveContract.transport}</p>
+          <h2>직접 확인</h2>
+          <p>참여자 자동재생 없음. 음악은 진행자가 직접 재생해요.</p>
           <p class="muted">{realtimeMessage}</p>
         </article>
       </section>
@@ -517,7 +523,7 @@
         <article>
           <span class="badge">조작 권한</span>
           <h2>없음</h2>
-          <p class="muted">페이지 동기화, Cue 발동, 완료 처리는 내부 진행자만 가능합니다.</p>
+          <p class="muted">페이지 동기화와 큐 실행, 완료 처리는 내부 진행자만 할 수 있어요.</p>
         </article>
       </section>
 
@@ -563,7 +569,7 @@
           <div class="panel-title">
             <div>
               <h2>진행표</h2>
-              <p class="muted">{selectedRunSheet ? `${selectedRunSheet.title} · ${selectedRunSheet.status}` : "연결된 LOCKED 진행표 없음"}</p>
+              <p class="muted">{selectedRunSheet ? `${selectedRunSheet.title} · ${RUN_SHEET_STATUS_LABELS[selectedRunSheet.status] ?? ""}` : "확정된 진행표가 없어요"}</p>
             </div>
           </div>
 
@@ -596,7 +602,7 @@
           {:else}
             <div class="empty-state">
               <h3>장면·음악 큐 기준 관람</h3>
-              <p class="muted">확정 진행표가 없어서 일정에 연결된 장면과 음악 큐를 표시합니다.</p>
+              <p class="muted">확정된 진행표가 없어 일정에 연결된 장면과 음악 큐를 보여 줘요.</p>
               <div class="grid two">
                 <article>
                   <h4>장면</h4>
@@ -653,7 +659,7 @@
           {/if}
 
           <div class="stack compact">
-            <h3>Cue-fire 로그</h3>
+            <h3>큐 실행 기록</h3>
             <div class="cue-log">
               {#each sessionLogs as log (log.id)}
                 <article>
@@ -661,7 +667,7 @@
                   <p class="muted">{formatTime(log.firedAt)} · {typeLabel(log.cue.cueType)}</p>
                 </article>
               {:else}
-                <p class="muted">발동 로그가 없어요.</p>
+                <p class="muted">큐 실행 기록이 없어요.</p>
               {/each}
             </div>
           </div>

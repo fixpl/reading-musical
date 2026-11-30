@@ -23,9 +23,9 @@
 	class={cn("flex flex-col items-center gap-2 rounded-2xl border border-dashed p-8 text-center", className)}
 	{...restProps}
 >
-	<p class="text-sm font-semibold">{title}</p>
+	<p class="text-base font-semibold">{title}</p>
 	{#if description}
-		<p class="text-muted-foreground text-xs">{description}</p>
+		<p class="text-muted-foreground max-w-md text-sm leading-6">{description}</p>
 	{/if}
 	{#if action}
 		<div class="mt-1">

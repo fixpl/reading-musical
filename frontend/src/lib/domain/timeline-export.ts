@@ -34,8 +34,8 @@ export type ResolutionKey = keyof typeof RESOLUTIONS;
 const AUDIO_BPS = 128_000;
 const MP4_CANDIDATES = ["video/mp4;codecs=avc1.42E01E,mp4a.40.2", "video/mp4"];
 const WEBM_CANDIDATES = ["video/webm;codecs=vp9,opus", "video/webm"];
-export const WEBM_FALLBACK_NOTICE = "이 브라우저는 MP4 녹화를 지원하지 않아 WebM으로 저장했어요(Chrome·Edge 최신, Safari 권장)";
-export const CORS_HINT = "영상 서버의 CORS 설정이 필요해요. 운영자에게 자료 저장소(R2)의 CORS 허용을 요청해 주세요.";
+export const WEBM_FALLBACK_NOTICE = "이 브라우저는 MP4 녹화를 지원하지 않아 WebM으로 저장했어요. Chrome·Edge 최신 버전이나 Safari를 권장해요.";
+export const CORS_HINT = "영상을 불러오지 못했어요. 서버 설정 문제일 수 있으니 운영자에게 알려 주세요.";
 
 const span = (items: TimelineItem[]) => items.length ? { startMs: Math.min(...items.map((item) => item.startMs)), endMs: Math.max(...items.map((item) => item.startMs + item.durationMs)) } : null;
 

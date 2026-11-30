@@ -1,9 +1,12 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import { toast } from "svelte-sonner";
   import { apiRequest } from "$lib/api/client";
   import { linkMedia, uploadMediaFile } from "$lib/api/composition-media";
+  import { assertCurrentSession, captureSession, isCurrentSession } from "$lib/api/session";
   import * as Dialog from "$lib/components/ui/dialog";
   import { Button } from "$lib/components/ui/button";
+  import { ConfirmDialog, type ConfirmAsk } from "$lib/components/ui/confirm-dialog";
   import { assetName, formatTime, SLOT_LABELS, type CompositionMedia, type CompositionSection } from "$lib/domain/composition";
 
   // 장면에 연결된 영상·음악·악보를 보고(미리보기), 다른 파일로 바꾸고, 연결을 끊는 창.
@@ -15,6 +18,10 @@
   let url = $state<string | null>(null);
   let failed = $state(false);
   let working = $state(false);
+  let disposed = false;
+  let confirmation: { ask: ConfirmAsk };
+  const viewSession = captureSession();
+  onDestroy(() => { disposed = true; });
   const inherited = $derived(owner.id !== section.id);
   const mime = $derived(media.asset.mime);
   const isVideo = $derived(mime.startsWith("video/"));
@@ -25,28 +32,43 @@
 
   $effect(() => {
     const id = media.assetId;
+    let cancelled = false;
     url = null; failed = false;
-    void apiRequest<{ url: string }>(`/assets/${id}/url`).then((result) => { if (id === media.assetId) url = result.url; }).catch(() => { failed = true; });
+    void apiRequest<{ url: string }>(`/assets/${id}/url`, { session: viewSession }).then((result) => { if (!cancelled && isCurrentSession(viewSession) && id === media.assetId) url = result.url; }).catch(() => { if (!cancelled && isCurrentSession(viewSession)) failed = true; });
+    return () => { cancelled = true; };
   });
 
   async function replace(event: Event) {
+    const session = captureSession(); const id = pid; const ownerId = owner.id; const slot = media.slot;
     const input = event.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
     input.value = "";
-    if (!file) return;
+    if (!file || disposed || !isCurrentSession(viewSession)) return;
     working = true;
     try {
-      const uploaded = await uploadMediaFile(pid, file);
-      await linkMedia(pid, owner.id, uploaded.assetId, media.slot, file.name.replace(/\.[^.]+$/, ""));
-      toast.success("새 파일로 바꿨습니다.");
+      const uploaded = await uploadMediaFile(id, file, session);
+      assertCurrentSession(session);
+      if (disposed || id !== pid) return;
+      await linkMedia(id, ownerId, uploaded.assetId, slot, file.name.replace(/\.[^.]+$/, ""), session);
+      if (disposed || id !== pid || !isCurrentSession(session)) return;
+      toast.success("새 파일로 바꿨어요.");
       await onChanged();
+      if (disposed || id !== pid || !isCurrentSession(session)) return;
       onClose();
     } catch (failure) {
-      toast.error(failure instanceof Error ? failure.message : "파일을 바꾸지 못했습니다.");
-    } finally { working = false; }
+      if (disposed || id !== pid || !isCurrentSession(session)) return;
+      toast.error(failure instanceof Error ? failure.message : "파일을 바꾸지 못했어요.");
+    } finally { if (!disposed && id === pid && isCurrentSession(session)) working = false; }
   }
   async function unlink() {
-    if (!window.confirm(`“${media.label}” 연결을 해제할까요? 원본 파일은 남고, 이 장면에서만 빠집니다.`)) return;
+    const answer = await confirmation.ask({
+      title: "자료 연결을 해제할까요?",
+      description: inherited
+        ? `“${media.label}”은 상위 ‘${owner.title}’의 자료라, 해제하면 하위 장면에서도 모두 빠져요. 원본 파일은 남아 있어요.`
+        : `“${media.label}” 연결을 해제해도 원본 파일은 남아 있고, 이 장면에서만 연결이 빠져요.`,
+      confirmLabel: "연결 해제", destructive: true
+    });
+    if (!answer.confirmed || disposed) return;
     working = true;
     try { await onUnlink(media.id, owner.id); onClose(); } finally { working = false; }
   }
@@ -57,17 +79,17 @@
   <Dialog.Content class="sm:max-w-2xl">
     <Dialog.Header>
       <Dialog.Title class="break-words">{SLOT_LABELS[media.slot]} · {media.label}</Dialog.Title>
-      <Dialog.Description>{section.title}{inherited ? ` — 상위 “${owner.title}”의 자료를 함께 씁니다` : ""}</Dialog.Description>
+      <Dialog.Description>{section.title}{inherited ? ` — 상위 “${owner.title}”의 자료를 함께 사용해요` : ""}</Dialog.Description>
     </Dialog.Header>
 
     <div class="bg-muted/40 grid min-h-48 place-items-center overflow-hidden rounded-xl border">
-      {#if failed}<p class="text-muted-foreground p-6 text-center text-sm">미리보기를 불러오지 못했습니다. 파일이 지워졌거나 저장소에 연결되지 않았을 수 있어요.</p>
+      {#if failed}<p class="text-muted-foreground p-6 text-center text-sm">미리보기를 불러오지 못했어요. 파일이 지워졌거나 저장소에 연결되지 않았을 수 있어요.</p>
       {:else if !url}<p class="text-muted-foreground p-6 text-sm" role="status">불러오는 중…</p>
       {:else if isVideo}<video src={url} class="max-h-[50vh] w-full bg-black" controls loop muted playsinline preload="metadata"><track kind="captions" /></video>
       {:else if isAudio}<audio src={url} class="w-full p-4" controls preload="metadata"></audio>
       {:else if isImage}<img src={url} alt={media.label} class="max-h-[50vh] w-full object-contain" />
       {:else if isPdf}<iframe title={media.label} src={`${url}#page=${media.page}`} class="h-[50vh] w-full"></iframe>
-      {:else}<p class="text-muted-foreground p-6 text-sm">이 형식은 미리볼 수 없습니다.</p>{/if}
+      {:else}<p class="text-muted-foreground p-6 text-sm">이 파일 형식은 미리 볼 수 없어요.</p>{/if}
     </div>
 
     <dl class="grid grid-cols-2 gap-x-6 gap-y-2 text-sm sm:grid-cols-3">
@@ -82,14 +104,16 @@
 
     <Dialog.Footer class="flex-wrap gap-2">
       {#if canEdit}
-        <label class={["border-input hover:bg-accent inline-flex min-h-10 cursor-pointer items-center rounded-md border px-4 text-sm font-medium", working && "pointer-events-none opacity-50"]}>
+        <label class={["border-input hover:bg-accent focus-within:ring-ring inline-flex min-h-11 cursor-pointer items-center rounded-md border px-4 text-sm font-medium focus-within:ring-2", working && "pointer-events-none opacity-50"]}>
           {working ? "바꾸는 중…" : "다른 파일로 바꾸기"}
           <input type="file" class="sr-only" {accept} onchange={replace} disabled={working} />
         </label>
-        <Button variant="outline" class="min-h-10" disabled={working} onclick={() => { onSettings(owner.id); onClose(); }}>길이·음량 설정</Button>
-        <Button variant="ghost" class="text-destructive min-h-10" disabled={working} onclick={unlink}>연결 해제</Button>
+        <Button variant="outline" class="min-h-11" disabled={working} onclick={() => { onSettings(owner.id); onClose(); }}>길이·음량 설정</Button>
+        <Button variant="ghost" class="text-destructive min-h-11" disabled={working} onclick={unlink}>연결 해제</Button>
       {/if}
-      <Button variant="secondary" class="min-h-10" disabled={working} onclick={onClose}>닫기</Button>
+      <Button variant="secondary" class="min-h-11" disabled={working} onclick={onClose}>닫기</Button>
     </Dialog.Footer>
   </Dialog.Content>
 </Dialog.Root>
+
+<ConfirmDialog bind:this={confirmation} />

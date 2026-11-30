@@ -23,22 +23,20 @@ export const PHASE_LABELS: Record<string, string> = {
 };
 
 export const VISIBILITY_LABELS: Record<string, string> = {
-  DRAFT: "준비중",
+  DRAFT: "비공개",
   PUBLISHED: "공개"
+};
+
+export const PLATFORM_ROLE_LABELS: Record<string, string> = {
+  SUPER_ADMIN: "운영자",
+  ORG_ADMIN: "단체 관리자",
+  MEMBER: "회원"
 };
 
 export const USER_STATUS_LABELS: Record<string, string> = {
   ACTIVE: "활성",
   INACTIVE: "휴면",
   BLOCKED: "차단"
-};
-
-export const INQUIRY_STATUS_LABELS: Record<string, string> = {
-  NEW: "신규",
-  IN_REVIEW: "검토중",
-  REPLIED: "회신완료",
-  CONVERTED: "공연 전환",
-  CLOSED: "종료"
 };
 
 export const PRODUCTION_ROLE_LABELS: Record<string, string> = {
@@ -82,12 +80,14 @@ export const EVENT_TYPE_LABELS: Record<string, string> = {
 export function formatDate(value: string | Date | null | undefined) {
   if (!value) return "-";
   const date = typeof value === "string" ? new Date(value) : value;
+  if (Number.isNaN(date.getTime())) return "-";
   return date.toLocaleDateString("ko-KR", { year: "numeric", month: "long", day: "numeric" });
 }
 
 export function formatDateTime(value: string | Date | null | undefined) {
   if (!value) return "-";
   const date = typeof value === "string" ? new Date(value) : value;
+  if (Number.isNaN(date.getTime())) return "-";
   return date.toLocaleString("ko-KR", {
     month: "long",
     day: "numeric",
@@ -99,6 +99,7 @@ export function formatDateTime(value: string | Date | null | undefined) {
 
 export function formatRelative(value: string | Date) {
   const date = typeof value === "string" ? new Date(value) : value;
+  if (Number.isNaN(date.getTime())) return "-";
   const diffMs = Date.now() - date.getTime();
   const minutes = Math.floor(diffMs / 60_000);
   if (minutes < 1) return "방금 전";

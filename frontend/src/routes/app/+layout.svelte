@@ -6,10 +6,17 @@
   import * as Sidebar from "$lib/components/ui/sidebar";
   import { Separator } from "$lib/components/ui/separator";
   import { Skeleton } from "$lib/components/ui/skeleton";
+  import { ErrorPanel } from "$lib/components/ui/error-panel";
+  import AssistantTrigger from "$lib/components/assistant/AssistantTrigger.svelte";
+  import { useAssistantPanel } from "$lib/components/assistant/panel.svelte";
   import AdminUserMenu from "$lib/components/admin/admin-user-menu.svelte";
   import SidebarNavigationSync from "$lib/components/app/sidebar-navigation-sync.svelte";
   import { fetchCurrentUser, type CurrentUser } from "$lib/api/auth";
   import { apiRequest } from "$lib/api/client";
+  import type { MyProduction } from "$lib/api/productions";
+  import { captureSession, isCurrentSession } from "$lib/api/session";
+  import { EMPTY_PRODUCTION_ACCESS, getProductionAccess, type ProductionAccess } from "$lib/api/production-access";
+  import { WORKSPACE_MENU, WORKSPACE_SUPPORT_MENU, productionNavigation, workspaceTitle, type WorkspaceMenuItem } from "$lib/domain/workspace-navigation";
   import BrandMark from "$lib/components/ui/brand-mark.svelte";
   import HouseIcon from "@lucide/svelte/icons/house";
   import CalendarDaysIcon from "@lucide/svelte/icons/calendar-days";
@@ -24,103 +31,90 @@
   import BookOpenIcon from "@lucide/svelte/icons/book-open";
   import UsersRoundIcon from "@lucide/svelte/icons/users-round";
   import MessageCircleIcon from "@lucide/svelte/icons/message-circle";
-  import SquarePenIcon from "@lucide/svelte/icons/square-pen";
   import MicVocalIcon from "@lucide/svelte/icons/mic-vocal";
   import UserCogIcon from "@lucide/svelte/icons/user-cog";
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import NotebookPenIcon from "@lucide/svelte/icons/notebook-pen";
+  import SearchIcon from "@lucide/svelte/icons/search";
 
   let { children } = $props();
+  const assistant = useAssistantPanel();
 
   let user = $state<CurrentUser | null>(null);
   let checking = $state(true);
+  let authError = $state("");
+  let mounted = false;
   let unread = $state(0);
-  let myProductions = $state<Array<{ id: string; title: string }>>([]);
+  let myProductions = $state<MyProduction[]>([]);
   let productionTitle = $state<string | null>(null);
-  let canManageProduction = $state(false);
+  let access = $state<ProductionAccess>({ ...EMPTY_PRODUCTION_ACCESS });
+  let hasAssignedTracks = $state(false);
 
-  const menu = [
-    { title: "홈", url: "/app", icon: HouseIcon, exact: true },
-    { title: "내 일정", url: "/app/schedule", icon: CalendarDaysIcon },
-    { title: "알림", url: "/app/notifications", icon: BellIcon },
-    { title: "프로필", url: "/app/profile", icon: UserIcon }
-  ];
-
-  const supportMenu = [
-    { title: "수신 동의 관리", url: "/app/privacy", icon: ShieldIcon },
-    { title: "운영팀 문의", url: "/support", icon: MessageCircleIcon },
-    { title: "자주 묻는 질문", url: "/faq", icon: BookOpenIcon }
-  ];
+  const icons = {
+    house: HouseIcon, calendar: CalendarDaysIcon, search: SearchIcon, clipboard: ClipboardListIcon,
+    bell: BellIcon, user: UserIcon, shield: ShieldIcon, message: MessageCircleIcon, book: BookOpenIcon,
+    notebook: NotebookPenIcon, music: MusicIcon, mic: MicVocalIcon, users: UsersRoundIcon,
+    checks: ListChecksIcon, userCog: UserCogIcon, settings: SettingsIcon
+  };
+  const withIcons = (items: WorkspaceMenuItem[]) => items.map((item) => ({ ...item, icon: icons[item.icon] }));
+  const menu = withIcons(WORKSPACE_MENU);
+  const supportMenu = withIcons(WORKSPACE_SUPPORT_MENU);
   const siteName = $derived($page.data.site?.info.siteName || "아트브릿지");
-
-  // 공연 안에 들어오면 사이드바가 공연 작업 메뉴로 바뀐다.
   const pid = $derived($page.params.pid ?? null);
-
-  const prodMenu = $derived(
-    pid
-      ? [
-          { title: "공연 홈", url: `/app/p/${pid}`, icon: ClipboardListIcon, exact: true },
-          // 만들기(구성) → 보기(큐시트) → 연습 → 읽기(대본) 순서. 같은 공연 시계를 쓰는 화면들이다.
-          { title: "구성", url: `/app/p/${pid}/composition`, icon: NotebookPenIcon, exact: false },
-          { title: "큐시트", url: `/app/p/${pid}/cuesheet`, icon: MusicIcon, exact: false },
-          { title: "연습", url: `/app/p/${pid}/live`, icon: MicVocalIcon, exact: false },
-          { title: "대본 읽기", url: `/app/p/${pid}/script`, icon: BookOpenIcon, exact: false },
-          { title: "일정", url: `/app/p/${pid}/schedule`, icon: CalendarDaysIcon, exact: false },
-          { title: "참여자", url: `/app/p/${pid}/people`, icon: UsersRoundIcon, exact: false },
-          { title: "커뮤니티", url: `/app/p/${pid}/board`, icon: MessageCircleIcon, exact: false }
-        ]
-      : []
-  );
-
-  const mobileMenu = $derived(pid ? [
-    { title: "홈", url: `/app/p/${pid}`, icon: HouseIcon, exact: true },
-    { title: canManageProduction ? "구성" : "대본", url: `/app/p/${pid}/${canManageProduction ? "composition" : "script"}`, icon: canManageProduction ? NotebookPenIcon : BookOpenIcon, exact: false },
-    { title: "연습", url: `/app/p/${pid}/live`, icon: MicVocalIcon, exact: false },
-    { title: "일정", url: `/app/p/${pid}/schedule`, icon: CalendarDaysIcon, exact: false },
-    { title: "커뮤니티", url: `/app/p/${pid}/board`, icon: MessageCircleIcon, exact: false }
-  ] : menu);
-
-  const manageMenu = $derived(
-    pid
-      ? [
-          { title: "준비 체크리스트", url: `/app/p/${pid}/checklist`, icon: ListChecksIcon },
-          { title: "기획 메모", url: `/app/p/${pid}/manage/planning`, icon: NotebookPenIcon },
-          { title: "캐스팅", url: `/app/p/${pid}/manage/casting`, icon: MicVocalIcon },
-          { title: "멤버", url: `/app/p/${pid}/manage/members`, icon: UserCogIcon },
-          { title: "공연 설정", url: `/app/p/${pid}/manage/settings`, icon: SettingsIcon }
-        ]
-      : []
-  );
+  const membership = $derived(myProductions.find((production) => production.id === pid)?.myMembership);
+  const isStaff = $derived(membership?.primaryRole === "STAFF" || membership?.roles.includes("STAFF") === true);
+  const navigation = $derived(productionNavigation(pid, access, hasAssignedTracks || isStaff));
+  const prodMenu = $derived(withIcons(navigation.production));
+  const manageMenu = $derived(withIcons(navigation.manage));
+  const mobileMenu = $derived(withIcons(navigation.mobile));
 
   $effect(() => {
     const id = pid;
     productionTitle = null;
-    canManageProduction = false;
+    access = { ...EMPTY_PRODUCTION_ACCESS };
+    hasAssignedTracks = false;
     if (!id || !user) return;
     let active = true;
-    // Use server-scoped permissions, not a global ORG_ADMIN label.
-    void apiRequest<{ production: { title: string }; viewer: { canManageTracks: boolean } }>(`/productions/${id}/cue-sheet`)
-      .then((result) => { if (active) { productionTitle = result.production.title; canManageProduction = result.viewer.canManageTracks; } })
-      .catch(() => { if (active) { productionTitle = null; canManageProduction = false; } });
+    const session = captureSession();
+    const current = () => active && mounted && isCurrentSession(session);
+    // 공연 전환 중에는 이전 공연의 메뉴 권한을 사용하지 않는다.
+    void apiRequest<{ production: { title: string }; viewer: { myTrackIds?: string[] } }>(`/productions/${id}/cue-sheet`)
+      .then((result) => { if (current()) { productionTitle = result.production.title; hasAssignedTracks = (result.viewer.myTrackIds?.length ?? 0) > 0; } })
+      .catch(() => { if (current()) { productionTitle = null; hasAssignedTracks = false; } });
+    void getProductionAccess(id)
+      .then((result) => { if (current()) access = result; })
+      .catch(() => { if (current()) access = { ...EMPTY_PRODUCTION_ACCESS }; });
     return () => { active = false; };
   });
 
-  const currentTitle = $derived.by(() => {
-    if (pid) {
-      return (
-        [...prodMenu, ...manageMenu.map((item) => ({ ...item, exact: false }))].find((item) =>
-          item.exact ? $page.url.pathname === item.url : $page.url.pathname.startsWith(item.url)
-        )?.title ?? "공연"
-      );
-    }
-    return (
-      menu.find((item) => (item.exact ? $page.url.pathname === item.url : $page.url.pathname.startsWith(item.url)))
-        ?.title ?? supportMenu.find((item) => $page.url.pathname === item.url)?.title ?? "홈"
-    );
+  $effect(() => {
+    const title = myProductions.find((item) => item.id === pid)?.title;
+    assistant.production = pid && title ? { id: pid, title } : null;
   });
 
-  onMount(async () => {
-    const me = await fetchCurrentUser();
+  const currentTitle = $derived(workspaceTitle($page.url.pathname, pid, navigation.production, navigation.manage));
+
+  onMount(() => {
+    mounted = true;
+    void verify();
+    return () => { mounted = false; };
+  });
+
+  async function verify() {
+    const session = captureSession();
+    authError = "";
+    checking = true;
+    let me: CurrentUser | null;
+    try {
+      me = await fetchCurrentUser({ fresh: true });
+    } catch {
+      // 일시적인 서버·네트워크 오류는 로그인 화면으로 보내지 않고 다시 시도하게 한다.
+      if (mounted && isCurrentSession(session)) authError = "계정 정보를 확인하지 못했어요. 잠시 뒤에 다시 시도해 주세요.";
+      return;
+    }
+    // 파괴된 이전 계정 화면의 늦은 인증 결과로 현재 계정을 이동시키지 않는다.
+    if (!mounted || !isCurrentSession(session)) return;
+    assistant.authorize(me);
     if (!me) {
       await goto(`/login?next=${encodeURIComponent($page.url.pathname + $page.url.search)}`);
       return;
@@ -128,10 +122,9 @@
     user = me;
     checking = false;
     void loadSidebarData();
-  });
+  }
 
-  // 알림 페이지에서 읽음 처리하면 사이드바 배지를 바로 갱신한다.
-  // (async onMount의 return은 정리 함수로 인식되지 않아 동기 onMount로 분리)
+  // 이벤트 정리 함수가 실행되도록 비동기 인증 조회와 별도 등록한다.
   onMount(() => {
     const onNotificationsChanged = () => void loadSidebarData();
     window.addEventListener("reading-musical:notifications-changed", onNotificationsChanged);
@@ -139,16 +132,15 @@
   });
 
   async function loadSidebarData() {
-    try {
-      const [summary, productions] = await Promise.all([
-        apiRequest<{ unreadCount: number }>("/notifications/summary"),
-        apiRequest<Array<{ id: string; title: string }>>("/productions")
-      ]);
-      unread = summary.unreadCount;
-      myProductions = productions.slice(0, 6);
-    } catch {
-      // 사이드바 보조 정보는 실패해도 화면을 막지 않는다.
-    }
+    if (!mounted) return;
+    const session = captureSession();
+    const [summary, productions] = await Promise.allSettled([
+      apiRequest<{ unreadCount: number }>("/notifications/summary"),
+      apiRequest<MyProduction[]>("/productions")
+    ]);
+    if (!mounted || !isCurrentSession(session)) return;
+    if (summary.status === "fulfilled") unread = summary.value.unreadCount;
+    if (productions.status === "fulfilled") myProductions = productions.value;
   }
 </script>
 
@@ -156,15 +148,20 @@
   <title>{currentTitle} — {siteName}</title>
 </svelte:head>
 
-{#if checking}
+{#if authError}
+  <div class="flex min-h-dvh items-center justify-center px-6">
+    <ErrorPanel class="w-full max-w-md" title="계정을 확인하지 못했어요" message={authError} onRetry={() => void verify()} />
+  </div>
+{:else if checking}
   <div class="flex min-h-dvh items-center justify-center">
-    <div class="w-full max-w-md space-y-3 px-6">
+    <div role="status" aria-label="계정을 확인하는 중" class="w-full max-w-md space-y-3 px-6">
       <Skeleton class="h-8 w-1/3" />
       <Skeleton class="h-24 w-full" />
       <Skeleton class="h-24 w-full" />
     </div>
   </div>
 {:else}
+  <a class="skip-link" href="#workspace-main">본문으로 건너뛰기</a>
   <Sidebar.Provider>
     <SidebarNavigationSync />
     <Sidebar.Root variant="inset">
@@ -177,7 +174,7 @@
                   <BrandMark size={32} class="shrink-0" />
                   <div class="grid flex-1 text-start text-sm leading-tight">
                     <span class="truncate font-semibold">{siteName}</span>
-                    <span class="truncate text-xs">내 작업</span>
+                    <span class="truncate text-xs">내 공연</span>
                   </div>
                 </a>
               {/snippet}
@@ -216,8 +213,8 @@
                       : undefined}
                   >
                     {#snippet child({ props })}
-                      <a href={item.url} {...props}>
-                        <item.icon />
+                      <a href={item.url} {...props} aria-current={(item.exact ? $page.url.pathname === item.url : $page.url.pathname.startsWith(item.url)) ? "page" : undefined}>
+                        <item.icon aria-hidden="true" />
                         <span>{item.title}</span>
                       </a>
                     {/snippet}
@@ -226,7 +223,7 @@
               {/each}
             </Sidebar.Menu>
           </Sidebar.Group>
-          {#if canManageProduction}
+          {#if manageMenu.length > 0}
             <Sidebar.Group>
               <Sidebar.GroupLabel>제작 관리</Sidebar.GroupLabel>
               <Sidebar.Menu>
@@ -234,8 +231,8 @@
                   <Sidebar.MenuItem>
                     <Sidebar.MenuButton isActive={$page.url.pathname.startsWith(item.url) ? true : undefined}>
                       {#snippet child({ props })}
-                        <a href={item.url} {...props}>
-                          <item.icon />
+                        <a href={item.url} {...props} aria-current={$page.url.pathname.startsWith(item.url) ? "page" : undefined}>
+                          <item.icon aria-hidden="true" />
                           <span>{item.title}</span>
                         </a>
                       {/snippet}
@@ -258,8 +255,8 @@
                       : undefined}
                   >
                     {#snippet child({ props })}
-                      <a href={item.url} {...props}>
-                        <item.icon />
+                      <a href={item.url} {...props} aria-current={(item.exact ? $page.url.pathname === item.url : $page.url.pathname.startsWith(item.url)) ? "page" : undefined}>
+                        <item.icon aria-hidden="true" />
                         <span>{item.title}</span>
                       </a>
                     {/snippet}
@@ -278,7 +275,7 @@
             <Sidebar.Group>
               <Sidebar.GroupLabel>내 공연</Sidebar.GroupLabel>
               <Sidebar.Menu>
-                {#each myProductions as production (production.id)}
+                {#each myProductions.slice(0, 6) as production (production.id)}
                   <Sidebar.MenuItem>
                     <Sidebar.MenuButton>
                       {#snippet child({ props })}
@@ -290,18 +287,30 @@
                     </Sidebar.MenuButton>
                   </Sidebar.MenuItem>
                 {/each}
+                {#if myProductions.length > 6}
+                  <Sidebar.MenuItem>
+                    <Sidebar.MenuButton>
+                      {#snippet child({ props })}
+                        <a href="/app" {...props}>
+                          <span class="truncate">전체 보기 ({myProductions.length}개)</span>
+                        </a>
+                      {/snippet}
+                    </Sidebar.MenuButton>
+                  </Sidebar.MenuItem>
+                {/if}
               </Sidebar.Menu>
             </Sidebar.Group>
           {/if}
         {/if}
 
+        {#if !pid}
         <Sidebar.Group>
-          <Sidebar.GroupLabel>고객센터 · 개인정보</Sidebar.GroupLabel>
+          <Sidebar.GroupLabel>도움말 · 개인정보</Sidebar.GroupLabel>
           <Sidebar.Menu>
             {#each supportMenu as item (item.url)}
               <Sidebar.MenuItem>
                 <Sidebar.MenuButton isActive={$page.url.pathname === item.url}>
-                  {#snippet child({ props })}<a href={item.url} {...props}><item.icon /><span>{item.title}</span></a>{/snippet}
+                  {#snippet child({ props })}<a href={item.url} {...props}><item.icon aria-hidden="true" /><span>{item.title}</span></a>{/snippet}
                 </Sidebar.MenuButton>
               </Sidebar.MenuItem>
             {/each}
@@ -316,13 +325,14 @@
                   {#snippet child({ props })}
                     <a href="/admin" {...props}>
                       <ShieldIcon />
-                      <span>운영 콘솔로</span>
+                      <span>공연 운영으로</span>
                     </a>
                   {/snippet}
                 </Sidebar.MenuButton>
               </Sidebar.MenuItem>
             </Sidebar.Menu>
           </Sidebar.Group>
+        {/if}
         {/if}
       </Sidebar.Content>
 
@@ -333,23 +343,24 @@
 
     <Sidebar.Inset class="min-w-0">
       <header class="bg-background/95 sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b px-4 backdrop-blur">
-        <Sidebar.Trigger class="-ms-1 size-11" aria-label="공연 메뉴 열기" />
+        <Sidebar.Trigger class="-ms-1 size-11" aria-label={pid ? "공연 메뉴 열기" : "메뉴 열기"} />
         <Separator orientation="vertical" class="me-2 data-[orientation=vertical]:h-4" />
-        <div class="min-w-0 flex-1"><p class="truncate text-sm font-semibold">{productionTitle ?? currentTitle}</p>{#if pid}<p class="text-muted-foreground truncate text-[11px]">{currentTitle}</p>{/if}</div>
+        <div class="min-w-0 flex-1"><p class="truncate text-sm font-semibold">{productionTitle ?? currentTitle}</p>{#if pid}<p class="text-muted-foreground truncate text-xs">{currentTitle}</p>{/if}</div>
+        <AssistantTrigger />
         {#if pid}<a href="/app/notifications" class="relative flex size-11 shrink-0 items-center justify-center rounded-xl hover:bg-accent focus-visible:outline-2" aria-label={`알림${unread ? ` ${unread}개 읽지 않음` : ''}`}><BellIcon class="size-5" />{#if unread > 0}<span class="bg-primary absolute end-1 top-1 size-2 rounded-full"></span>{/if}</a>{/if}
       </header>
-      <div class="flex min-w-0 flex-1 flex-col gap-4 p-3 pt-4 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:p-5 md:pb-5">
+      <main id="workspace-main" tabindex="-1" class="flex min-w-0 flex-1 flex-col gap-5 p-4 pt-5 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:p-6 md:pb-6" aria-label={currentTitle}>
         {@render children()}
-      </div>
+      </main>
       {#if !pid}
         <div class="pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0">
-          <SiteFooter site={$page.data.site ?? null} errorMessage={$page.data.siteError ?? ""} />
+          <SiteFooter compact site={$page.data.site ?? null} errorMessage={$page.data.siteError ?? ""} />
         </div>
       {/if}
       <nav aria-label="모바일 빠른 메뉴" class="bg-background/95 fixed inset-x-0 bottom-0 z-30 grid {pid ? 'grid-cols-5' : 'grid-cols-4'} border-t px-2 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
         {#each mobileMenu as item (item.url)}
           {@const active = item.exact ? $page.url.pathname === item.url : $page.url.pathname.startsWith(item.url)}
-          <a href={item.url} aria-current={active ? "page" : undefined} class="flex min-h-16 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1 text-xs {active ? 'text-primary font-bold' : 'text-muted-foreground'}"><item.icon class="size-5" /><span>{item.title}{item.url === '/app/notifications' && unread > 0 ? ` (${unread > 99 ? '99+' : unread})` : ''}</span></a>
+          <a href={item.url} aria-current={active ? "page" : undefined} class="flex min-h-16 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1 text-center text-xs {active ? 'text-primary font-bold' : 'text-muted-foreground'}"><item.icon aria-hidden="true" class="size-5" /><span>{item.title}{item.url === '/app/notifications' && unread > 0 ? ` (${unread > 99 ? '99+' : unread})` : ''}</span></a>
         {/each}
       </nav>
     </Sidebar.Inset>

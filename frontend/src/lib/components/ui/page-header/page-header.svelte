@@ -20,13 +20,13 @@
 <div
 	bind:this={ref}
 	data-slot="page-header"
-	class={cn("flex flex-wrap items-center gap-2 py-2", className)}
+	class={cn("flex min-w-0 flex-wrap items-start gap-3 py-2", className)}
 	{...restProps}
 >
-	<div class="min-w-0">
-		<h1 class="text-xl font-bold tracking-tight sm:text-2xl">{title}</h1>
+	<div class="min-w-0 flex-1">
+		<h1 class="text-xl font-semibold leading-snug tracking-tight sm:text-2xl">{title}</h1>
 		{#if description}
-			<p class="text-muted-foreground text-sm">{description}</p>
+			<p class="text-muted-foreground mt-1 max-w-2xl text-sm leading-6">{description}</p>
 		{/if}
 	</div>
 	{#if actions}

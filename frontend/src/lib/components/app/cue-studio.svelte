@@ -276,6 +276,7 @@
   let selectedBlockId = $state<string | null>(null);
   let blockStartSec = $state("");
   let blockDurSec = $state("");
+  let blockStartError = $state("");
   let fullScriptSceneId = $state<string | null>(null);
   // 발표(진행) 모드 — PPT 슬라이드 쇼처럼 전체 화면으로 크게 보면서 재생만 한다.
   let presenting = $state(false);
@@ -329,6 +330,7 @@
     if (selectedBlockClip) {
       blockStartSec = String(Math.round(selectedBlockClip.startMs / 100) / 10);
       blockDurSec = String(Math.round(selectedBlockClip.durationMs / 100) / 10);
+      blockStartError = "";
     }
   });
 
@@ -694,7 +696,8 @@
     if (!selectedBlockClip) return;
     const start = Number.parseFloat(blockStartSec);
     const dur = Number.parseFloat(blockDurSec);
-    if (!Number.isFinite(start) || start < 0) return;
+    if (!Number.isFinite(start) || start < 0) { blockStartError = "시작 시간은 0초 이상의 숫자로 입력해 주세요."; return; }
+    blockStartError = "";
     const startMs = Math.round(start * 1000);
     const durationMs = Number.isFinite(dur) && dur >= 1 ? Math.round(dur * 1000) : selectedBlockClip.durationMs;
     onMoveBlock?.(selectedBlockClip.block.id, startMs, durationMs);
@@ -870,8 +873,8 @@
 
 {#if segments.length === 0}
   <div class="bg-card rounded-2xl px-6 py-14 text-center">
-    <p class="font-semibold">타임라인에 표시할 큐가 없습니다</p>
-    <p class="text-muted-foreground mt-1 text-sm">큐를 등록하면 장면 순서대로 배치됩니다.</p>
+    <p class="font-semibold">타임라인에 표시할 큐가 없어요</p>
+    <p class="text-muted-foreground mt-1 text-sm">큐를 등록하면 장면 순서대로 배치돼요.</p>
   </div>
 {:else}
   <div class="grid gap-2.5">
@@ -880,7 +883,7 @@
       <span class="text-muted-foreground text-xs font-medium">트랙 강조</span>
       <button
         type="button"
-        class="border-input hover:bg-accent order-last ms-auto inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors"
+        class="border-input hover:bg-accent order-last ms-auto inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors"
         onclick={startPresenting}
       >
         <MonitorPlayIcon class="size-3.5" />
@@ -889,7 +892,7 @@
       <div class="bg-muted flex flex-wrap rounded-lg p-0.5">
         <button
           type="button"
-          class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors {role === 'all'
+          class="min-h-11 rounded-md px-3 py-1 text-xs font-medium transition-colors {role === 'all'
             ? 'bg-background shadow-sm'
             : 'text-muted-foreground hover:text-foreground'}"
           aria-pressed={role === "all"}
@@ -900,7 +903,7 @@
         {#each tracks as track (track.id)}
           <button
             type="button"
-            class="flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors {role === track.id
+            class="flex min-h-11 items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-colors {role === track.id
               ? 'bg-background shadow-sm'
               : 'text-muted-foreground hover:text-foreground'}"
             aria-pressed={role === track.id}
@@ -918,7 +921,7 @@
       <!-- 구간 목록 -->
       <section class="bg-card hidden flex-col overflow-hidden rounded-xl border lg:flex">
         <div class="text-muted-foreground border-b px-3 py-2 text-[11px] font-bold tracking-wider uppercase">
-          구간 · 큐 목록
+          장면 · 큐 목록
         </div>
         <div class="max-h-[430px] overflow-y-auto p-1.5">
           {#each actBands as band (band.start)}
@@ -955,9 +958,9 @@
           {#if sceneVisual}
             <div class="keep absolute top-3 right-3 z-10 flex gap-1.5">
               {#if sceneVisual.kind === "VIDEO"}
-                <button type="button" class="rounded-md bg-black/55 px-2.5 py-1 text-[11px] font-semibold text-zinc-100 transition-colors hover:bg-black/75" onclick={() => (videoMuted = !videoMuted)}>{videoMuted ? "🔇 소리" : "🔊 소리"}</button>
+                <button type="button" class="min-h-11 rounded-md bg-black/55 px-3 py-1 text-[11px] font-semibold text-zinc-100 transition-colors hover:bg-black/75" onclick={() => (videoMuted = !videoMuted)}>{videoMuted ? "소리 켜기" : "소리 끄기"}</button>
               {/if}
-              <button type="button" class="rounded-md bg-black/55 px-2.5 py-1 text-[11px] font-semibold text-zinc-100 transition-colors hover:bg-black/75" aria-pressed={visualOnly} onclick={() => (visualOnly = !visualOnly)}>{visualOnly ? "글자 보기" : "영상만 보기"}</button>
+              <button type="button" class="min-h-11 rounded-md bg-black/55 px-3 py-1 text-[11px] font-semibold text-zinc-100 transition-colors hover:bg-black/75" aria-pressed={visualOnly} onclick={() => (visualOnly = !visualOnly)}>{visualOnly ? "글자 보기" : "영상만 보기"}</button>
             </div>
           {/if}
           {#if background && !sceneVisual}
@@ -976,10 +979,10 @@
             ></video>
             <button
               type="button"
-              class="absolute top-3 right-3 z-10 rounded-md bg-black/55 px-2.5 py-1 text-[11px] font-semibold text-zinc-100 transition-colors hover:bg-black/75"
+              class="absolute top-3 right-3 z-10 min-h-11 rounded-md bg-black/55 px-3 py-1 text-[11px] font-semibold text-zinc-100 transition-colors hover:bg-black/75"
               onclick={() => (videoMuted = !videoMuted)}
             >
-              {videoMuted ? "🔇 배경 영상" : "🔊 배경 영상"}
+              {videoMuted ? "배경 영상 소리 켜기" : "배경 영상 소리 끄기"}
             </button>
           {/if}
           <p class="text-primary relative text-[11.5px] font-bold tracking-[0.14em] uppercase">
@@ -1117,6 +1120,8 @@
                         step="0.5"
                         class="border-input bg-background rounded-md border px-2 py-1.5 font-mono text-[13px]"
                         bind:value={blockStartSec}
+                        aria-invalid={blockStartError ? true : undefined}
+                        aria-describedby={blockStartError ? "block-start-error" : undefined}
                       />
                     </label>
                     <label class="grid gap-1 text-xs">
@@ -1130,6 +1135,7 @@
                       />
                     </label>
                   </div>
+                  {#if blockStartError}<p id="block-start-error" role="alert" class="text-destructive mt-1.5 text-xs">{blockStartError}</p>{/if}
                   <div class="mt-2 flex gap-2">
                     <button
                       type="button"
@@ -1142,7 +1148,7 @@
                       <button
                         type="button"
                         class="border-input hover:bg-accent inline-flex items-center justify-center rounded-lg border px-3 py-2 text-sm font-semibold transition-colors"
-                        title="명시한 시간을 지우고 자동 흐름 배치로 되돌립니다"
+                        title="명시한 시간을 지우고 자동 흐름 배치로 되돌려요"
                         onclick={clearBlockTiming}
                       >
                         자동 배치로
@@ -1199,7 +1205,7 @@
                 </div>
               {/if}
               <div>
-                <p class="text-muted-foreground/70 text-[11px] font-bold tracking-wider uppercase">구간</p>
+                <p class="text-muted-foreground/70 text-[11px] font-bold tracking-wider uppercase">장면</p>
                 <p class="mt-0.5 text-[13px]">
                   {currentSeg?.actTitle ? `${currentSeg.actTitle} · ` : ""}{currentSeg?.title ?? "장면 미지정"}
                 </p>
@@ -1317,7 +1323,7 @@
       <div class="flex flex-wrap items-center gap-2.5 border-b px-3 py-2">
         <button
           type="button"
-          class="bg-primary inline-flex size-8 items-center justify-center rounded-full text-zinc-950 transition-[filter] hover:brightness-105"
+          class="bg-primary inline-flex size-11 items-center justify-center rounded-full text-zinc-950 transition-[filter] hover:brightness-105"
           onclick={() => setPlaying(!playing)}
           aria-label="재생/일시정지"
         >
@@ -1330,7 +1336,7 @@
         <span class="font-mono text-[13px] tabular-nums">
           {fmt(time)} <span class="text-muted-foreground/60">/ {fmt(total)}</span>
         </span>
-        <div class="bg-muted flex rounded-lg p-0.5" title={background ? "배경 영상 연동 중에는 실시간만 지원합니다" : undefined}>
+        <div class="bg-muted flex rounded-lg p-0.5" title={background ? "배경 영상을 연동하는 동안에는 실시간 재생만 지원해요" : undefined}>
           {#each [1, 20, 60] as s (s)}
             <button
               type="button"
@@ -1345,15 +1351,15 @@
           {/each}
         </div>
         <div class="ms-auto flex items-center gap-1.5" role="group" aria-label="타임라인 확대·축소">
-          <button type="button" class="hover:bg-muted flex size-7 items-center justify-center rounded-md border text-sm font-semibold" aria-label="축소" title="축소 (-)" onclick={() => zoomBy(1 / 1.4)}>−</button>
+          <button type="button" class="hover:bg-muted flex size-11 items-center justify-center rounded-md border text-sm font-semibold" aria-label="축소" title="축소 (-)" onclick={() => zoomBy(1 / 1.4)}>−</button>
           <input type="range" class="accent-primary hidden w-24 sm:block" min="0" max="100" step="1" aria-label="확대 정도"
             value={Math.round((Math.log(pxm / ZOOM_MIN) / Math.log(ZOOM_MAX / ZOOM_MIN)) * 100)}
             oninput={(event) => void setZoom(ZOOM_MIN * Math.pow(ZOOM_MAX / ZOOM_MIN, Number(event.currentTarget.value) / 100))} />
-          <button type="button" class="hover:bg-muted flex size-7 items-center justify-center rounded-md border text-sm font-semibold" aria-label="확대" title="확대 (+)" onclick={() => zoomBy(1.4)}>+</button>
-          <button type="button" class="hover:bg-muted rounded-md border px-2 py-1 text-[11.5px] font-medium" title="전체 보기 (F)" onclick={fitAll}>전체 보기</button>
+          <button type="button" class="hover:bg-muted flex size-11 items-center justify-center rounded-md border text-sm font-semibold" aria-label="확대" title="확대 (+)" onclick={() => zoomBy(1.4)}>+</button>
+          <button type="button" class="hover:bg-muted min-h-11 rounded-md border px-3 py-1 text-[11.5px] font-medium" title="전체 보기 (F)" onclick={fitAll}>전체 보기</button>
         </div>
         <span class="text-muted-foreground/60 hidden text-[11.5px] 2xl:block">
-          Ctrl+휠 확대 · 스페이스 재생 · ←→ 1초 이동{background ? " · 배경 영상 연동 중" : ""}
+          Ctrl+휠 확대 · 스페이스 재생 · ←→ 1초 이동 · 키보드로 큐를 추가하려면 목록 보기를 써요{background ? " · 배경 영상 연동 중" : ""}
         </span>
       </div>
 
@@ -1529,16 +1535,13 @@
                   </span>
                 {/if}
               </div>
-              <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+              <!-- 빈 곳 클릭은 마우스 전용 보조 동작이에요. 키보드로는 목록 보기의 큐 추가 버튼을 써요 -->
+              <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
               <div
                 class="relative {isExpanded ? 'h-[18px]' : 'h-[34px]'} {canAdd ? 'hover:bg-accent/25 cursor-copy transition-colors' : ''}"
                 style={`width:${total * PXM}px;`}
-                role={canAdd ? "button" : undefined}
-                tabindex={canAdd ? -1 : undefined}
-                aria-label={canAdd ? `${track.name} 트랙 빈 곳을 누르면 큐 추가` : undefined}
-                title={canAdd ? "빈 곳을 누르면 이 위치에 큐를 추가합니다" : undefined}
+                title={canAdd ? "빈 곳을 누르면 이 위치에 큐를 추가해요" : undefined}
                 onclick={canAdd ? (event) => laneClick(event, track.id) : undefined}
-                onkeydown={canAdd ? () => {} : undefined}
               >
                 {#if !isExpanded}
                   {#each segments as seg (seg.id)}
@@ -1592,14 +1595,12 @@
                   <div class="bg-card sticky left-0 z-10 flex items-center border-e ps-5 pe-2.5">
                     <span class="text-muted-foreground/80 truncate text-[10.5px] font-semibold">{lane.name}</span>
                   </div>
-                  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+                  <!-- 빈 곳 클릭은 마우스 전용 보조 동작이에요. 키보드로는 목록 보기의 큐 추가 버튼을 써요 -->
+              <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
                   <div
                     class="relative h-[28px] {canAdd ? 'hover:bg-accent/25 cursor-copy transition-colors' : ''}"
                     style={`width:${total * PXM}px;`}
-                    role={canAdd ? "button" : undefined}
-                    tabindex={canAdd ? -1 : undefined}
                     onclick={canAdd ? (event) => laneClick(event, track.id) : undefined}
-                    onkeydown={canAdd ? () => {} : undefined}
                   >
                     {#each segments as seg (seg.id)}
                       {#each clipsFor(track.id, seg, lane.characterId) as clip (clip.cue.id)}
@@ -1650,9 +1651,9 @@
     </div>
 
     <p class="text-muted-foreground/60 text-center text-[11.5px]">
-      실선 큐는 지정된 시각에, 점선 큐는 순서에 맞춰 자동으로 놓입니다 · 큐를 끌어 옮기면 재생 위치·다른 클립에 자석처럼 붙고(Shift = 자석 끔), 오른쪽 끝을 끌어 길이를 조절합니다{onAddCue
-        ? " · 빈 레인을 누르면 큐를 추가합니다"
-        : ""}{canEditBlocks ? " · 대본 블록도 같은 방식으로 옮깁니다" : ""}
+      실선 큐는 지정한 시각에, 점선 큐는 순서에 맞춰 자동으로 놓여요 · 큐를 끌어 옮기면 재생 위치·다른 클립에 자석처럼 붙고(Shift = 자석 끔), 오른쪽 끝을 끌어 길이를 조절할 수 있어요{onAddCue
+        ? " · 빈 레인을 누르면 큐를 추가해요"
+        : ""}{canEditBlocks ? " · 대본 블록도 같은 방식으로 옮길 수 있어요" : ""}
     </p>
   </div>
 
@@ -1708,7 +1709,7 @@
           {#each [1, 20, 60] as s (s)}
             <button
               type="button"
-              class="rounded-md px-2.5 py-1 text-xs font-medium {speed === s
+              class="min-h-11 rounded-md px-3 py-1 text-xs font-medium {speed === s
                 ? 'bg-zinc-100 text-zinc-900'
                 : 'text-zinc-400 hover:text-zinc-100'}"
               onclick={() => (speed = s)}

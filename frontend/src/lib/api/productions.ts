@@ -7,6 +7,7 @@ export type MyProduction = {
   startDate: string | null;
   currentPhase: string;
   visibility: string;
+  canManageProduction?: boolean;
   myMembership?: { id: string; primaryRole: string; roles: string[] };
 };
 
@@ -26,13 +27,17 @@ export async function listMyProductions(options: { fresh?: boolean } = {}) {
 
 export async function getMyProduction(productionId: string) {
   const items = await listMyProductions();
-  return items.find((item) => item.id === productionId) ?? null;
+  const found = items.find((item) => item.id === productionId);
+  if (found) return found;
+  // 승인 직후에는 30초 캐시에 새 공연이 없을 수 있어 한 번만 최신 목록을 확인한다.
+  return (await listMyProductions({ fresh: true })).find((item) => item.id === productionId) ?? null;
 }
 
 export function isProductionStaff(production: MyProduction | null, platformRole?: string | null) {
-  if (platformRole === "SUPER_ADMIN" || platformRole === "ORG_ADMIN") {
+  if (platformRole === "SUPER_ADMIN") {
     return true;
   }
+  if (production?.canManageProduction !== undefined) return production.canManageProduction;
   const roles = production?.myMembership?.roles ?? [];
   return roles.some((role) => PREP_ROLES.has(role));
 }

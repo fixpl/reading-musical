@@ -39,10 +39,10 @@
 </script>
 <AlertDialog.Root {open} onOpenChange={(value) => { if (!value) settle(false); }}>
   <AlertDialog.Portal>
-    <AlertDialog.Overlay class="fixed inset-0 z-[70] bg-black/40" />
+    <AlertDialog.Overlay class="fixed inset-0 z-[70] bg-overlay" />
     <AlertDialog.Content class="fixed left-1/2 top-1/2 z-[71] grid w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl border bg-popover p-6 text-popover-foreground shadow-lg outline-none">
-      <AlertDialog.Title class="text-lg font-semibold">{title}</AlertDialog.Title>
-      {#if description}<AlertDialog.Description class="text-sm leading-7 text-muted-foreground [word-break:keep-all]">{description}</AlertDialog.Description>{/if}
+      <AlertDialog.Title class="min-w-0 text-lg font-semibold [overflow-wrap:anywhere]">{title}</AlertDialog.Title>
+      {#if description}<AlertDialog.Description class="min-w-0 text-sm leading-7 text-muted-foreground [word-break:keep-all] [overflow-wrap:anywhere]">{description}</AlertDialog.Description>{/if}
       {#if reasonOptions}
         <div class="grid gap-1.5">
           <label for="confirm-dialog-reason" class="text-sm font-medium">{reasonOptions.label}</label>
@@ -50,8 +50,8 @@
         </div>
       {/if}
       <div class="flex justify-end gap-2">
-        <AlertDialog.Cancel type="button" class={buttonVariants({ variant: "outline" })} onclick={() => settle(false)}>취소</AlertDialog.Cancel>
-        <AlertDialog.Action type="button" class={buttonVariants({ variant: destructive ? "destructive" : "default" })} data-confirm-action disabled={reasonMissing} onclick={() => settle(true)}>{confirmLabel}</AlertDialog.Action>
+        <AlertDialog.Cancel type="button" class={buttonVariants({ variant: "outline", size: "touch" })} onclick={() => settle(false)}>돌아가기</AlertDialog.Cancel>
+        <AlertDialog.Action type="button" class={buttonVariants({ variant: destructive ? "destructive" : "default", size: "touch" })} data-confirm-action disabled={reasonMissing} onclick={() => settle(true)}>{confirmLabel}</AlertDialog.Action>
       </div>
     </AlertDialog.Content>
   </AlertDialog.Portal>

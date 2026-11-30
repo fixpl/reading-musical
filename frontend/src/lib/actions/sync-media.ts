@@ -25,7 +25,7 @@ export function syncMedia(node: HTMLMediaElement, state: MediaState) {
       void node
         .play()
         .catch(() => {
-          if (!disposed) current.onError?.("브라우저가 미디어 재생을 허용하지 않았습니다. 소리를 끄거나 재생 버튼을 다시 눌러 주세요.");
+          if (!disposed) current.onError?.("브라우저가 미디어 재생을 허용하지 않았어요. 소리를 끄거나 재생 버튼을 다시 눌러 주세요.");
         })
         .finally(() => {
           playPending = false;
@@ -33,7 +33,7 @@ export function syncMedia(node: HTMLMediaElement, state: MediaState) {
         });
     }
   };
-  const failed = () => current.onError?.("파일을 재생할 수 없습니다. 브라우저 지원 형식과 업로드 상태를 확인해 주세요.");
+  const failed = () => current.onError?.("파일을 재생할 수 없어요. 브라우저가 지원하는 형식인지 확인하고, 업로드 상태도 확인해 주세요.");
   node.addEventListener("loadedmetadata", apply);
   node.addEventListener("error", failed);
   apply();

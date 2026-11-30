@@ -2,8 +2,12 @@
   import { page } from "$app/stores";
   import { tick } from "svelte";
   import { Badge } from "$lib/components/ui/badge";
-  import { Skeleton } from "$lib/components/ui/skeleton";
+  import { LoadingBlock } from "$lib/components/ui/loading-block";
+  import { PageHeader } from "$lib/components/ui/page-header";
+  import { PageContainer } from "$lib/components/ui/page-container";
+  import { EmptyState } from "$lib/components/ui/empty-state";
   import { apiRequest } from "$lib/api/client";
+  import { getProductionAccess } from "$lib/api/production-access";
   import { Button } from "$lib/components/ui/button";
   import { formatTime, sectionOrder, type CompositionBoard } from "$lib/domain/composition";
 
@@ -21,6 +25,7 @@
   type Act = { id: string; order: number; title: string; scenes: Scene[] };
   type ScriptDetail = { id: string; title: string; acts: Act[] };
   type ScriptSummary = { id: string; title: string; createdAt: string };
+  type ReadingViewer = { characters?: Array<{ id: string; name: string }>; viewer: { myCharacterIds: string[] } };
 
   const pid = $derived($page.params.pid ?? "");
 
@@ -30,6 +35,8 @@
   let composition = $state<CompositionBoard | null>(null);
   let showComposition = $state(true);
   let loadError = $state("");
+  // 대본 없음 안내를 역할별로 나누기 위한 제작진 여부(서버 권한 기준).
+  let canEditScript = $state(false);
   let requestVersion = 0;
   let reloadKey = $state(0);
   let failedScriptId = $state<string | null>(null);
@@ -60,16 +67,20 @@
   async function loadPage(productionId: string, signal: AbortSignal, version: number) {
     const active = () => !signal.aborted && productionId === pid && version === requestVersion;
     try {
-      const [list, board] = await Promise.all([
+      const [list, board, viewer, access] = await Promise.all([
         apiRequest<ScriptSummary[]>(`/productions/${productionId}/scripts`, { signal }),
         apiRequest<CompositionBoard>(`/productions/${productionId}/composition`, { signal }).catch((cause: unknown) => {
           if (active()) loadError = cause instanceof Error ? cause.message : "장·막 구성을 읽지 못했어요.";
           return null;
-        })
+        }),
+        apiRequest<ReadingViewer>(`/productions/${productionId}/cue-sheet`, { signal }).catch(() => null),
+        getProductionAccess(productionId, signal).catch(() => null)
       ]);
       if (!active()) return;
+      canEditScript = Boolean(access?.canManageTracks);
       scripts = list;
       composition = board;
+      selectInitialRole(viewer);
       showComposition = Boolean(board?.sections.length);
       if (!showComposition && list.length > 0) {
         await open(list[list.length - 1].id);
@@ -87,7 +98,8 @@
     const productionId = pid, controller = new AbortController();
     reloadKey;
     const version = ++requestVersion;
-    loading = true; script = null; scripts = []; composition = null; loadError = ""; failedScriptId = null;
+    loading = true; script = null; scripts = []; composition = null; loadError = ""; failedScriptId = null; canEditScript = false;
+    restoreReadingPreferences(productionId);
     void loadPage(productionId, controller.signal, version);
     return () => controller.abort();
   });
@@ -138,15 +150,27 @@
   const SIZES = [0.95, 1.1, 1.3, 1.55];
   let sizeIndex = $state(1);
   let mine = $state("");
-  $effect(() => {
+  let looseLines = $state(true);
+  let minePreferenceSaved = false;
+  function restoreReadingPreferences(productionId: string) {
+    sizeIndex = 1; mine = ""; looseLines = true; minePreferenceSaved = false;
     try {
-      const savedSize = Number(localStorage.getItem("artbridge-read-size"));
-      if (Number.isInteger(savedSize) && savedSize >= 0 && savedSize < SIZES.length) sizeIndex = savedSize;
-      mine = localStorage.getItem(`artbridge-read-mine-${pid}`) ?? "";
+      const savedSize = localStorage.getItem("artbridge-read-size");
+      const parsedSize = savedSize === null || !savedSize.trim() ? null : Number(savedSize);
+      if (parsedSize !== null && Number.isInteger(parsedSize) && parsedSize >= 0 && parsedSize < SIZES.length) sizeIndex = parsedSize;
+      const savedMine = localStorage.getItem(`artbridge-read-mine-${productionId}`);
+      mine = savedMine ?? "";
+      minePreferenceSaved = savedMine !== null;
+      looseLines = localStorage.getItem("artbridge-read-spacing") !== "compact";
     } catch { /* 저장소를 못 쓰면 기본값을 쓴다 */ }
-  });
+  }
+  function selectInitialRole(viewer: ReadingViewer | null) {
+    if (minePreferenceSaved || !viewer) return;
+    mine = viewer.characters?.find((character) => viewer.viewer.myCharacterIds.includes(character.id))?.name ?? "";
+  }
   function remember(size: number, role: string) {
-    try { localStorage.setItem("artbridge-read-size", String(size)); localStorage.setItem(`artbridge-read-mine-${pid}`, role); } catch { /* 무시 */ }
+    minePreferenceSaved = true;
+    try { localStorage.setItem("artbridge-read-size", String(size)); localStorage.setItem(`artbridge-read-mine-${pid}`, role); localStorage.setItem("artbridge-read-spacing", looseLines ? "loose" : "compact"); } catch { /* 무시 */ }
   }
   const speakers = $derived.by(() => {
     const names = new Map<string, number>();
@@ -207,25 +231,24 @@
   {#each highlightParts(text) as part, index (index)}{#if part.match}<mark class="rounded-sm bg-yellow-200 text-neutral-950 dark:bg-yellow-300">{part.text}</mark>{:else}{part.text}{/if}{/each}
 {/snippet}
 
-<div class="reader-shell mx-auto w-full max-w-5xl">
-  <div class="flex flex-wrap items-center gap-2 py-2">
-    <div>
-      <h1 class="text-xl font-bold tracking-tight">대본 읽기</h1>
-      {#if showComposition && composition}
-        <p class="text-muted-foreground text-sm">{composition.production.title} · 최신 장·막 대본</p>
-      {:else if script}
-        <p class="text-muted-foreground text-sm">{script.title}</p>
-      {/if}
-    </div>
+<div class="reader-shell" style={`--read-leading:${looseLines ? 1.9 : 1.6}`}>
+<PageContainer class="print:max-w-none">
+  <PageHeader title="대본 읽기" description={showComposition && composition ? `${composition.production.title} · 최신 장·막 대본` : script?.title}>
+    {#snippet actions()}
+      <Button href={`/app/p/${pid}/live`} class="reader-controls min-h-11">개인 연습</Button>
+    {/snippet}
+  </PageHeader>
+  <div class="flex flex-wrap items-center gap-2">
     {#if scripts.length > 1 || composition?.sections.length}
-      <div class="reader-tabs bg-muted ms-auto flex flex-wrap rounded-lg p-0.5">
-        {#if composition?.sections.length}<Button size="sm" variant={showComposition ? "default" : "ghost"} onclick={() => { requestVersion += 1; showComposition = true; loading = false; loadError = ""; failedScriptId = null; }}>최신 장·막 구성</Button>{/if}
+      <div class="reader-tabs bg-muted flex w-full flex-nowrap overflow-x-auto rounded-lg p-0.5">
+        {#if composition?.sections.length}<Button size="sm" class="min-h-11" variant={showComposition ? "default" : "ghost"} aria-pressed={showComposition} onclick={() => { requestVersion += 1; showComposition = true; loading = false; loadError = ""; failedScriptId = null; }}>최신 장·막 구성</Button>{/if}
         {#each scripts as item (item.id)}
           <button
             type="button"
-            class="max-w-44 truncate rounded-md px-2.5 py-1 text-xs font-medium transition-colors {!showComposition && script?.id === item.id
+            class="min-h-11 max-w-44 truncate rounded-md px-2.5 py-1 text-xs font-medium transition-colors {!showComposition && script?.id === item.id
               ? 'bg-background shadow-sm'
               : 'text-muted-foreground hover:text-foreground'}"
+            aria-pressed={!showComposition && script?.id === item.id}
             onclick={() => open(item.id)}
           >
             {item.title}
@@ -237,45 +260,51 @@
   {#if loadError}
     <div role="alert" class="reader-controls text-destructive my-3 flex flex-wrap items-center gap-3 rounded-xl border p-3 text-sm">
       <p class="min-w-0 flex-1">{loadError}</p>
-      <Button variant="outline" size="sm" disabled={loading} onclick={() => failedScriptId ? open(failedScriptId) : reloadKey += 1}>다시 시도</Button>
+      <Button variant="outline" size="sm" disabled={loading} onclick={() => failedScriptId ? open(failedScriptId) : reloadKey += 1}>다시 불러오기</Button>
     </div>
   {/if}
   {#if !loading && ((showComposition && composition) || script)}
-    <div class="reader-controls mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-primary/20 bg-primary/5 px-4 py-3 text-sm">
-      <label class="grid min-w-40 flex-1 gap-1 text-xs">대사 검색
-        <input type="search" class="bg-background text-foreground min-h-10 w-full rounded-md border px-3 text-sm" placeholder="화자나 대사를 검색해요" bind:value={searchQuery} />
-      </label>
-      <label class="text-muted-foreground flex min-h-10 items-center gap-2 text-xs"><input type="checkbox" bind:checked={showNotes} /><span aria-hidden="true">📝</span> 제작 메모 보기</label>
-      <div class="flex items-center gap-1" role="group" aria-label="글자 크기">
-        <Button variant="outline" size="sm" class="min-h-10 min-w-10" disabled={sizeIndex === 0} aria-label="글자 작게" onclick={() => { sizeIndex -= 1; remember(sizeIndex, mine); }}>가−</Button>
-        <Button variant="outline" size="sm" class="min-h-10 min-w-10" disabled={sizeIndex === SIZES.length - 1} aria-label="글자 크게" onclick={() => { sizeIndex += 1; remember(sizeIndex, mine); }}>가+</Button>
-      </div>
-      {#if speakers.length}
-        <label class="text-muted-foreground flex items-center gap-2 text-xs">내 배역
-          <select class="bg-background text-foreground h-10 rounded-md border px-2 text-sm" value={mine} onchange={(event) => { mine = event.currentTarget.value; if (!mine) onlyMine = false; remember(sizeIndex, mine); }}>
-            <option value="">강조 안 함</option>
-            {#each speakers as name (name)}<option value={name}>{name}</option>{/each}
-          </select>
+    <div class="reader-controls bg-card mt-3 space-y-3 rounded-2xl border p-3 text-sm">
+      <div class="flex items-end gap-2" role="search" aria-label="대본 검색">
+        <label class="grid min-w-0 flex-1 gap-1 text-xs font-medium">대사 검색
+          <input type="search" class="bg-background text-foreground focus-visible:ring-primary/40 min-h-11 w-full rounded-lg border px-3 text-base outline-none focus-visible:ring-2" placeholder="화자나 대사를 찾아요" bind:value={searchQuery} onkeydown={(event) => { if (event.key === "Escape") searchQuery = ""; }} />
         </label>
-      {/if}
-      <label class="text-muted-foreground flex min-h-10 items-center gap-2 text-xs"><input type="checkbox" bind:checked={onlyMine} disabled={!mine} />내 대사만 보기</label>
-      <Button variant="outline" class="min-h-10" onclick={() => window.print()}>인쇄</Button>
-      <Button href={`/app/p/${pid}/live`} class="min-h-10">연습 화면 열기</Button>
+        {#if searchQuery}<Button variant="outline" class="min-h-11 shrink-0" onclick={() => searchQuery = ""}>검색 지우기</Button>{/if}
+      </div>
+      <div class="flex flex-wrap items-end gap-x-4 gap-y-2">
+        {#if speakers.length}
+          <label class="grid min-w-0 flex-1 gap-1 text-xs font-medium">내 배역
+            <select class="bg-background text-foreground min-h-11 w-full rounded-lg border px-3 text-sm" value={mine} onchange={(event) => { mine = event.currentTarget.value; if (!mine) onlyMine = false; remember(sizeIndex, mine); }}>
+              <option value="">선택 안 함</option>
+              {#each speakers as name (name)}<option value={name}>{name}</option>{/each}
+            </select>
+          </label>
+        {/if}
+        <label class="flex min-h-11 shrink-0 items-center gap-2 text-sm"><input class="accent-primary size-4" type="checkbox" bind:checked={onlyMine} disabled={!mine} />내 대사만</label>
+      </div>
+      <details class="border-t pt-1">
+        <summary class="text-muted-foreground min-h-11 cursor-pointer py-3 text-xs font-medium">읽기 설정 · 글자 크기와 줄 간격</summary>
+        <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
+          <div class="flex items-center gap-2" role="group" aria-label="글자 크기">
+            <Button variant="outline" size="sm" class="min-h-11 min-w-11" disabled={sizeIndex === 0} aria-label="글자 작게" onclick={() => { sizeIndex -= 1; remember(sizeIndex, mine); }}>가−</Button>
+            <span class="text-muted-foreground min-w-10 text-center text-xs">{Math.round(SIZES[sizeIndex] * 100)}%</span>
+            <Button variant="outline" size="sm" class="min-h-11 min-w-11" disabled={sizeIndex === SIZES.length - 1} aria-label="글자 크게" onclick={() => { sizeIndex += 1; remember(sizeIndex, mine); }}>가+</Button>
+          </div>
+          <label class="flex min-h-11 items-center gap-2 text-sm"><input class="accent-primary size-4" type="checkbox" checked={looseLines} onchange={(event) => { looseLines = event.currentTarget.checked; remember(sizeIndex, mine); }} />줄 간격 넓게</label>
+          <label class="flex min-h-11 items-center gap-2 text-sm"><input class="accent-primary size-4" type="checkbox" bind:checked={showNotes} />제작 메모 보기</label>
+          <Button variant="outline" class="min-h-11" onclick={() => window.print()}>대본 인쇄</Button>
+        </div>
+      </details>
     </div>
     {#if noMatches}<p role="status" class="text-muted-foreground py-8 text-center text-sm">조건에 맞는 대사가 없어요.</p>{/if}
   {/if}
 
   {#if loading}
-    <div class="mt-4 space-y-2">
-      {#each Array(6) as _, i (i)}
-        <Skeleton class="h-14 w-full rounded-2xl" />
-      {/each}
-    </div>
+    <LoadingBlock class="mt-4" lines={6} />
   {:else if showComposition && composition}
     <!-- 읽기 전용 본문. 영상·시간 미리보기는 연습 화면에서 합쳐서 제공한다. -->
-    <p class="reader-controls text-muted-foreground mt-3 text-sm">영상과 시간에 맞춰 보려면 연습 화면을 이용해요.</p>
     <div class="reading-layout mt-3 grid gap-4 lg:grid-cols-[220px_minmax(0,1fr)]">
-      <nav class="reader-nav bg-card sticky top-4 hidden max-h-[calc(100dvh-8rem)] flex-col self-start overflow-y-auto rounded-xl border p-1.5 lg:flex" aria-label="구간 목록">
+      <nav class="reader-nav bg-card sticky top-4 hidden max-h-[calc(100dvh-8rem)] flex-col self-start overflow-y-auto rounded-xl border p-1.5 lg:flex" aria-label="장·막 목록">
         {#each filteredSections as section (section.id)}
           <button type="button" class={["hover:bg-accent/60 w-full truncate rounded-lg px-2 py-1.5 text-start text-xs transition-colors", !section.parentId && "text-primary pt-2.5 font-bold"]} onclick={() => document.getElementById(`section-${section.id}`)?.scrollIntoView({ behavior: "smooth", block: "start" })}>{section.title}</button>
         {/each}
@@ -289,25 +318,25 @@
               <header class="flex flex-wrap items-baseline gap-x-3 border-b pb-3">
                 <h3 class="text-lg font-bold tracking-tight">{section.title}</h3>
                 <span class="text-muted-foreground font-mono text-xs tabular-nums">{formatTime(section.timing.startMs)} · {formatTime(section.timing.durationMs)}</span>
-                <a class="reader-link text-primary ms-auto text-sm underline underline-offset-2" href={`/app/p/${pid}/live?section=${section.id}`}>연습에서 보기</a>
+                <a class="reader-link text-primary ms-auto text-sm underline underline-offset-2" href={`/app/p/${pid}/live?section=${section.id}`}>개인 연습에서 보기</a>
               </header>
               <div class="grid gap-2 pt-4">
                 {#each visibleLines(section.scriptText) as line, index (index)}
                   {#if line.kind === "note"}
-                    {#if showNotes}<p class="m-0 rounded-lg bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-900 dark:text-amber-200"><span class="me-1.5 font-semibold"><span aria-hidden="true">📝</span> 제작 메모</span>{@render highlighted(line.text)}</p>{/if}
+                    {#if showNotes}<p class="m-0 rounded-lg bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-900 dark:text-amber-200"><span class="me-1.5 font-semibold">제작 메모</span>{@render highlighted(line.text)}</p>{/if}
                   {:else if line.kind === "direction"}
                     <p class="text-muted-foreground border-border m-0 border-s-2 ps-3 text-sm italic">{@render highlighted(line.text)}</p>
                   {:else if line.speaker}
-                    <p class={["text-[length:var(--read)] leading-relaxed", isMine(line.speaker) && "bg-primary/10 border-primary -mx-3 rounded-lg border-s-4 px-3 py-1.5", mine && !isMine(line.speaker) && "text-muted-foreground"]}><span class="speaker me-2 text-sm font-bold" style={speakerColor(line.speaker)}>{@render highlighted(line.speaker)}</span>{@render highlighted(line.text)}</p>
+                    <p class={["text-[length:var(--read)] leading-[var(--read-leading)]", isMine(line.speaker) && "bg-primary/10 border-primary -mx-3 rounded-lg border-s-4 px-3 py-1.5", mine && !isMine(line.speaker) && "text-muted-foreground"]}><span class="speaker me-2 text-sm font-bold" style={speakerColor(line.speaker)}>{@render highlighted(line.speaker)}</span>{@render highlighted(line.text)}</p>
                   {:else}
-                    <p class="text-[length:var(--read)] leading-relaxed">{@render highlighted(line.text)}</p>
+                    <p class="text-[length:var(--read)] leading-[var(--read-leading)]">{@render highlighted(line.text)}</p>
                   {/if}
                 {/each}
                 {#if visibleLines(section.lyrics).length}
                   <div class="bg-muted/40 mt-2 grid gap-1 rounded-xl p-4">
                     <p class="text-muted-foreground text-xs font-semibold">♪ 가사</p>
                     {#each visibleLines(section.lyrics) as line, index (index)}
-                      <p class={["text-[length:var(--read)] leading-relaxed", isMine(line.speaker) && "bg-primary/10 border-primary -mx-2 rounded-lg border-s-4 px-2 py-1", mine && !isMine(line.speaker) && "text-muted-foreground"]}>{#if line.speaker}<span class="speaker me-2 text-sm font-bold" style={speakerColor(line.speaker)}>{@render highlighted(line.speaker)}</span>{/if}{@render highlighted(line.text)}</p>
+                      <p class={["text-[length:var(--read)] leading-[var(--read-leading)]", isMine(line.speaker) && "bg-primary/10 border-primary -mx-2 rounded-lg border-s-4 px-2 py-1", mine && !isMine(line.speaker) && "text-muted-foreground"]}>{#if line.speaker}<span class="speaker me-2 text-sm font-bold" style={speakerColor(line.speaker)}>{@render highlighted(line.speaker)}</span>{/if}{@render highlighted(line.text)}</p>
                     {/each}
                   </div>
                 {/if}
@@ -320,12 +349,11 @@
   {:else if loadError && !script}
     <p class="text-muted-foreground py-8 text-center text-sm">대본을 다시 불러와 주세요.</p>
   {:else if !script || script.acts.length === 0}
-    <div class="bg-card mt-4 rounded-2xl px-6 py-14 text-center">
-      <p class="font-semibold">등록된 대본이 없어요</p>
-      <p class="text-muted-foreground mt-1 text-sm">
-        장·막 구성에서 대본을 입력하거나 큐시트에서 기존 대본을 등록하면 확인할 수 있어요.
-      </p>
-    </div>
+    <EmptyState class="mt-4" title="등록된 대본이 없어요" description={canEditScript ? "대본·자료에서 대본을 등록하면 여기서 읽을 수 있어요." : "제작진이 대본을 등록하면 여기서 읽을 수 있어요."}>
+      {#snippet action()}
+        {#if canEditScript}<Button href={`/app/p/${pid}/composition`} variant="outline" class="min-h-11">대본·자료로 이동</Button>{/if}
+      {/snippet}
+    </EmptyState>
   {:else}
     <label class="reader-controls mt-3 grid gap-1 text-sm lg:hidden">장면으로 이동<select class="bg-background min-h-11 w-full rounded-lg border px-3" value="" onchange={(event) => { if (event.currentTarget.value) jump(event.currentTarget.value); }}><option value="" disabled>장면 선택</option>{#each filteredActs as act (act.id)}{#each act.scenes as scene (scene.id)}<option value={scene.id}>{act.title} · {scene.title}</option>{/each}{/each}</select></label>
     <div class="reading-layout mt-2 grid gap-4 lg:grid-cols-[220px_minmax(0,1fr)]">
@@ -387,7 +415,7 @@
                               >
                                 {@render highlighted(block.character?.name ?? "—")}
                               </span>
-                              <p class="m-0 text-[length:var(--read)] leading-relaxed whitespace-pre-wrap">{@render highlighted(block.text)}</p>
+                              <p class="m-0 text-[length:var(--read)] leading-[var(--read-leading)] whitespace-pre-wrap">{@render highlighted(block.text)}</p>
                             </div>
                           {:else if block.type === "LYRIC"}
                             <div class="grid gap-0.5 sm:grid-cols-[92px_minmax(0,1fr)] sm:gap-3">
@@ -397,7 +425,7 @@
                               >
                                 {@render highlighted(block.character ? `♪ ${block.character.name}` : "♪")}
                               </span>
-                              <p class="m-0 text-[length:var(--read)] leading-relaxed whitespace-pre-wrap italic">
+                              <p class="m-0 text-[length:var(--read)] leading-[var(--read-leading)] whitespace-pre-wrap italic">
                                 {@render highlighted(block.text)}
                               </p>
                             </div>
@@ -407,7 +435,7 @@
                             </p>
                           {:else}
                             <p class="m-0 rounded-lg bg-amber-500/10 px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap text-amber-900 dark:text-amber-200">
-                              <span class="me-1.5 font-semibold"><span aria-hidden="true">📝</span> 제작 메모</span>{@render highlighted(block.text)}
+                              <span class="me-1.5 font-semibold">제작 메모</span>{@render highlighted(block.text)}
                             </p>
                           {/if}
                         </div>
@@ -422,6 +450,7 @@
       </div>
     </div>
   {/if}
+</PageContainer>
 </div>
 
 <style>
@@ -438,9 +467,8 @@
     }
     :global([data-slot="sidebar-wrapper"]:has(.reader-shell) > :not([data-slot="sidebar-inset"])),
     :global([data-slot="sidebar-inset"]:has(.reader-shell) > :not(:has(.reader-shell))) { display: none !important; }
-    :global([data-slot="sidebar-inset"] > div:has(.reader-shell)) { display: block; padding: 0 !important; }
+    :global([data-slot="sidebar-inset"] > :is(div, main):has(.reader-shell)) { display: block; padding: 0 !important; }
     .reader-controls, .reader-nav, .reader-tabs, .reader-link { display: none !important; }
-    .reader-shell { max-width: none; }
     .reading-layout { display: block; }
     .reader-scene { break-after: page; box-shadow: none; border: 0; padding: 0; }
     .reader-scene header { break-after: avoid; }

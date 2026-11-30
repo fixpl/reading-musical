@@ -2,24 +2,22 @@
   import { fade, fly, scale } from "svelte/transition";
   import { CalendarDays, Layers, MessageSquare, PlayCircle, Pause, Play } from "@lucide/svelte";
 
-  // 대본 올리기 → AI 구성 → 영상 연결 → 연습, 네 단계를 저절로 넘어가며 보여 주는 소개 애니메이션.
-  // 화면 밖이거나 마우스를 올리면 멈추고, 모션 줄이기 설정이면 자동 재생 없이 단계 버튼으로만 넘긴다.
+  // 처음에는 선택한 화면을 그대로 보여 준다. 사용자가 재생을 선택한 동안에만 예시를 움직인다.
   const STEPS = [
-    { icon: PlayCircle, label: "미리 연습", title: "화면으로 먼저 연습해 보세요", text: "내 배역이 표시되고, 대사를 누르면 그 장면으로 건너뜁니다. 어려운 장면은 반복하고 속도를 늦춰 가며 연습하세요." },
-    { icon: Layers, label: "타임라인", title: "대사·음악·조명·영상이 한 시간표에", text: "내 차례가 언제 오는지, 앞뒤 장면과 어떻게 이어지는지 시간 순서대로 보입니다. 재생하면 화면이 같이 움직여요." },
-    { icon: MessageSquare, label: "메모", title: "생각난 순간에 바로 메모", text: "연습하다 걸리는 대목이 있으면 그 시점에 메모를 남기세요. 연출과 동료가 같은 대목을 보면서 답을 달 수 있어요." },
-    { icon: CalendarDays, label: "일정", title: "다음 일정에 버튼 한 번으로 답하기", text: "참석이나 불참을 누르면 끝입니다. 다른 참여자의 응답도 볼 수 있고, 다른 공연과 겹치면 알려 줘요." }
+    { icon: PlayCircle, label: "개인 연습", title: "화면으로 먼저 연습해 보세요", text: "내 배역의 대사를 찾고, 누르면 해당 시점으로 이동해요. 어려운 장면은 반복하거나 속도를 늦춰 연습해 보세요." },
+    { icon: Layers, label: "큐시트", title: "대사·음악·조명·영상이 한 흐름에서", text: "담당 큐가 앞뒤 대사와 어떻게 이어지는지 확인해요. 재생 위치에 맞춰 대사·음악·조명·영상 큐를 함께 볼 수 있어요." },
+    { icon: MessageSquare, label: "메모", title: "생각난 순간에 바로 메모", text: "연습하다 걸리는 대목이 있으면 그 시점에 메모를 남겨 주세요. 연출과 동료가 같은 대목을 보면서 답을 달 수 있어요." },
+    { icon: CalendarDays, label: "일정", title: "다음 일정에 버튼 한 번으로 답하기", text: "참석이나 불참을 누르면 끝이에요. 다른 참여자의 응답도 볼 수 있고, 다른 공연과 겹치면 알려 줘요." }
   ] as const;
   const STEP_MS = 5200;
 
   let step = $state(0);
-  let playing = $state(true);
+  let playing = $state(false);
   let visible = $state(true);
-  let hovering = $state(false);
   let reduced = $state(false);
   let root = $state<HTMLElement | null>(null);
   const dur = (ms: number) => (reduced ? 0 : ms);
-  const running = $derived(playing && visible && !hovering && !reduced);
+  const running = $derived(playing && visible && !reduced);
 
   $effect(() => {
     reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -30,7 +28,8 @@
   });
   $effect(() => {
     if (!running) return;
-    const timer = setTimeout(() => { step = (step + 1) % STEPS.length; }, STEP_MS);
+    const currentStep = step;
+    const timer = setTimeout(() => { step = (currentStep + 1) % STEPS.length; }, STEP_MS);
     return () => clearTimeout(timer);
   });
 
@@ -40,7 +39,7 @@
   ];
   const LANES = [
     { name: "대사", color: "bg-emerald-200 text-emerald-950", clips: [[0, 28, "해설"], [30, 62, "하윤 · 내 대사"], [66, 98, "지후"]] },
-    { name: "음악", color: "bg-amber-200 text-amber-950", clips: [[8, 60, "넘버 1 · 독창"], [70, 98, "BGM"]] },
+    { name: "음악", color: "bg-amber-200 text-amber-950", clips: [[8, 60, "넘버 1 · 독창"], [70, 98, "배경음악"]] },
     { name: "조명", color: "bg-lime-200 text-lime-950", clips: [[0, 20, "암전"], [22, 64, "따뜻한 빛"], [66, 98, "전체"]] },
     { name: "영상", color: "bg-pink-200 text-pink-950", clips: [[0, 55, "새벽의 우체국"], [58, 98, "낮의 마을"]] }
   ];
@@ -51,12 +50,12 @@
   let activeLine = $state(0);
   let playhead = $state(8);
   $effect(() => {
-    if (step !== 0 || reduced) { activeLine = 0; return; }
+    if (step !== 0 || !running) return;
     const timer = setInterval(() => { activeLine = (activeLine + 1) % LINES.length; }, 1100);
     return () => clearInterval(timer);
   });
   $effect(() => {
-    if (step !== 1 || reduced) { playhead = 30; return; }
+    if (step !== 1 || !running) return;
     playhead = 4;
     const timer = setInterval(() => { playhead = playhead >= 96 ? 4 : playhead + 1.2; }, 80);
     return () => clearInterval(timer);
@@ -67,25 +66,20 @@
   bind:this={root}
   class="bg-card overflow-hidden rounded-2xl border"
   role="group"
-  aria-label="아트브릿지 사용 순서 데모"
-  onmouseenter={() => (hovering = true)}
-  onmouseleave={() => (hovering = false)}
-  onfocusin={() => (hovering = true)}
-  onfocusout={() => (hovering = false)}
+  aria-label="공연별 기능 사용 예시"
 >
   <div class="bg-muted/40 flex items-center gap-1 overflow-x-auto border-b p-2 sm:p-3">
     {#each STEPS as item, index (item.label)}
       <button
         type="button"
         class={["flex min-h-11 shrink-0 items-center gap-2 rounded-xl px-3 text-xs font-semibold transition-colors sm:px-4 sm:text-sm", step === index ? "bg-primary text-primary-foreground shadow" : "text-muted-foreground hover:bg-muted"]}
-        aria-current={step === index ? "step" : undefined}
-        onclick={() => { step = index; }}
+        aria-pressed={step === index}
+        onclick={() => { step = index; playing = false; }}
       >
-        <span class={["flex size-5 items-center justify-center rounded-full text-[11px]", step === index ? "bg-primary-foreground/20" : "bg-muted"]}>{index + 1}</span>
         <item.icon size={15} aria-hidden="true" /><span>{item.label}</span>
       </button>
     {/each}
-    <button type="button" class="text-muted-foreground hover:bg-muted ms-auto flex size-11 shrink-0 items-center justify-center rounded-xl" aria-label={playing ? "자동 재생 멈춤" : "자동 재생 시작"} onclick={() => (playing = !playing)}>
+    <button type="button" class="text-muted-foreground hover:bg-muted ms-auto flex size-11 shrink-0 items-center justify-center rounded-xl" aria-pressed={playing} aria-label={playing ? "예시 재생 멈추기" : "예시 재생하기"} title={playing ? "예시 재생 멈추기" : "예시 재생하기"} onclick={() => (playing = !playing)}>
       {#if playing}<Pause size={16} aria-hidden="true" />{:else}<Play size={16} aria-hidden="true" />{/if}
     </button>
   </div>
@@ -95,7 +89,7 @@
     <div class="flex flex-col justify-center gap-3 p-6 sm:p-8">
       {#key step}
         <div in:fly={{ y: 12, duration: dur(380) }}>
-          <p class="text-primary text-xs font-bold tracking-widest">STEP {step + 1} / {STEPS.length}</p>
+          <p class="text-muted-foreground text-xs">{STEPS[step].label}</p>
           <h3 class="mt-2 text-balance break-keep text-xl font-semibold leading-snug sm:text-2xl">{STEPS[step].title}</h3>
           <p class="text-muted-foreground mt-3 break-keep text-sm leading-7">{STEPS[step].text}</p>
         </div>
@@ -107,14 +101,14 @@
       </div>
     </div>
 
-    <!-- 화면 -->
+    <!-- 실제 자료가 아닌 설명용 화면임을 표기한다. -->
     <div class="bg-muted/30 relative flex items-center justify-center overflow-hidden border-t p-5 sm:p-8 md:border-s md:border-t-0" aria-hidden="true">
       {#key step}
         <div class="w-full max-w-md" in:fade={{ duration: dur(300) }}>
           {#if step === 0}
             <div class="bg-card overflow-hidden rounded-2xl border">
               <div class="relative flex h-24 items-end bg-gradient-to-br from-slate-800 to-indigo-900 p-3 text-white">
-                <span class="demo-shimmer absolute inset-0"></span>
+                {#if running}<span class="demo-shimmer absolute inset-0"></span>{/if}
                 <span class="relative text-xs">제1장 새벽의 우체국 · 00:{String(8 + activeLine * 6).padStart(2, "0")}</span>
                 <span class="bg-primary relative ms-auto rounded-md px-2 py-0.5 text-[10px] font-bold">장면 반복</span>
               </div>
@@ -145,7 +139,7 @@
                 <div class="bg-primary pointer-events-none absolute inset-y-0 w-0.5 rounded" style:left={`calc(2.25rem + (100% - 2.25rem) * ${playhead / 100})`}></div>
               </div>
             </div>
-            <p class="text-muted-foreground mt-2 text-center text-xs">재생 위치를 따라 화면의 대사·영상·큐가 함께 바뀝니다</p>
+            <p class="text-muted-foreground mt-2 text-center text-xs">재생 위치에 따라 화면의 대사·영상·큐가 함께 바뀌어요</p>
           {:else if step === 2}
             <div class="space-y-2">
               <div class="bg-card rounded-xl border p-3 text-xs">
@@ -183,12 +177,10 @@
 <style>
   .demo-fill { animation: demo-fill 5.2s linear forwards; }
   @keyframes demo-fill { from { width: 0; } to { width: 100%; } }
-  .demo-pulse { animation: demo-pulse 1.4s ease-in-out 2.2s infinite; }
-  @keyframes demo-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.06); } }
   .demo-shimmer { background: linear-gradient(110deg, transparent 30%, rgb(255 255 255 / 0.22) 50%, transparent 70%); background-size: 200% 100%; animation: demo-shimmer 2.4s linear infinite; }
   @keyframes demo-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
   @media (prefers-reduced-motion: reduce) {
-    .demo-fill, .demo-pulse, .demo-shimmer { animation: none; }
+    .demo-fill, .demo-shimmer { animation: none; }
     .demo-fill { width: 100%; }
   }
 </style>

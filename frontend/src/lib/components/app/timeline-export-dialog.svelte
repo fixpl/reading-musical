@@ -130,7 +130,7 @@
     if (existing) { existing.lastUsed = performance.now(); return existing; }
     const url = signed.get(media.assetId)?.url;
     if (!url) { void ensureSigned(media.assetId).catch((cause: unknown) => fail(cause instanceof Error ? cause.message : "자료 주소를 불러오지 못했어요.", run)); return null; }
-    const loadFailed = () => fail(`자료를 불러오지 못했어요. ${CORS_HINT}`, run);
+    const loadFailed = () => fail(CORS_HINT, run);
     let slot: Slot;
     if (media.kind === "IMAGE") {
       const image = new Image();
@@ -316,7 +316,7 @@
       const deadline = performance.now() + 15_000;
       while (current() && !ready(first) && performance.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
       if (!current()) return;
-      if (!ready(first)) throw new Error(`자료를 준비하지 못했어요. ${CORS_HINT}`);
+      if (!ready(first)) throw new Error(CORS_HINT);
       draw(ctx, width, height, first);
       try { ctx.getImageData(0, 0, 1, 1); } catch (cause) { throw cause instanceof DOMException && cause.name === "SecurityError" ? new Error(CORS_HINT) : cause; }
 
@@ -364,7 +364,7 @@
               if (!buffering) { clockBase = elapsed; buffering = true; waitingSince = performance.now(); if (output.state === "recording") output.pause(); }
               sync(frame, false);
               warning = "자료를 준비하느라 녹화를 잠시 멈췄어요. 준비되면 이어서 녹화해요.";
-              if (performance.now() - waitingSince > 15_000) { fail(`자료를 준비하지 못했어요. ${CORS_HINT}`, run); return; }
+              if (performance.now() - waitingSince > 15_000) { fail(CORS_HINT, run); return; }
               raf = requestAnimationFrame(tick);
               return;
             }
@@ -425,7 +425,7 @@
   <Dialog.Content class="max-h-[90dvh] overflow-y-auto sm:max-w-lg" showCloseButton={!busy} interactOutsideBehavior={busy ? "ignore" : "close"} escapeKeydownBehavior={busy ? "ignore" : "close"}>
     <Dialog.Header>
       <Dialog.Title>연습 영상 MP4로 저장</Dialog.Title>
-      <Dialog.Description>선택한 길이만큼 실시간으로 녹화해요. 녹화 중에는 이 탭을 앞에 두세요.</Dialog.Description>
+      <Dialog.Description>선택한 길이만큼 실시간으로 녹화해요. 녹화하는 동안 이 탭을 앞에 둬 주세요.</Dialog.Description>
     </Dialog.Header>
 
     {#if phase === "setup"}
@@ -462,13 +462,13 @@
         {#if !mime}
           <p role="alert" class="text-destructive text-xs">이 브라우저는 영상 녹화를 지원하지 않아요. Chrome·Edge 최신 버전이나 Safari에서 열어 주세요.</p>
         {:else if mime.fallback}
-          <p class="rounded-lg border border-amber-500/40 bg-amber-500/5 p-3 text-xs">{WEBM_FALLBACK_NOTICE}</p>
+          <p class="rounded-lg border border-warning/40 bg-warning/5 p-3 text-xs">{WEBM_FALLBACK_NOTICE}</p>
         {/if}
         {#if error}<p role="alert" class="text-destructive text-sm">{error}</p>{/if}
       </div>
       <Dialog.Footer class="gap-2">
-        <Button variant="ghost" class="min-h-10" onclick={onClose}>닫기</Button>
-        <Button class="min-h-10" disabled={!range || !mime} onclick={start}>녹화 시작</Button>
+        <Button variant="ghost" class="min-h-11" onclick={onClose}>닫기</Button>
+        <Button class="min-h-11" disabled={!range || !mime} onclick={start}>녹화 시작</Button>
       </Dialog.Footer>
     {:else if busy}
       <div class="space-y-3 text-sm" role="status">
@@ -478,21 +478,20 @@
           {@const total = range.endMs - range.startMs}
           <p class="font-semibold">녹화 중 · {formatTime(elapsedMs)} / {formatTime(total)}</p>
           <div class="bg-muted h-2 overflow-hidden rounded-full"><div class="bg-primary h-full transition-[width]" style:width={`${Math.min(100, (elapsedMs / total) * 100)}%`}></div></div>
-          <p class="text-muted-foreground text-xs">녹화가 끝날 때까지 이 탭을 앞에 두세요.</p>
         {/if}
-        {#if warning}<p role="alert" class="rounded-lg border border-amber-500/40 bg-amber-500/5 p-3 text-xs">{warning}</p>{/if}
+        {#if warning}<p role="alert" class="rounded-lg border border-warning/40 bg-warning/5 p-3 text-xs">{warning}</p>{/if}
       </div>
       <Dialog.Footer class="gap-2">
-        <Button variant="outline" class="min-h-10" onclick={cancelRecording}>녹화 취소</Button>
+        <Button variant="outline" class="min-h-11" onclick={cancelRecording}>녹화 취소</Button>
       </Dialog.Footer>
     {:else}
       <div class="space-y-3 text-sm" role="status">
         <p class="font-semibold">{savedName} 파일을 저장했어요.</p>
-        {#if savedFallback}<p class="rounded-lg border border-amber-500/40 bg-amber-500/5 p-3 text-xs">{WEBM_FALLBACK_NOTICE}</p>{/if}
+        {#if savedFallback}<p class="rounded-lg border border-warning/40 bg-warning/5 p-3 text-xs">{WEBM_FALLBACK_NOTICE}</p>{/if}
       </div>
       <Dialog.Footer class="gap-2">
-        <Button variant="outline" class="min-h-10" onclick={triggerDownload}>다시 내려받기</Button>
-        <Button class="min-h-10" onclick={onClose}>닫기</Button>
+        <Button variant="outline" class="min-h-11" onclick={triggerDownload}>다시 내려받기</Button>
+        <Button class="min-h-11" onclick={onClose}>닫기</Button>
       </Dialog.Footer>
     {/if}
   </Dialog.Content>

@@ -1,5 +1,7 @@
 <script lang="ts">
 	import * as Sheet from "$lib/components/ui/sheet/index.js";
+	import { Button } from "$lib/components/ui/button/index.js";
+	import XIcon from "@lucide/svelte/icons/x";
 	import { cn, type WithElementRef } from "$lib/utils.js";
 	import type { HTMLAttributes } from "svelte/elements";
 	import { SIDEBAR_WIDTH_MOBILE } from "./constants.js";
@@ -43,18 +45,24 @@
 			data-sidebar="sidebar"
 			data-slot="sidebar"
 			data-mobile="true"
+			showCloseButton={false}
 			class={cn(
-				"bg-sidebar text-sidebar-foreground w-(--sidebar-width) p-0 [&>button]:hidden",
+				"bg-sidebar text-sidebar-foreground w-(--sidebar-width) gap-0 p-0 [&_[data-sidebar=menu-button]]:min-h-11",
 				className
 			)}
 			style="--sidebar-width: {SIDEBAR_WIDTH_MOBILE};"
 			{side}
 		>
-			<Sheet.Header class="sr-only">
-				<Sheet.Title>Sidebar</Sheet.Title>
-				<Sheet.Description>Displays the mobile sidebar.</Sheet.Description>
+			<Sheet.Header class="shrink-0 flex-row items-center justify-between gap-2 border-b px-3 py-2">
+				<Sheet.Title>메뉴</Sheet.Title>
+				<Sheet.Description class="sr-only">다른 페이지로 이동하거나 계정 설정을 열 수 있어요.</Sheet.Description>
+				<Sheet.Close>
+					{#snippet child({ props })}
+						<Button {...props} variant="ghost" size="icon-touch" aria-label="메뉴 닫기"><XIcon aria-hidden="true" /></Button>
+					{/snippet}
+				</Sheet.Close>
 			</Sheet.Header>
-			<div class="flex h-full w-full flex-col">
+			<div class="flex min-h-0 flex-1 flex-col">
 				{@render children?.()}
 			</div>
 		</Sheet.Content>

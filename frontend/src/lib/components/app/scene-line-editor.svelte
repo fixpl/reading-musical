@@ -2,11 +2,12 @@
   import { toast } from "svelte-sonner";
   import { ApiError, apiRequest } from "$lib/api/client";
   import { Button } from "$lib/components/ui/button";
+  import { ErrorPanel } from "$lib/components/ui/error-panel";
   import * as Dialog from "$lib/components/ui/dialog";
   import { Textarea } from "$lib/components/ui/textarea";
 
   // 장면의 줄을 하나씩 고친다: 종류(대사·가사·지문·메모), 화자(배역), 내용, 순서, 삭제.
-  // 고친 내용은 구간 글에 자동으로 반영된다(대본 ↔ 구간 동기화).
+  // 고친 내용은 장면 글에 자동으로 반영된다(대본 ↔ 장면 동기화).
   let { pid, scriptId, sceneId, sceneTitle, canEdit, onChanged, onDirty = () => {}, onWorking = () => {} }: {
     pid: string; scriptId: string; sceneId: string; sceneTitle: string; canEdit: boolean; onChanged: () => Promise<void> | void;
     onDirty?: (dirty: boolean) => void; onWorking?: (working: boolean) => void;
@@ -26,6 +27,7 @@
   let roles = $state<Array<{ id: string; name: string }>>([]);
   let drafts = $state<Record<string, Draft>>({});
   let loading = $state(true);
+  let loadError = $state("");
   let busyId = $state<string | null>(null);
   let adding = $state(false);
   let newType = $state<LineType>("DIALOGUE");
@@ -47,7 +49,7 @@
   async function load(preserveDrafts = false, savedId?: string) {
     const version = ++loadVersion;
     const currentPid = pid, currentScriptId = scriptId, currentSceneId = sceneId;
-    loading = true;
+    loading = true; loadError = "";
     if (!preserveDrafts) {
       lines = []; drafts = {}; conflicts = {}; newText = ""; deleteOpen = false; deleteTarget = null;
     }
@@ -73,7 +75,7 @@
       }));
       if (savedId) delete conflicts[savedId];
     } catch (error) {
-      if (version === loadVersion && currentPid === pid && currentScriptId === scriptId && currentSceneId === sceneId) toast.error(error instanceof Error ? error.message : "줄을 불러오지 못했어요");
+      if (version === loadVersion && currentPid === pid && currentScriptId === scriptId && currentSceneId === sceneId) loadError = error instanceof Error ? error.message : "줄을 불러오지 못했어요.";
     } finally { if (version === loadVersion) loading = false; }
   }
   $effect(() => { void pid; void sceneId; void scriptId; void load(); });
@@ -83,14 +85,14 @@
     try { await work(); await load(true, savedId); await onChanged(); if (done) toast.success(done); }
     catch (error) {
       if (error instanceof ApiError && error.status === 409) conflicts[id] = true;
-      toast.error(error instanceof Error ? error.message : "저장하지 못했어요");
+      toast.error(error instanceof Error ? error.message : "저장하지 못했어요. 다시 시도해 주세요.");
     }
     finally { busyId = null; }
   }
 
   const save = (line: Line) => run(line.id, () => {
     const draft = drafts[line.id];
-    if (!draft.text.trim()) throw new Error("내용을 입력하세요. 줄을 없애려면 삭제를 누르세요.");
+    if (!draft.text.trim()) throw new Error("내용을 입력해 주세요. 줄을 없애려면 삭제를 눌러 주세요.");
     return apiRequest(`/productions/${pid}/blocks/${line.id}`, { method: "PATCH", body: JSON.stringify({
       type: draft.type, text: draft.text.trim(),
       expectedUpdatedAt: draft.expectedUpdatedAt,
@@ -98,13 +100,13 @@
       // 함께 부르는 표기(cueLabel)는 화자를 바꾸면 의미가 없으므로 지운다.
       cueLabel: draft.characterId === (line.character?.id ?? "") ? undefined : null
     }) });
-  }, "저장했어요.", line.id);
+  }, "줄을 저장했어요.", line.id);
 
   async function remove() {
     const line = deleteTarget;
     if (!line || busyId !== null) return;
     deleteOpen = false; deleteTarget = null;
-    await run(line.id, () => apiRequest(`/productions/${pid}/blocks/${line.id}?force=true`, { method: "DELETE" }), "삭제했어요.");
+    await run(line.id, () => apiRequest(`/productions/${pid}/blocks/${line.id}?force=true`, { method: "DELETE" }), "줄을 삭제했어요.");
   }
 
   const move = (line: Line, delta: -1 | 1) => {
@@ -128,7 +130,7 @@
       await load(true);
       await onChanged();
       toast.success("줄을 추가했어요.");
-    } catch (error) { toast.error(error instanceof Error ? error.message : "추가하지 못했어요"); }
+    } catch (error) { toast.error(error instanceof Error ? error.message : "줄을 추가하지 못했어요. 다시 시도해 주세요."); }
     finally { adding = false; }
   }
 </script>
@@ -136,10 +138,12 @@
 <section class="space-y-3" aria-label="줄 편집">
   <div>
     <h2 class="text-lg font-semibold">줄 편집 · {sceneTitle}</h2>
-    <p class="text-muted-foreground mt-1 text-sm leading-relaxed">줄마다 종류와 화자를 고르고 내용을 고쳐요. 고친 내용은 이 구간의 글에도 바로 반영돼요.</p>
+    <p class="text-muted-foreground mt-1 text-sm leading-relaxed">줄마다 종류와 화자를 고르고 내용을 고쳐요. 고친 내용은 이 장면의 글에도 바로 반영돼요.</p>
   </div>
 
-  {#if loading && !lines.length}
+  {#if loadError}
+    <ErrorPanel title="줄을 불러오지 못했어요" message={loadError} onRetry={() => load(lines.length > 0)} />
+  {:else if loading && !lines.length}
     <p class="text-muted-foreground py-6 text-center text-sm" role="status">줄을 불러오는 중…</p>
   {:else if !lines.length}
     <p class="text-muted-foreground rounded-xl border border-dashed p-6 text-center text-sm">이 장면에는 아직 줄이 없어요. 아래에서 첫 줄을 추가해 주세요.</p>
@@ -151,11 +155,11 @@
       {#if draft}
         <li class={["rounded-xl border border-s-4 p-3", TYPE_STYLE[draft.type]]}>
           <div class="flex flex-wrap items-center gap-2">
-            <select class="bg-background h-10 rounded-lg border px-2 text-sm" bind:value={draft.type} disabled={!canEdit || busyId === line.id} aria-label={`${index + 1}번째 줄 종류`}>
+            <select class="bg-background h-11 rounded-lg border px-2 text-sm" bind:value={draft.type} disabled={!canEdit || busyId === line.id} aria-label={`${index + 1}번째 줄 종류`}>
               {#each TYPES as type (type.value)}<option value={type.value}>{type.label}</option>{/each}
             </select>
             {#if hasSpeaker(draft.type)}
-              <select class="bg-background h-10 min-w-0 flex-1 rounded-lg border px-2 text-sm" bind:value={draft.characterId} disabled={!canEdit || busyId === line.id} aria-label={`${index + 1}번째 줄 화자`}>
+              <select class="bg-background h-11 min-w-0 flex-1 rounded-lg border px-2 text-sm" bind:value={draft.characterId} disabled={!canEdit || busyId === line.id} aria-label={`${index + 1}번째 줄 화자`}>
                 <option value="">화자 없음(해설)</option>
                 {#each roles as role (role.id)}<option value={role.id}>{role.name}</option>{/each}
               </select>
@@ -165,10 +169,10 @@
           <Textarea class="mt-2 min-h-16 text-base" rows={2} bind:value={draft.text} disabled={!canEdit || busyId === line.id} aria-label={`${index + 1}번째 줄 내용`} />
           {#if canEdit}
             <div class="mt-2 flex flex-wrap items-center gap-2">
-              <Button size="sm" variant="outline" class="min-h-10 min-w-10" disabled={busyId !== null || index === 0} onclick={() => move(line, -1)} aria-label={`${index + 1}번째 줄 위로 이동`}><span aria-hidden="true">↑</span></Button>
-              <Button size="sm" variant="outline" class="min-h-10 min-w-10" disabled={busyId !== null || index === lines.length - 1} onclick={() => move(line, 1)} aria-label={`${index + 1}번째 줄 아래로 이동`}><span aria-hidden="true">↓</span></Button>
-              <Button size="sm" variant="ghost" class="text-destructive min-h-10" disabled={busyId !== null} onclick={() => { deleteTarget = line; deleteOpen = true; }} aria-label={`${index + 1}번째 줄 삭제`}>삭제</Button>
-              {#if dirty(line)}<Button size="sm" class="ms-auto min-h-10" disabled={busyId !== null} onclick={() => save(line)}>{busyId === line.id ? "저장 중…" : "저장"}</Button>{/if}
+              <Button size="sm" variant="outline" class="min-h-11 min-w-11" disabled={busyId !== null || index === 0} onclick={() => move(line, -1)} aria-label={`${index + 1}번째 줄 위로 이동`}><span aria-hidden="true">↑</span></Button>
+              <Button size="sm" variant="outline" class="min-h-11 min-w-11" disabled={busyId !== null || index === lines.length - 1} onclick={() => move(line, 1)} aria-label={`${index + 1}번째 줄 아래로 이동`}><span aria-hidden="true">↓</span></Button>
+              <Button size="sm" variant="ghost" class="text-destructive min-h-11" disabled={busyId !== null} onclick={() => { deleteTarget = line; deleteOpen = true; }} aria-label={`${index + 1}번째 줄 삭제`}>삭제</Button>
+              {#if dirty(line)}<Button size="sm" class="ms-auto min-h-11" disabled={busyId !== null} onclick={() => save(line)}>{busyId === line.id ? "저장 중…" : "저장"}</Button>{/if}
             </div>
             {#if conflicts[line.id]}
               <div class="mt-2 space-y-2 text-sm" role="alert">
@@ -186,11 +190,11 @@
     <form class="bg-muted/30 space-y-2 rounded-xl border border-dashed p-3" onsubmit={add}>
       <p class="text-sm font-semibold">줄 추가 (맨 끝)</p>
       <div class="flex flex-wrap gap-2">
-        <select class="bg-background h-10 rounded-lg border px-2 text-sm" bind:value={newType} aria-label="새 줄 종류">
+        <select class="bg-background h-11 rounded-lg border px-2 text-sm" bind:value={newType} aria-label="새 줄 종류">
           {#each TYPES as type (type.value)}<option value={type.value}>{type.label}</option>{/each}
         </select>
         {#if hasSpeaker(newType)}
-          <select class="bg-background h-10 min-w-0 flex-1 rounded-lg border px-2 text-sm" bind:value={newRole} aria-label="새 줄 화자">
+          <select class="bg-background h-11 min-w-0 flex-1 rounded-lg border px-2 text-sm" bind:value={newRole} aria-label="새 줄 화자">
             <option value="">화자 없음(해설)</option>
             {#each roles as role (role.id)}<option value={role.id}>{role.name}</option>{/each}
           </select>
@@ -209,7 +213,7 @@
       <Dialog.Description>이 줄에 붙은 주석·음악 큐 연결도 끊겨요. 삭제한 줄은 되돌릴 수 없어요.</Dialog.Description>
     </Dialog.Header>
     <Dialog.Footer>
-      <Button variant="outline" onclick={() => { deleteOpen = false; deleteTarget = null; }}>취소</Button>
+      <Button variant="outline" onclick={() => { deleteOpen = false; deleteTarget = null; }}>돌아가기</Button>
       <Button variant="destructive" disabled={busyId !== null} onclick={remove}>삭제</Button>
     </Dialog.Footer>
   </Dialog.Content>

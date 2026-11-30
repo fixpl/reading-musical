@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { untrack } from "svelte";
   import { page } from "$app/stores";
+  import { adminListSearch } from "$lib/domain/admin-list-search";
   import { toast } from "svelte-sonner";
   import * as Card from "$lib/components/ui/card";
   import * as Dialog from "$lib/components/ui/dialog";
@@ -9,13 +10,17 @@
   import { Input } from "$lib/components/ui/input";
   import { Label } from "$lib/components/ui/label";
   import { Skeleton } from "$lib/components/ui/skeleton";
-  import { Textarea } from "$lib/components/ui/textarea";
-  import ConfirmAction from "$lib/components/admin/ConfirmAction.svelte";
+  import { FormField } from "$lib/components/ui/form-field";
+  import MemberStatusDialog from "$lib/components/app/member-status-dialog.svelte";
+  import AdminPage from "$lib/components/admin/AdminPage.svelte";
+  import { ConfirmDialog, type ConfirmAsk } from "$lib/components/ui/confirm-dialog";
+  import { EmptyState } from "$lib/components/ui/empty-state";
   import { apiRequest } from "$lib/api/client";
   import {
     EVENT_TYPE_LABELS,
     GENDER_LABELS,
     PHASE_LABELS,
+    PLATFORM_ROLE_LABELS,
     PRODUCTION_ROLE_LABELS,
     PROFILE_TYPE_LABELS,
     USER_STATUS_LABELS,
@@ -29,6 +34,7 @@
   import KeyRoundIcon from "@lucide/svelte/icons/key-round";
   import CopyIcon from "@lucide/svelte/icons/copy";
 
+  const listSearch = $derived(adminListSearch("members", $page.url.searchParams));
   type Overview = {
     user: {
       id: string;
@@ -84,11 +90,11 @@
   let overview = $state<Overview | null>(null);
   let loading = $state(true);
   let loadError = $state("");
-  let confirmation: { ask: (message: string, heading?: string, label?: string) => Promise<boolean> };
+  let confirmation: { ask: ConfirmAsk };
 
   let statusOpen = $state(false);
-  let statusReason = $state("");
-  let statusSaving = $state(false);
+  let loadSeq = 0;
+  let attendanceSavingId = $state<string | null>(null);
 
   // 개인 일정 등록 (운영자 대리)
   let blockOpen = $state(false);
@@ -99,23 +105,33 @@
   let blockReason = $state("");
   let blockSaving = $state(false);
 
-  async function setAttendance(attendanceId: string | null, status: string) {
-    if (!attendanceId) return;
+  async function setAttendance(attendanceId: string | null, select: HTMLSelectElement, previous: string) {
+    if (!attendanceId || attendanceSavingId) return;
+    const status = select.value;
+    attendanceSavingId = attendanceId;
     try {
       await apiRequest(`/admin/attendances/${attendanceId}`, {
         method: "PATCH",
         body: JSON.stringify({ status })
       });
-      toast.success("출석 상태를 변경했습니다 (운영자 변경으로 기록)");
+      toast.success("참석 응답을 바꿨어요. 운영자 변경으로 기록해요.");
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "변경하지 못했습니다");
+      select.value = previous;
+      toast.error(error instanceof Error ? error.message : "참석 응답을 바꾸지 못했어요. 다시 시도해 주세요.");
+      await load();
+    } finally {
+      attendanceSavingId = null;
     }
   }
 
+  const blockEndError = $derived(
+    blockStart && blockEnd && blockEnd <= blockStart ? "종료 시간은 시작 시간보다 늦어야 해요." : ""
+  );
+
   async function addBlock(event: SubmitEvent) {
     event.preventDefault();
-    if (!blockDate) return;
+    if (!blockDate || blockEndError) return;
     blockSaving = true;
     try {
       await apiRequest(`/admin/users/${memberId}/availabilities`, {
@@ -127,44 +143,58 @@
           reason: blockReason.trim() || undefined
         })
       });
-      toast.success("개인 일정을 등록했습니다");
+      toast.success("개인 일정을 등록했어요.");
       blockOpen = false;
       blockTitle = "";
       blockDate = "";
       blockReason = "";
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "등록하지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "등록하지 못했어요. 다시 시도해 주세요.");
     } finally {
       blockSaving = false;
     }
   }
 
-  async function removeBlock(availabilityId: string) {
-    if (!await confirmation.ask("이 개인 일정을 삭제할까요? 삭제한 일정은 되돌릴 수 없어요.", "개인 일정 삭제", "삭제")) return;
+  async function removeBlock(block: { id: string; title: string | null }) {
+    const answer = await confirmation.ask({ title: "개인 일정을 삭제할까요?", description: `‘${block.title ?? "개인 일정"}’ 일정을 삭제해요. 삭제한 일정은 되돌릴 수 없어요.`, confirmLabel: "일정 삭제", destructive: true });
+    if (!answer.confirmed) return;
     try {
-      await apiRequest(`/admin/users/${memberId}/availabilities/${availabilityId}`, { method: "DELETE" });
+      await apiRequest(`/admin/users/${memberId}/availabilities/${block.id}`, { method: "DELETE" });
+      toast.success("개인 일정을 삭제했어요.");
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "삭제하지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "삭제하지 못했어요. 다시 시도해 주세요.");
     }
   }
 
   const timeText = (iso: string) =>
     new Date(iso).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false });
 
-  onMount(load);
+  // 회원이 바뀌면 다시 불러온다. 스켈레톤은 처음(또는 다른 회원)일 때만 띄워 스크롤 위치를 지킨다.
+  $effect(() => {
+    void memberId;
+    untrack(() => void load());
+  });
 
   async function load() {
-    loading = true;
+    const mine = ++loadSeq;
+    const id = memberId;
+    if (!overview || overview.user.id !== id) {
+      overview = null;
+      loading = true;
+    }
     loadError = "";
     try {
-      overview = await apiRequest<Overview>(`/admin/users/${memberId}/overview`);
+      const next = await apiRequest<Overview>(`/admin/users/${id}/overview`);
+      if (mine !== loadSeq) return;
+      overview = next;
     } catch (error) {
-      loadError = error instanceof Error ? error.message : "회원 정보를 불러오지 못했어요";
+      if (mine !== loadSeq) return;
+      loadError = error instanceof Error ? error.message : "회원 정보를 불러오지 못했어요.";
       toast.error(loadError);
     } finally {
-      loading = false;
+      if (mine === loadSeq) loading = false;
     }
   }
 
@@ -182,30 +212,9 @@
   };
   const extraDetails = $derived(
     Object.entries(details)
-      .filter(([key]) => key !== "specialties" && key !== "voiceRange")
+      .filter(([key]) => key in DETAIL_LABELS)
       .map(([key, value]) => [DETAIL_LABELS[key] ?? key, value] as [string, unknown])
   );
-
-  const nextStatus = $derived(overview?.user.status === "BLOCKED" ? "ACTIVE" : "BLOCKED");
-
-  async function changeStatus() {
-    if (!overview) return;
-    statusSaving = true;
-    try {
-      await apiRequest(`/admin/users/${overview.user.id}/status`, {
-        method: "PATCH",
-        body: JSON.stringify({ status: nextStatus, reason: statusReason.trim() })
-      });
-      toast.success(nextStatus === "BLOCKED" ? "계정을 차단했습니다" : "계정을 복구했습니다");
-      statusOpen = false;
-      statusReason = "";
-      await load();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "상태를 변경하지 못했습니다");
-    } finally {
-      statusSaving = false;
-    }
-  }
 
   // 회원 기본 정보 직접 수정
   let editingProfile = $state(false);
@@ -268,11 +277,11 @@
           profileDetails
         })
       });
-      toast.success("회원 정보를 저장했습니다");
+      toast.success("회원 정보를 저장했어요.");
       editingProfile = false;
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "저장하지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "저장하지 못했어요. 다시 시도해 주세요.");
     } finally {
       profileSaving = false;
     }
@@ -302,9 +311,9 @@
         body: JSON.stringify({ password: passwordMode === "manual" ? manualPassword.trim() : undefined })
       });
       issuedPassword = result.password;
-      toast.success("비밀번호를 변경했습니다. 이 회원의 기존 로그인은 모두 종료됩니다.");
+      toast.success("비밀번호를 변경했어요. 이 회원의 기존 로그인은 모두 종료돼요.");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "비밀번호를 변경하지 못했습니다");
+      toast.error(error instanceof Error ? error.message : "비밀번호를 변경하지 못했어요. 다시 시도해 주세요.");
     } finally {
       passwordSaving = false;
     }
@@ -313,19 +322,16 @@
   async function copyPassword() {
     try {
       await navigator.clipboard.writeText(issuedPassword);
-      toast.success("비밀번호를 복사했습니다");
+      toast.success("비밀번호를 복사했어요.");
     } catch {
-      toast.error("복사하지 못했습니다. 직접 선택해 복사해 주세요");
+      toast.error("복사하지 못했어요. 직접 선택해 복사해 주세요.");
     }
   }
 </script>
 
-<svelte:head>
-  <title>{overview?.user.name ?? "회원"} — 운영 콘솔</title>
-</svelte:head>
+<ConfirmDialog bind:this={confirmation} />
 
-<ConfirmAction bind:this={confirmation} />
-
+<AdminPage>
 {#if loading}
   <div class="space-y-3">
     <Skeleton class="h-16 w-full rounded-2xl" />
@@ -333,16 +339,16 @@
   </div>
 {:else if !overview}
   <div class="grid justify-items-center gap-3 py-16 text-center">
-    <p role="alert" class="text-destructive text-sm">{loadError || "회원 정보를 불러오지 못했어요"}</p>
+    <p role="alert" class="text-destructive text-sm">{loadError || "회원 정보를 불러오지 못했어요."}</p>
     <div class="flex gap-2">
-      <Button href="/admin/members" variant="ghost" size="sm">회원 목록으로</Button>
-      <Button type="button" variant="outline" size="sm" onclick={load}>다시 시도</Button>
+      <Button href={`/admin/members${listSearch}`} variant="ghost" size="touch">회원 목록으로</Button>
+      <Button type="button" variant="outline" size="touch" onclick={load}>다시 불러오기</Button>
     </div>
   </div>
 {:else}
   {@const user = overview.user}
   <div class="flex flex-wrap items-center gap-3">
-    <Button href="/admin/members" variant="ghost" size="icon" class="-ms-2 size-8" aria-label="회원 목록으로">
+    <Button href={`/admin/members${listSearch}`} variant="ghost" size="icon-touch" class="-ms-2 size-11" aria-label="회원 목록으로">
       <ChevronLeftIcon />
     </Button>
     <span
@@ -351,10 +357,10 @@
       {user.name.slice(0, 2)}
     </span>
     <div class="min-w-0">
-      <h1 class="flex flex-wrap items-center gap-1.5 text-lg font-bold tracking-tight">
-        {user.name}
+      <h1 class="text-lg font-bold tracking-tight">{user.name}</h1>
+      <div class="mt-1 flex flex-wrap items-center gap-1.5" aria-label="회원 상태">
         {#if user.platformRole !== "MEMBER"}
-          <Badge variant="outline">운영자</Badge>
+          <Badge variant="outline">{PLATFORM_ROLE_LABELS[user.platformRole] ?? "운영자"}</Badge>
         {/if}
         <Badge variant={user.status === "BLOCKED" ? "destructive" : "secondary"}>
           {USER_STATUS_LABELS[user.status] ?? user.status}
@@ -362,18 +368,15 @@
         <Badge variant={user.profileComplete ? "secondary" : "outline"}>
           프로필 {user.profileComplete ? "완성" : "미완성"}
         </Badge>
-      </h1>
-      <p class="text-muted-foreground text-sm">{user.email}</p>
+      </div>
+      <p class="text-muted-foreground mt-1 break-all text-sm">{user.email}</p>
     </div>
     {#if user.platformRole === "MEMBER"}
       <Button
         variant={user.status === "BLOCKED" ? "default" : "outline"}
-        size="sm"
+        size="touch"
         class="ms-auto"
-        onclick={() => {
-          statusReason = "";
-          statusOpen = true;
-        }}
+        onclick={() => (statusOpen = true)}
       >
         {user.status === "BLOCKED" ? "계정 복구" : "계정 차단"}
       </Button>
@@ -385,7 +388,7 @@
       <Card.Header class="flex-row items-center justify-between space-y-0">
         <Card.Title class="text-base">기본 정보</Card.Title>
         {#if !editingProfile}
-          <Button variant="outline" size="sm" onclick={openProfileEdit}>
+          <Button variant="outline" size="touch" onclick={openProfileEdit}>
             <PencilIcon class="size-3.5" />
             정보 수정
           </Button>
@@ -394,64 +397,55 @@
       <Card.Content>
         {#if editingProfile}
           <form class="grid gap-3" onsubmit={saveProfile}>
-            <div class="grid grid-cols-2 gap-3">
-              <div class="grid gap-1.5">
-                <Label for="formName">이름</Label>
-                <Input id="formName" bind:value={formName} required />
-              </div>
-              <div class="grid gap-1.5">
-                <Label for="formPhone">연락처</Label>
-                <Input id="formPhone" bind:value={formPhone} placeholder="010-0000-0000" />
-              </div>
-              <div class="grid gap-1.5">
-                <Label for="formBirthDate">생년월일</Label>
-                <Input id="formBirthDate" type="date" bind:value={formBirthDate} />
-              </div>
-              <div class="grid gap-1.5">
-                <Label for="formAddress">활동 지역</Label>
-                <Input id="formAddress" bind:value={formAddress} />
-              </div>
-              <div class="grid gap-1.5">
-                <Label for="formGender">성별</Label>
-                <select id="formGender" class="border-input bg-background h-9 rounded-lg border px-2 text-sm" bind:value={formGender}>
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <FormField label="이름" for="formName">
+                <Input id="formName" bind:value={formName} required class="min-h-11" />
+              </FormField>
+              <FormField label="연락처" for="formPhone">
+                <Input id="formPhone" bind:value={formPhone} placeholder="010-0000-0000" class="min-h-11" />
+              </FormField>
+              <FormField label="생년월일" for="formBirthDate">
+                <Input id="formBirthDate" type="date" bind:value={formBirthDate} class="min-h-11" />
+              </FormField>
+              <FormField label="활동 지역" for="formAddress">
+                <Input id="formAddress" bind:value={formAddress} class="min-h-11" />
+              </FormField>
+              <FormField label="성별" for="formGender">
+                <select id="formGender" class="border-input bg-background min-h-11 rounded-lg border px-2 text-sm" bind:value={formGender}>
                   {#each Object.entries(GENDER_LABELS) as [value, label] (value)}
                     <option {value}>{label}</option>
                   {/each}
                 </select>
-              </div>
-              <div class="grid gap-1.5">
-                <Label for="formProfileType">직군</Label>
+              </FormField>
+              <FormField label="직군" for="formProfileType">
                 <select
                   id="formProfileType"
-                  class="border-input bg-background h-9 rounded-lg border px-2 text-sm"
+                  class="border-input bg-background min-h-11 rounded-lg border px-2 text-sm"
                   bind:value={formProfileType}
                 >
                   {#each Object.entries(PROFILE_TYPE_LABELS) as [value, label] (value)}
                     <option {value}>{label}</option>
                   {/each}
                 </select>
-              </div>
-              <div class="grid gap-1.5">
-                <Label for="formSpecialties">전문 분야</Label>
-                <Input id="formSpecialties" bind:value={formSpecialties} placeholder="쉼표로 구분" />
-              </div>
-              <div class="grid gap-1.5">
-                <Label for="formVoiceRange">음역·악기</Label>
-                <Input id="formVoiceRange" bind:value={formVoiceRange} />
-              </div>
+              </FormField>
+              <FormField label="전문 분야" for="formSpecialties">
+                <Input id="formSpecialties" bind:value={formSpecialties} placeholder="쉼표로 구분" class="min-h-11" />
+              </FormField>
+              <FormField label="음역·악기" for="formVoiceRange">
+                <Input id="formVoiceRange" bind:value={formVoiceRange} class="min-h-11" />
+              </FormField>
               {#each EDITABLE_DETAIL_KEYS as key (key)}
-                <div class="grid gap-1.5">
-                  <Label for={`formDetail-${key}`}>{DETAIL_LABELS[key]}</Label>
-                  <Input id={`formDetail-${key}`} bind:value={formDetailText[key]} />
-                </div>
+                <FormField label={DETAIL_LABELS[key]} for={`formDetail-${key}`}>
+                  <Input id={`formDetail-${key}`} bind:value={formDetailText[key]} class="min-h-11" />
+                </FormField>
               {/each}
             </div>
             <div class="flex justify-end gap-2 pt-1">
-              <Button type="button" variant="ghost" onclick={() => (editingProfile = false)} disabled={profileSaving}
+              <Button size="touch" type="button" variant="ghost" onclick={() => (editingProfile = false)} disabled={profileSaving}
                 >취소</Button
               >
-              <Button type="submit" disabled={profileSaving || !formName.trim()}>
-                {profileSaving ? "저장 중..." : "저장"}
+              <Button size="touch" type="submit" disabled={profileSaving || !formName.trim()}>
+                {profileSaving ? "저장 중…" : "저장"}
               </Button>
             </div>
           </form>
@@ -505,14 +499,14 @@
     <Card.Root>
       <Card.Header>
         <Card.Title class="text-base">계정 · 보안</Card.Title>
-        <Card.Description>비밀번호를 잊었거나 로그인이 안 될 때 운영자가 직접 재설정합니다.</Card.Description>
+        <Card.Description>회원이 비밀번호를 잊었거나 로그인할 수 없을 때 운영자가 직접 재설정할 수 있어요.</Card.Description>
       </Card.Header>
       <Card.Content class="flex flex-wrap gap-2">
-        <Button variant="outline" size="sm" onclick={() => openPassword("generate")}>
+        <Button variant="outline" size="touch" onclick={() => openPassword("generate")}>
           <KeyRoundIcon class="size-3.5" />
           임시 비밀번호 발급
         </Button>
-        <Button variant="outline" size="sm" onclick={() => openPassword("manual")}>직접 입력하여 변경</Button>
+        <Button variant="outline" size="touch" onclick={() => openPassword("manual")}>비밀번호 변경</Button>
       </Card.Content>
     </Card.Root>
 
@@ -522,7 +516,9 @@
       </Card.Header>
       <Card.Content class="grid gap-2">
         {#if overview.memberships.length === 0}
-          <p class="text-muted-foreground text-sm">참여 중인 공연이 없습니다.</p>
+          <EmptyState title="참여 중인 공연이 없어요" description="공연의 ‘멤버·역할 관리’에서 이 회원을 추가해 주세요.">
+            {#snippet action()}<Button href="/admin/productions" variant="outline" size="touch">공연 관리</Button>{/snippet}
+          </EmptyState>
         {:else}
           {#each overview.memberships as membership (membership.id)}
             <div class="border-border/60 flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2.5">
@@ -540,12 +536,13 @@
                   </Badge>
                 {/each}
               </span>
+              <Button href={`/app/p/${membership.production.id}/manage/members`} variant="outline" size="touch">멤버·역할 관리</Button>
               <Button
                 variant="ghost"
-                size="icon"
-                class="size-7"
+                size="icon-touch"
+                class="size-11"
                 href={`/app/p/${membership.production.id}`}
-                aria-label="워크스페이스 열기"
+                aria-label={`${membership.production.title} 공연 열기`}
               >
                 <ExternalLinkIcon class="size-3.5" />
               </Button>
@@ -558,11 +555,11 @@
     <Card.Root class="lg:col-span-2">
       <Card.Header>
         <Card.Title class="text-base">다가오는 일정 {overview.upcomingEvents.length}</Card.Title>
-        <Card.Description>이 회원이 출석 대상인 일정입니다.</Card.Description>
+        <Card.Description>이 회원이 참석 응답을 받는 일정이에요.</Card.Description>
       </Card.Header>
       <Card.Content class="grid gap-2">
         {#if overview.upcomingEvents.length === 0}
-          <p class="text-muted-foreground text-sm">다가오는 일정이 없습니다.</p>
+          <p class="text-muted-foreground text-sm">다가오는 일정이 없어요.</p>
         {:else}
           {#each overview.upcomingEvents as event (event.id)}
             <div class="border-border/60 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border px-3 py-2.5">
@@ -580,13 +577,16 @@
                 </p>
               </div>
               <select
-                class="border-input bg-background h-8 shrink-0 rounded-lg border px-2 text-xs"
-                aria-label={`${event.title} 출석 상태`}
+                class="border-input bg-background min-h-11 shrink-0 rounded-lg border px-2 text-xs"
+                aria-label={`${event.title} 참석 응답`}
                 value={event.myStatus ?? "INVITED"}
-                onchange={(changeEvent) => setAttendance(event.myAttendanceId, changeEvent.currentTarget.value)}
+                disabled={!event.myAttendanceId || attendanceSavingId !== null}
+                onchange={(changeEvent) =>
+                  setAttendance(event.myAttendanceId, changeEvent.currentTarget, event.myStatus ?? "INVITED")}
               >
                 <option value="ACCEPTED">참석</option>
                 <option value="DECLINED">불참</option>
+                <option value="TENTATIVE">미정</option>
                 <option value="INVITED">미응답</option>
               </select>
             </div>
@@ -600,14 +600,14 @@
         <div class="flex items-center justify-between">
           <div>
             <Card.Title class="text-base">개인 일정 {overview.availabilities.length}</Card.Title>
-            <Card.Description>공연 일정 배정 시 충돌로 확인되는 회원의 개인 일정입니다.</Card.Description>
+            <Card.Description>공연 일정 배정 시 시간 충돌로 확인되는 개인 일정이에요.</Card.Description>
           </div>
-          <Button variant="outline" size="sm" onclick={() => (blockOpen = true)}>개인 일정 등록</Button>
+          <Button variant="outline" size="touch" onclick={() => (blockOpen = true)}>개인 일정 등록</Button>
         </div>
       </Card.Header>
       <Card.Content class="grid gap-2">
         {#if overview.availabilities.length === 0}
-          <p class="text-muted-foreground text-sm">등록된 개인 일정이 없습니다.</p>
+          <p class="text-muted-foreground text-sm">등록된 개인 일정이 없어요.</p>
         {:else}
           {#each overview.availabilities as block (block.id)}
             <div class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-red-500/10 px-3.5 py-2.5">
@@ -620,8 +620,9 @@
               {/if}
               <button
                 type="button"
-                class="text-muted-foreground hover:text-foreground ms-auto text-xs"
-                onclick={() => removeBlock(block.id)}
+                class="text-muted-foreground hover:text-foreground ms-auto min-h-11 px-3 text-xs"
+                aria-label={`${block.title ?? "개인 일정"} 삭제`}
+                onclick={() => removeBlock(block)}
               >
                 삭제
               </button>
@@ -636,85 +637,75 @@
     <Dialog.Content class="sm:max-w-md">
       <Dialog.Header>
         <Dialog.Title>{user.name} 개인 일정 등록</Dialog.Title>
-        <Dialog.Description>회원 요청으로 전달받은 개인 일정을 대신 등록합니다.</Dialog.Description>
+        <Dialog.Description>회원이 요청한 개인 일정을 대신 등록해요.</Dialog.Description>
       </Dialog.Header>
       <form class="grid gap-4" onsubmit={addBlock}>
-        <div class="grid gap-2">
-          <Label for="blockTitle">일정 이름</Label>
-          <Input id="blockTitle" bind:value={blockTitle} maxlength={120} placeholder="예: 본업 근무, 다른 공연" />
+        <FormField label="일정 이름" for="blockTitle">
+          <Input id="blockTitle" bind:value={blockTitle} maxlength={120} placeholder="예: 본업 근무, 다른 공연" class="min-h-11" />
+        </FormField>
+        <FormField label="날짜" for="blockDate">
+          <Input id="blockDate" type="date" bind:value={blockDate} required class="min-h-11" />
+        </FormField>
+        <div class="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2">
+          <FormField label="시작" for="blockStart">
+            <Input id="blockStart" type="time" bind:value={blockStart} class="min-h-11" />
+          </FormField>
+          <FormField label="종료" for="blockEnd" error={blockEndError}>
+            <Input
+              id="blockEnd"
+              type="time"
+              bind:value={blockEnd}
+              aria-invalid={blockEndError ? "true" : undefined}
+              aria-describedby={blockEndError ? "blockEnd-error" : undefined}
+              class="min-h-11"
+            />
+          </FormField>
         </div>
-        <div class="grid gap-2">
-          <Label for="blockDate">날짜</Label>
-          <Input id="blockDate" type="date" bind:value={blockDate} required />
-        </div>
-        <div class="grid grid-cols-2 gap-3">
-          <div class="grid gap-2">
-            <Label for="blockStart">시작</Label>
-            <Input id="blockStart" type="time" bind:value={blockStart} />
-          </div>
-          <div class="grid gap-2">
-            <Label for="blockEnd">종료</Label>
-            <Input id="blockEnd" type="time" bind:value={blockEnd} />
-          </div>
-        </div>
-        <div class="grid gap-2">
-          <Label for="blockReason">메모 (선택)</Label>
-          <Input id="blockReason" bind:value={blockReason} maxlength={120} />
-        </div>
+        <FormField label="메모 (선택)" for="blockReason">
+          <Input id="blockReason" bind:value={blockReason} maxlength={120} class="min-h-11" />
+        </FormField>
         <Dialog.Footer class="gap-2">
-          <Button type="button" variant="ghost" onclick={() => (blockOpen = false)} disabled={blockSaving}>취소</Button>
-          <Button type="submit" disabled={blockSaving || !blockDate}>
-            {blockSaving ? "등록 중..." : "등록"}
+          <Button size="touch" type="button" variant="ghost" onclick={() => (blockOpen = false)} disabled={blockSaving}>취소</Button>
+          <Button size="touch" type="submit" disabled={blockSaving || !blockDate || !!blockEndError}>
+            {blockSaving ? "등록 중…" : "등록"}
           </Button>
         </Dialog.Footer>
       </form>
     </Dialog.Content>
   </Dialog.Root>
 
-  <Dialog.Root bind:open={statusOpen}>
-    <Dialog.Content class="sm:max-w-md">
-      <Dialog.Header>
-        <Dialog.Title>{user.name} 계정 {nextStatus === "BLOCKED" ? "차단" : "복구"}</Dialog.Title>
-        <Dialog.Description>운영 기록에 남길 사유를 입력해 주세요.</Dialog.Description>
-      </Dialog.Header>
-      <div class="grid gap-2">
-        <Label for="reason">사유</Label>
-        <Textarea id="reason" bind:value={statusReason} rows={3} placeholder="예: 본인 요청으로 계정 정지" />
-      </div>
-      <Dialog.Footer>
-        <Button variant="ghost" onclick={() => (statusOpen = false)}>취소</Button>
-        <Button
-          variant={nextStatus === "BLOCKED" ? "destructive" : "default"}
-          onclick={changeStatus}
-          disabled={statusSaving || !statusReason.trim()}
-        >
-          {statusSaving ? "처리 중..." : nextStatus === "BLOCKED" ? "차단" : "복구"}
-        </Button>
-      </Dialog.Footer>
-    </Dialog.Content>
-  </Dialog.Root>
+  <MemberStatusDialog member={statusOpen ? user : null} onclose={() => (statusOpen = false)} onchanged={load} />
 
   <Dialog.Root bind:open={passwordOpen}>
-    <Dialog.Content class="sm:max-w-md">
+    <Dialog.Content
+      class="sm:max-w-md"
+      showCloseButton={!issuedPassword}
+      onEscapeKeydown={(event) => {
+        if (issuedPassword) event.preventDefault();
+      }}
+      onInteractOutside={(event) => {
+        if (issuedPassword) event.preventDefault();
+      }}
+    >
       <Dialog.Header>
-        <Dialog.Title>{user.name} 비밀번호 {passwordMode === "generate" ? "임시 발급" : "직접 변경"}</Dialog.Title>
+        <Dialog.Title>{user.name} {passwordMode === "generate" ? "임시 비밀번호 발급" : "비밀번호 변경"}</Dialog.Title>
         <Dialog.Description>
-          변경하면 이 회원의 기존 로그인 세션이 모두 종료돼요. 새 비밀번호를 회원에게 안전하게 전달해 주세요.
+          {passwordMode === "generate" ? "임시 비밀번호를 발급하면" : "직접 입력해서 변경하면"} 이 회원의 기존 로그인 세션이 모두 종료돼요. 새 비밀번호를 회원에게 안전하게 전달해 주세요.
         </Dialog.Description>
       </Dialog.Header>
       {#if issuedPassword}
         <div class="grid gap-2">
           <Label for="issuedPassword">새 비밀번호</Label>
           <div class="flex gap-2">
-            <Input id="issuedPassword" value={issuedPassword} readonly class="font-mono" />
-            <Button type="button" variant="outline" size="icon" onclick={copyPassword} aria-label="복사">
+            <Input id="issuedPassword" value={issuedPassword} readonly class="min-h-11 font-mono" />
+            <Button type="button" variant="outline" size="icon-touch" onclick={copyPassword} aria-label="새 비밀번호 복사">
               <CopyIcon class="size-4" />
             </Button>
           </div>
-          <p class="text-muted-foreground text-xs">이 창을 닫으면 다시 확인할 수 없어요. 지금 복사해 전달하세요.</p>
+          <p class="text-muted-foreground text-xs">이 창을 닫으면 다시 확인할 수 없어요. 지금 복사해 전달해 주세요.</p>
         </div>
         <Dialog.Footer>
-          <Button onclick={() => (passwordOpen = false)}>닫기</Button>
+          <Button size="touch" onclick={() => (passwordOpen = false)}>닫기</Button>
         </Dialog.Footer>
       {:else}
         <form class="grid gap-4" onsubmit={submitPassword}>
@@ -727,19 +718,19 @@
                 bind:value={manualPassword}
                 placeholder="영문 + 숫자 포함 8자 이상"
                 autocomplete="off"
-              />
+              class="min-h-11" />
             </div>
           {:else}
             <p class="text-muted-foreground text-sm">
-              영문·숫자가 섞인 임시 비밀번호를 자동으로 만들어 바로 보여드려요.
+              영문·숫자가 섞인 임시 비밀번호를 자동으로 만들어 바로 보여 드려요.
             </p>
           {/if}
           <Dialog.Footer class="gap-2">
-            <Button type="button" variant="ghost" onclick={() => (passwordOpen = false)} disabled={passwordSaving}
+            <Button size="touch" type="button" variant="ghost" onclick={() => (passwordOpen = false)} disabled={passwordSaving}
               >취소</Button
             >
-            <Button type="submit" disabled={passwordSaving || (passwordMode === "manual" && !manualPassword.trim())}>
-              {passwordSaving ? "처리 중..." : passwordMode === "generate" ? "발급" : "변경"}
+            <Button size="touch" type="submit" disabled={passwordSaving || (passwordMode === "manual" && !manualPassword.trim())}>
+              {passwordSaving ? "처리 중…" : passwordMode === "generate" ? "발급" : "변경"}
             </Button>
           </Dialog.Footer>
         </form>
@@ -747,3 +738,4 @@
     </Dialog.Content>
   </Dialog.Root>
 {/if}
+</AdminPage>

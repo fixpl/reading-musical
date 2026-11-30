@@ -5,7 +5,7 @@ export const COMMUNITY_CHANNELS = [
   { id: "GENERAL", label: "팀 대화", description: "공연팀과 소식, 질문을 나눠요." },
   { id: "REHEARSAL", label: "연습", description: "대본과 연습 시점에 연결된 의견을 모아요." },
   { id: "TECH", label: "무대 · 기술", description: "음향, 조명, 동선과 준비 사항을 확인해요." },
-  { id: "NOTICE", label: "공지", description: "제작진이 전달하는 중요한 안내입니다." },
+  { id: "NOTICE", label: "공지", description: "제작진이 전달하는 중요한 안내예요." },
   { id: "MATERIAL", label: "자료", description: "악보와 참고 자료의 링크를 함께 보관해요." }
 ] as const;
 export type CommunityChannel = typeof COMMUNITY_CHANNELS[number]["id"];

@@ -17,7 +17,7 @@ export function displayPolicy(site: PublicSite | null | undefined, kind: LegalKi
   return site?.policies.find((doc) => doc.kind === kind);
 }
 export function koreanDate(value: string) { return new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Seoul" }).format(new Date(value)); }
-export class PublicApiError extends Error { constructor(public status: number) { super("공개 정보를 불러오지 못했습니다."); } }
+export class PublicApiError extends Error { constructor(public status: number) { super("공개 정보를 불러오지 못했어요."); } }
 export async function publicRequest<T>(path: string, fetcher: typeof fetch = fetch): Promise<T> {
   const response = await fetcher(`${getApiBaseUrl()}${path}`, { credentials: "omit", headers: { accept: "application/json" }, cache: "no-store", signal: AbortSignal.timeout(8000) });
   if (!response.ok) throw new PublicApiError(response.status);
@@ -25,5 +25,5 @@ export async function publicRequest<T>(path: string, fetcher: typeof fetch = fet
 }
 export async function loadFaq(fetcher: typeof fetch) {
   try { return { faq: await publicRequest<FaqCategory[]>("/site/faq", fetcher), faqError: "" }; }
-  catch { return { faq: [] as FaqCategory[], faqError: "FAQ를 불러오지 못했습니다. 다시 시도해 주세요." }; }
+  catch { return { faq: [] as FaqCategory[], faqError: "자주 묻는 질문을 불러오지 못했어요. 다시 시도해 주세요." }; }
 }

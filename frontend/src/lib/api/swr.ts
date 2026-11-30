@@ -1,13 +1,18 @@
-// 화면을 옮길 때 빈 로딩 화면이 번쩍이지 않도록, 이전에 받아 둔 값을 바로 보여 주고 뒤에서 새로 받아 바꿔 끼운다
-// (stale-while-revalidate). 메모리에만 두므로 새로고침하면 사라지고, 로그아웃하면 clearSwr()로 비운다.
-const store = new Map<string, unknown>();
+import { assertCurrentSession, captureSession, isCurrentSession, subscribeSession, type ClientSession } from "./session";
+
+// 캐시와 비동기 쓰기를 요청을 시작한 계정에 묶는다. 계정 전환 후 도착한 값은 다시 저장하지 않는다.
+const store = new Map<string, { session: ClientSession; value: unknown }>();
+subscribeSession(() => store.clear());
 
 export function peek<T>(key: string): T | undefined {
-  return store.get(key) as T | undefined;
+  captureSession();
+  const entry = store.get(key);
+  return entry && isCurrentSession(entry.session) ? entry.value as T : undefined;
 }
 
-export function remember<T>(key: string, value: T): T {
-  store.set(key, value);
+export function remember<T>(key: string, value: T, session: ClientSession): T {
+  assertCurrentSession(session);
+  store.set(key, { session, value });
   return value;
 }
 

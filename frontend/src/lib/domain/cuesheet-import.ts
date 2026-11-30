@@ -57,15 +57,15 @@ export function parseClock(value: string): number | null {
 export function parseCuesheet(input: string): ParsedSheet {
   const { cells, delimiter } = parseTable(input);
   const problems: string[] = [];
-  if (cells.length < 2) return { rows: [], problems: ["표에 머리글과 내용이 한 줄 이상 있어야 합니다."], headers: [], delimiter };
+  if (cells.length < 2) return { rows: [], problems: ["표에 머리글과 내용을 한 줄 이상 입력해 주세요."], headers: [], delimiter };
   const header = cells[0].map((cell) => cell.trim());
   const index = {} as Partial<Record<keyof ImportRow, number>>;
   header.forEach((name, column) => {
     const key = (Object.keys(COLUMN_ALIASES) as Array<keyof ImportRow>).find((candidate) => !(candidate in index) && COLUMN_ALIASES[candidate].some((alias) => norm(alias) === norm(name)));
     if (key) index[key] = column;
   });
-  if (index.track === undefined) problems.push("‘부서’(또는 트랙) 열을 찾지 못했습니다. 머리글 이름을 확인하세요.");
-  if (index.content === undefined) problems.push("‘내용’ 열을 찾지 못했습니다. 머리글 이름을 확인하세요.");
+  if (index.track === undefined) problems.push("‘부서’(또는 트랙) 열을 찾지 못했어요. 머리글 이름을 확인해 주세요.");
+  if (index.content === undefined) problems.push("‘내용’ 열을 찾지 못했어요. 머리글 이름을 확인해 주세요.");
   if (problems.length) return { rows: [], problems, headers: header, delimiter };
   const rows: ImportRow[] = [];
   cells.slice(1).forEach((line, offset) => {
@@ -78,19 +78,19 @@ export function parseCuesheet(input: string): ParsedSheet {
     const label = `${offset + 2}번째 줄`;
     const track = get("track"), content = get("content");
     if (!content && !track) return;
-    if (!track) { problems.push(`${label}: 부서가 비어 있어 건너뜁니다.`); return; }
-    if (!content) { problems.push(`${label}: 내용이 비어 있어 건너뜁니다.`); return; }
+    if (!track) { problems.push(`${label}: 부서가 비어 있어 건너뛰어요.`); return; }
+    if (!content) { problems.push(`${label}: 내용이 비어 있어 건너뛰어요.`); return; }
     const startRaw = get("startMs"), startMs = startRaw ? parseClock(startRaw) : null;
-    if (startRaw && startMs === null) problems.push(`${label}: 시간 “${startRaw}”을 읽지 못해 시각 없이 가져옵니다(예: 1:30).`);
+    if (startRaw && startMs === null) problems.push(`${label}: 시간 “${startRaw}”을 읽지 못해 시각 없이 가져와요(예: 1:30).`);
     const durationRaw = get("durationSec");
     const durationParsed = durationRaw ? (/^\d+(\.\d+)?$/.test(durationRaw) ? Math.round(Number(durationRaw)) : Math.round((parseClock(durationRaw) ?? 0) / 1000)) : null;
-    if (durationRaw && !(durationParsed && durationParsed >= 1 && durationParsed <= 3600)) problems.push(`${label}: 길이 “${durationRaw}”는 1~3600초로 읽을 수 없어 비워 둡니다.`);
+    if (durationRaw && !(durationParsed && durationParsed >= 1 && durationParsed <= 3600)) problems.push(`${label}: 길이 “${durationRaw}”는 1~3600초로 읽을 수 없어 비워 둬요.`);
     rows.push({
       cueNumber: get("cueNumber").slice(0, 20) || undefined, track: track.slice(0, 40), scene: get("scene").slice(0, 200) || undefined, content: content.slice(0, 500),
       trigger: get("trigger").slice(0, 200) || undefined, note: get("note").slice(0, 200) || undefined, character: get("character").slice(0, 60) || undefined,
       durationSec: durationParsed && durationParsed >= 1 && durationParsed <= 3600 ? durationParsed : null, startMs: startMs !== null && startMs <= 86_400_000 ? startMs : null
     });
   });
-  if (rows.length > 500) { problems.push(`한 번에 500줄까지 가져옵니다. 앞 500줄만 사용합니다(전체 ${rows.length}줄).`); rows.length = 500; }
+  if (rows.length > 500) { problems.push(`한 번에 500줄까지 가져올 수 있어요. 앞 500줄만 사용해요(전체 ${rows.length}줄).`); rows.length = 500; }
   return { rows, problems, headers: header, delimiter };
 }
