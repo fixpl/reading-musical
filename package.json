@@ -23,8 +23,9 @@
     "qa:mail-worker": "node tests/smoke/mail-worker-smoke.cjs",
     "qa:frontend-smoke": "node tests/smoke/frontend-screen-smoke.cjs",
     "qa:release:offline": "npm run check && npm run test && npm run build",
-    "qa:release": "npm run backend:prisma:validate && npm run backend:prisma:generate && npm run qa:prd && npm run qa:api-boundary && npm run qa:mail-worker && npm run check && npm run frontend:build",
-    "qa:release:full": "npm run qa:release && node tests/smoke/local-release-smoke.cjs",
+    "qa:release": "npm run qa:release:offline",
+    "qa:mvp": "npm run build && node tests/smoke/mvp-release.cjs",
+    "qa:release:full": "npm run qa:release && node tests/smoke/mvp-release.cjs",
     "docker:backend:build": "docker build -t reading-musical-api:local backend",
     "docker:backend:migration": "docker build --target migration -t reading-musical-api-migration:local backend",
     "docker:frontend:build": "docker build -t reading-musical-web:local frontend"

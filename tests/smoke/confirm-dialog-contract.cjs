@@ -18,11 +18,10 @@ test('confirm dialog keeps the boolean ask API and adds the reason option', () =
   assert.match(index, /reason\?: ConfirmReasonOptions/);
   assert.match(index, /destructive\?: boolean/);
 });
-test('admin ConfirmAction is a thin wrapper over the shared dialog', () => {
-  const wrapper = read('admin/ConfirmAction.svelte');
-  assert.match(wrapper, /\$lib\/components\/ui\/confirm-dialog/);
-  assert.match(wrapper, /export const ask/);
-  assert.doesNotMatch(wrapper, /bits-ui/);
+test('confirm dialog closes with 돌아가기 and no admin wrapper remains', () => {
+  const dialog = read('ui/confirm-dialog/confirm-dialog.svelte');
+  assert.match(dialog, />돌아가기<\/AlertDialog\.Cancel>/);
+  assert.equal(fs.existsSync(path.join(lib, 'admin/ConfirmAction.svelte')), false);
 });
 test('button offers touch sizes without changing the default', () => {
   const button = read('ui/button/button.svelte');

@@ -65,6 +65,6 @@ test('pilot screens use the standard error panel and expose an h1', () => {
     assert.match(text, /\$lib\/components\/ui\/error-panel/, screen);
     assert.match(text, /<ErrorPanel/, screen);
   }
-  assert.match(read('routes/app/notifications/+page.svelte'), /<h1[^>]*>알림<\/h1>/);
+  assert.match(read('routes/app/notifications/+page.svelte'), /<PageHeader title="알림"/);
   assert.match(read('routes/admin/members/[id]/+page.svelte'), /<h1[\s>]/);
 });

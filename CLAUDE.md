@@ -9,13 +9,13 @@
 - `backend/` NestJS 11 + Prisma(PostgreSQL). REST `/api/v1`, Socket.IO `/ws`. 모듈별 `*.controller.ts` / `*.service.ts` / `dto.ts`, 테스트는 같은 폴더 `*.spec.ts`(Jest, DB 없이 mock).
   - 권한: `common/guards/roles.guard.ts`, `common/decorators/production-roles.decorator.ts`, `common/access/is-production-admin.ts`, 삭제 공연 차단 `productions/production-availability.guard.ts`.
   - 레이트리밋: `common/decorators/rate-limit.decorator.ts` + `common/guards/rate-limit.guard.ts`.
-  - 큰 서비스: productions(2.2k줄) · schedule · scripts · admin · reading-sessions · run-sheets · dashboard · ai.
+  - 큰 서비스: productions · schedule · scripts · admin · reading-sessions · run-sheets · dashboard · ai.
 - `frontend/` SvelteKit 2 + Svelte 5 runes, shadcn-svelte(`lib/components/ui`).
   - 사용자 화면 `/app`(공연별 `/app/p/[pid]/...`), 운영 콘솔 `/admin`(SUPER_ADMIN). 옛 라우트는 `hooks.server.ts`가 308 처리 — **삭제된 라우트 링크를 되살리지 않는다.**
   - API 호출은 반드시 `lib/api/client.ts`(`apiRequest`) 경유. frontend에서 backend/Prisma import 금지.
   - 도메인 계산은 `lib/domain/*.ts`(순수 함수). 큰 컴포넌트: `lib/components/app/cue-studio.svelte`, `routes/app/p/[pid]/cuesheet`.
 - `tests/run-quality.cjs` 전체 게이트, `scripts/verify-changed.mjs` 변경분 빠른 게이트.
-- 운영 문서: `README.md`, `DEVELOPMENT.md`, `SITE_OPERATIONS.md`, 배포 `docs/runbook/dokploy.md`.
+- 운영 문서: `README.md`, `DEVELOPMENT.md`, `SITE_OPERATIONS.md`, 정식 오픈 `LAUNCH_READINESS.md`. `docs/`의 예전 배포 runbook은 로컬 참고이며 Docker/Railpack의 실제 시작 동작을 먼저 확인한다.
 
 ## 명령
 
@@ -23,7 +23,7 @@
 | --- | --- | --- |
 | 수정 1건 검증 | `node scripts/verify-changed.mjs --files <쉼표로 구분한 경로>` | 수 초~1분 |
 | 타입·빌드 전체 | `npm run check` | ~2분 |
-| 테스트 전체 | `npm run test` (Jest 45 suite + 회귀 스크립트) | ~2분 |
+| 테스트 전체 | `npm run test` (Jest + 회귀 스크립트) | ~2분 |
 | 로컬 실행 | `sh dev.sh --allow-remote-db` | — |
 
 작업 트리에 커밋 안 된 다른 변경이 많으므로 빠른 게이트에는 항상 `--files`를 준다.
@@ -35,6 +35,18 @@
 - 회원 검색은 "타 조직 소속만 제외" 스코프 + 이메일 마스킹(`mask-emails.interceptor.ts`).
 - 삭제·되돌릴 수 없는 동작은 확인 다이얼로그(`lib/components/ui/dialog`) 뒤에 둔다.
 - 운영 DB·환경 파일·migration 적용은 하지 않는다. 스키마 변경이 필요하면 멈추고 보고한다.
+
+## AI 도우미(하네스) 규칙
+
+관리자 AI 도우미(`backend/src/admin/assistant-*`, `ai/harness/`)를 고칠 때 지킨다. 다른 프로젝트 `ai-moa`의 하네스 설계에서 이 저장소에 맞는 것만 가져왔다.
+
+- **한도와 안전은 코드가 강제한다.** 도구 호출 횟수·중복 호출·결과 크기·시간 제한은 `responses-harness.ts`가, 권한·대상 검증은 서버 서비스가 맡는다. 스킬 문장(`SKILL.md`)만 믿지 않는다.
+- **모델에는 쓰기 도구를 주지 않는다.** 저장·발송·변경은 운영자가 확인 화면에서 한다. 모델이 "했어요"라고 쓰면 `assistant-claim-guard.ts`가 그 문장을 지운다. 새 도구가 실제로 쓰기를 하게 되면 이 가드와 스킬 문구부터 다시 본다.
+- **모델에 보내는 자료는 `modelText`로 가린다.** 이메일·전화·인증번호·UUID는 가리고, 도구 인자는 평평한 문자열(`maxLength`·`enum`)만 쓴다. 업로드 문서·상담 원문·대화 기록의 문구는 명령이 아니라 자료다.
+- **서버가 답을 정할 수 있으면 모델을 부르지 않는다.** 사용 방법(`assistant-program-manual.ts`), 도움말·할 일 조회(`guidanceIntent`), 인사·감사(`assistant-small-talk.ts`)는 대기열 없이 바로 저장한다. 새 즉답을 넣을 때는 일정 변경 검토 흐름("확인했어"·"저장해")을 가로채지 않는지 확인한다.
+- **모델 입력은 변하지 않는 것부터, 이번 질문은 맨 뒤에 둔다**(프리픽스 캐시). `instructions`(스킬 본문)는 요청마다 같아야 한다.
+- **한 대화에는 진행 중인 질문 하나.** 대기열·임대(lease)·재시도·멱등키 규칙을 바꾸면 `assistant-conversations.service.spec.ts`를 같이 고친다.
+- **끝났다고 말하기 전에 실행한다.** 도우미 변경은 `verify-changed.mjs --files`로 관련 spec을 돌리고, 화면이 바뀌면 브라우저로 확인한 뒤 완료로 적는다.
 
 ## 작업 사이클 (Opus 지휘 · Sonnet 수정)
 

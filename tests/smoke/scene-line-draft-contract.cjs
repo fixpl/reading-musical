@@ -13,13 +13,13 @@ const dirty = source.statements.find(node => ts.isVariableStatement(node) && nod
 const hasSpeaker = source.statements.find(node => ts.isVariableStatement(node) && node.declarationList.declarations.some(declaration => declaration.name.getText(source) === 'hasSpeaker'));
 assert.ok(load && dirty);
 const compiled = ts.transpileModule(`
-  let lines = initialLines, drafts = initialDrafts, roles = [], loading = false;
+  let lines = initialLines, drafts = initialDrafts, roles = [], loading = false, loadError = '';
   let pid = 'show', scriptId = 'script', sceneId = 'scene';
   let loadVersion = 0, conflicts = {}, newText = '', deleteOpen = false, deleteTarget = null;
   ${hasSpeaker.getText(source)}
   ${dirty.getText(source)}
   ${load.getText(source)}
-  return { load, switchScene: value => { sceneId = value; }, markConflict: id => { conflicts[id] = true; }, state: () => ({ lines, drafts, loading, conflicts }) };
+  return { load, switchScene: value => { sceneId = value; }, markConflict: id => { conflicts[id] = true; }, state: () => ({ lines, drafts, loading, conflicts, loadError }) };
 `, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
 const create = new Function('apiRequest', 'initialLines', 'initialDrafts', 'toast', compiled);
 const line = (id, text, updatedAt = 'old-version') => ({ id, type: 'DIALOGUE', text, order: 1, updatedAt, character: null });
@@ -96,7 +96,10 @@ test('a failed reload keeps the existing draft and clears the loading state', as
   await editor.load(true);
   assert.equal(editor.state().drafts.a.text, '초안');
   assert.equal(editor.state().loading, false);
-  assert.equal(errors, 1);
+  // 불러오기 실패는 토스트 대신 화면의 오류 패널(loadError)로 한 번 알리고, 거짓 빈 상태를 만들지 않는다.
+  assert.equal(editor.state().loadError, 'offline');
+  assert.equal(editor.state().lines.length, 1);
+  assert.equal(errors, 0);
 });
 
 // 실제 workspace의 이동 가드와 unsaved 식을 실행한다. 대사 편집 초안도 포함되어야 한다.
