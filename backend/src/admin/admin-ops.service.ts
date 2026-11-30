@@ -1,19 +1,21 @@
 import { Injectable } from "@nestjs/common";
-import OpenAI from "openai";
 import { readLlmSettings } from "../ai/ai-contract";
+import { llmConnectionIssue, probeLlmConnection } from "../ai/llm-request";
+import { LlmConfigService } from "../ai/llm-config.service";
 import { R2Storage, readR2Settings } from "../assets/r2-storage";
+import { mailReadiness } from "../mail/mail-dispatch-policy";
 import { PrismaService } from "../prisma/prisma.service";
 
 export type ReadinessStep = { key: string; label: string; done: boolean; detail: string };
 
 /** 발송 설정의 준비 여부. 실제 worker 실행·수신 성공은 별도로 확인한다. */
 export function mailConfiguration(env: Record<string, string | undefined>) {
-  const transport = (env.MAIL_TRANSPORT ?? "smtp").trim().toLowerCase();
+  const { ready, transport, reason } = mailReadiness({ get: <T = string>(key: string) => env[key] as T | undefined });
   const from = (transport === "resend" ? env.RESEND_FROM_EMAIL : env.MAIL_FROM)?.trim() || null;
   const host = env.MAIL_HOST?.trim();
-  const real = transport === "resend" ? Boolean(env.RESEND_API_KEY?.trim() && from)
-    : transport === "smtp" && Boolean(host && !/^(localhost|127\.0\.0\.1|::1)$/.test(host));
-  return { transport, from, real };
+  const real = ready && (transport === "resend" ||
+    transport === "smtp" && Boolean(host && !/^(localhost|127\.0\.0\.1|::1)$/.test(host)));
+  return { transport, from, real, ...(reason ? { reason } : {}) };
 }
 
 /**
@@ -22,35 +24,44 @@ export function mailConfiguration(env: Record<string, string | undefined>) {
  */
 @Injectable()
 export class AdminOpsService {
-  private healthCache: { at: number; value: unknown } | null = null;
+  private healthCache: { at: number; value: unknown; aiRevision: string | null } | null = null;
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly llmConfig?: LlmConfigService) {}
 
-  async overview() {
+  async overview(productionId?: string) {
     const productions = await this.prisma.production.findMany({
-      where: { deletedAt: null },
+      where: { deletedAt: null, ...(productionId ? { id: productionId } : {}) },
       orderBy: { createdAt: "desc" },
-      select: { id: true, title: true, currentPhase: true, visibility: true, startDate: true, venue: true, backgroundAssetId: true }
+      select: { id: true, title: true, currentPhase: true, visibility: true, startDate: true, venue: true, backgroundAssetId: true, archived: true }
     });
     const ids = productions.map((production) => production.id);
     const now = new Date();
-    const [members, scripts, sections, cues, events, activity] = await Promise.all([
+    const [members, scripts, sections, cues, events, activity, roles] = await Promise.all([
       this.prisma.membership.groupBy({ by: ["productionId"], where: { productionId: { in: ids } }, _count: { _all: true } }),
       this.prisma.script.groupBy({ by: ["productionId"], where: { productionId: { in: ids }, deletedAt: null }, _count: { _all: true } }),
       this.prisma.performanceSection.findMany({
         where: { productionId: { in: ids }, deletedAt: null },
-        select: { id: true, parentId: true, productionId: true, backgroundMode: true,
+        select: { id: true, parentId: true, productionId: true, backgroundMode: true, sourceSceneId: true, scriptText: true, lyrics: true,
           media: { where: { slot: "BACKGROUND" }, select: { asset: { select: { kind: true } } } } }
       }),
       this.prisma.trackCue.groupBy({ by: ["productionId"], where: { productionId: { in: ids }, deletedAt: null }, _count: { _all: true } }),
       this.prisma.scheduleEvent.groupBy({ by: ["productionId"], where: { productionId: { in: ids }, startAt: { gte: now } }, _min: { startAt: true }, _count: { _all: true } }),
-      this.prisma.activityLog.groupBy({ by: ["productionId"], where: { productionId: { in: ids } }, _max: { createdAt: true } })
+      this.prisma.activityLog.groupBy({ by: ["productionId"], where: { productionId: { in: ids } }, _max: { createdAt: true } }),
+      this.prisma.role.findMany({
+        where: { productionId: { in: ids } },
+        select: { productionId: true, _count: { select: { assignments: { where: { membership: { user: { status: "ACTIVE" } } } } } } }
+      })
     ]);
     const count = <T extends { productionId: string | null; _count: { _all: number } }>(rows: T[]) => new Map(rows.map((row) => [row.productionId, row._count._all]));
     const memberCount = count(members), scriptCount = count(scripts), cueCount = count(cues);
     const parents = new Set(sections.flatMap(section => section.parentId ? [section.parentId] : []));
     const leaves = sections.filter(section => !parents.has(section.id));
     const byId = new Map(sections.map(section => [section.id, section]));
+    const linkedScripts = new Set(sections.filter(section => section.sourceSceneId).map(section => section.productionId));
+    const composedScripts = new Set(sections.filter(section =>
+      section.lyrics?.trim() ||
+      section.scriptText?.split(/\r?\n/).some(line => line.trim() && !line.trimStart().startsWith("※"))
+    ).map(section => section.productionId));
     const nextEvent = new Map(events.map((row) => [row.productionId, row._min.startAt]));
     const lastActivity = new Map(activity.map((row) => [row.productionId, row._max.createdAt]));
 
@@ -74,6 +85,18 @@ export class AdminOpsService {
       const videoN = backgrounds.filter(background => background.connected).length;
       const cueN = cueCount.get(production.id) ?? 0;
       const next = nextEvent.get(production.id) ?? null;
+      const productionRoles = roles.filter(role => role.productionId === production.id);
+      const assignedRoles = productionRoles.filter(role => role._count.assignments > 0).length;
+      const scriptPreparation = {
+        hasRegisteredScript: scriptN > 0,
+        hasMaterial: composedScripts.has(production.id),
+        hasLinkedScene: linkedScripts.has(production.id)
+      };
+      // 자료 다섯 항목의 기존 계약을 보존하고, 실제 배역별 배정 여부를 별도로 제공한다.
+      const casting = {
+        done: productionRoles.length > 0 && assignedRoles === productionRoles.length,
+        detail: productionRoles.length ? `${assignedRoles}/${productionRoles.length}개 배역 배정` : "배역 없음"
+      };
       const steps: ReadinessStep[] = [
         { key: "members", label: "참여자", done: memberN >= 2, detail: memberN ? `${memberN}명` : "아직 없음" },
         { key: "script", label: "대본·구성", done: sceneN > 0, detail: sceneN ? `장면 ${sceneN}개` : scriptN ? "구성 전" : "대본 없음" },
@@ -90,6 +113,8 @@ export class AdminOpsService {
       return {
         ...production,
         steps,
+        casting,
+        scriptPreparation,
         progress: Math.round((steps.filter((step) => step.done).length / steps.length) * 100),
         attention,
         nextEventAt: next,
@@ -101,7 +126,9 @@ export class AdminOpsService {
 
   /** 서버가 쓰는 외부 서비스가 지금 정상인지 점검한다(느린 점검이 있어 1분 동안 결과를 재사용). */
   async health(force = false) {
-    if (!force && this.healthCache && Date.now() - this.healthCache.at < 60_000) return this.healthCache.value;
+    const aiRevision = this.llmConfig ? await this.llmConfig.revision().catch(() => undefined) : null;
+    if (!force && aiRevision !== undefined && this.healthCache?.aiRevision === aiRevision &&
+        Date.now() - this.healthCache.at < 60_000) return this.healthCache.value;
     const [db, ai, storage] = await Promise.all([this.checkDb(), this.checkAi(), this.checkStorage()]);
     const value = {
       checkedAt: new Date().toISOString(),
@@ -110,7 +137,7 @@ export class AdminOpsService {
       mail: mailConfiguration(process.env),
       swagger: process.env.SWAGGER_ENABLED === "true" || process.env.NODE_ENV !== "production"
     };
-    this.healthCache = { at: Date.now(), value };
+    if (aiRevision !== undefined) this.healthCache = { at: Date.now(), value, aiRevision };
     return value;
   }
 
@@ -126,16 +153,16 @@ export class AdminOpsService {
 
   private async checkAi() {
     let settings: ReturnType<typeof readLlmSettings>;
-    try { settings = readLlmSettings(process.env); }
-    catch { return { ok: false, configured: false, model: null as string | null, host: null as string | null, latencyMs: null as number | null, error: "AI 설정이 없습니다(LLM_ 환경변수)." }; }
+    try { settings = this.llmConfig ? await this.llmConfig.resolve() : readLlmSettings(process.env); }
+    catch { return { ok: false, configured: false, model: null as string | null, host: null as string | null, latencyMs: null as number | null, error: "AI 연결 설정을 확인해 주세요." }; }
     const host = new URL(settings.baseURL).hostname;
     const started = Date.now();
     try {
-      const client = new OpenAI({ apiKey: settings.apiKey, baseURL: settings.baseURL, timeout: 25_000, maxRetries: 0 });
-      await client.chat.completions.create({ ...settings.extra, model: settings.model, messages: [{ role: "user", content: "ok" }], max_tokens: 1, stream: false });
+      await probeLlmConnection(settings);
       return { ok: true, configured: true, model: settings.model, host, latencyMs: Date.now() - started, error: null as string | null };
-    } catch {
-      return { ok: false, configured: true, model: settings.model, host, latencyMs: null, error: "모델이 25초 안에 응답하지 않았습니다. 모델을 바꾸거나 잠시 후 다시 확인하세요." };
+    } catch (error) {
+      const reason = llmConnectionIssue(error);
+      return { ok: false, configured: true, model: settings.model, host, latencyMs: null, error: reason ?? "모델 응답을 확인하지 못했습니다. 잠시 후 다시 확인하세요." };
     }
   }
 

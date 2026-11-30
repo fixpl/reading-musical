@@ -103,6 +103,8 @@ export function validateEnvironment(config: EnvConfig) {
   next.UPLOAD_URL_TTL = normalizeInteger(config.UPLOAD_URL_TTL || "3600", "UPLOAD_URL_TTL", 60, 86400);
   if (next.ASSET_STORAGE === "r2") {
     const r2 = readR2Settings(config); // 빠진 값이 있으면 어떤 변수인지 알려 주며 실패한다.
+    next.R2_PROJECT_NAME = r2!.projectName;
+    next.R2_LEGACY_PROJECT_NAMES = r2!.legacyProjectNames?.join(",") ?? "";
     // 붙여 넣다 생기는 흔한 실수를 시작할 때 바로 알린다(예시 값 "...", 변수 이름이 값에 섞임 등).
     if (!/^[0-9a-f]{32}$/i.test(r2!.accountId)) throw new Error("R2_ACCOUNT_ID must be the 32-character Cloudflare account id.");
     if (!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(r2!.bucket)) throw new Error("R2_BUCKET must be a bucket name (3-63 chars: lowercase letters, numbers, hyphens).");

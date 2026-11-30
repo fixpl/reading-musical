@@ -13,6 +13,9 @@
     "mail:worker:prod": "node dist/src/mail/mail.worker.js",
     "support:purge": "npm run build && node dist/src/site/support-retention.worker.js",
     "support:purge:prod": "node dist/src/site/support-retention.worker.js",
+    "inquiry:purge:prod": "node dist/src/inquiries/inquiry-retention.worker.js",
+    "registration:purge": "npm run build && node dist/src/auth/registration-email-retention.worker.js",
+    "registration:purge:prod": "node dist/src/auth/registration-email-retention.worker.js",
     "attendance:reminders": "npm run build && node dist/src/schedule/attendance-reminder.worker.js",
     "attendance:reminders:prod": "node dist/src/schedule/attendance-reminder.worker.js",
     "site:status": "node scripts/site-setup.cjs",
@@ -24,7 +27,9 @@
     "prisma:status": "prisma migrate status",
     "prisma:migrate": "prisma migrate dev",
     "prisma:seed": "tsx prisma/seed.ts",
-    "test": "jest --passWithNoTests"
+    "test": "jest --passWithNoTests",
+    "assistant:worker": "npm run build && node dist/src/admin/assistant-conversations.worker.js",
+    "assistant:worker:prod": "node dist/src/admin/assistant-conversations.worker.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1147.0",

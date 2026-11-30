@@ -1,4 +1,5 @@
 export const CHANGE_NOTIFICATION_TYPES = [
+  "RECRUITMENT_APPLICATION_UPDATED",
   "production.member_removed",
   "production.published",
   "schedule.event_created",

@@ -18,6 +18,7 @@ import type { StringValue } from "ms";
 import { MailService } from "../mail/mail.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { ChangePasswordDto, ForgotPasswordDto, LoginDto, RefreshDto, RegisterDto, ResetPasswordDto } from "./dto";
+import { RegistrationEmailService } from "./registration-email.service";
 
 type PasswordResetPayload = {
   sub: string;
@@ -47,7 +48,8 @@ export class AuthService {
     private readonly jwtService: JwtService,
     private readonly config: ConfigService,
     private readonly mail: MailService,
-    private readonly site: SiteService
+    private readonly site: SiteService,
+    private readonly registrationEmail: RegistrationEmailService
   ) {}
 
   async register(dto: RegisterDto) {
@@ -60,6 +62,7 @@ export class AuthService {
     let user;
     try {
       user = await this.prisma.$transaction(async (tx) => {
+        await this.registrationEmail.consumeProof(tx, email, dto.emailVerificationToken);
         const consent = await this.site.registrationConsents(dto.agreements, dto.phone, tx);
         const created = await tx.user.create({
           data: { email, passwordHash, name: dto.name.trim(), phone: dto.phone?.trim() || null, profileType: dto.profileType, profileComplete: Boolean(dto.phone?.trim()), platformRole: PlatformRole.MEMBER,
@@ -417,13 +420,21 @@ export class AuthService {
   }
 
   attachRefreshCookie(response: Response, refreshToken: string) {
-    response.cookie(this.refreshCookieName(), refreshToken, this.refreshCookieOptions());
-    response.cookie(this.csrfCookieName(), this.csrfTokenFor(refreshToken), this.csrfCookieOptions());
+    response.cookie(this.refreshCookieName(), refreshToken, this.refreshCookieOptions(true));
+    response.cookie(this.csrfCookieName(), this.csrfTokenFor(refreshToken), this.refreshCookieOptions(false));
+    this.clearLegacyRefreshCookies(response);
   }
 
   clearRefreshCookie(response: Response) {
-    response.clearCookie(this.refreshCookieName(), this.refreshCookieClearOptions());
-    response.clearCookie(this.csrfCookieName(), this.csrfCookieClearOptions());
+    response.clearCookie(this.refreshCookieName(), this.refreshCookieOptions(true));
+    response.clearCookie(this.csrfCookieName(), this.refreshCookieOptions(false));
+    this.clearLegacyRefreshCookies(response);
+  }
+
+  private clearLegacyRefreshCookies(response: Response) {
+    const path = `${this.refreshCookiePath()}/refresh`;
+    response.clearCookie(this.refreshCookieName(), this.refreshCookieOptions(true, path));
+    response.clearCookie(this.csrfCookieName(), this.refreshCookieOptions(false, path));
   }
 
   // 재설정 링크 노출은 명시적 로컬 개발 플래그로만 — NODE_ENV 미설정 배포에서 토큰이 새는 사고 방지.
@@ -437,14 +448,21 @@ export class AuthService {
 
   assertCookieRefreshCsrf(cookieHeader: string | undefined, csrfHeader: string | string[] | undefined, refreshToken: string) {
     const headerToken = Array.isArray(csrfHeader) ? csrfHeader[0] : csrfHeader;
+    const cookieToken = this.readCookieRefreshCsrf(cookieHeader, refreshToken);
+    if (!headerToken || !this.safeEqual(headerToken, cookieToken)) throw this.invalidRefreshCsrf();
+  }
+
+  readCookieRefreshCsrf(cookieHeader: string | undefined, refreshToken: string) {
     const cookieToken = this.readCookie(cookieHeader, this.csrfCookieName());
-    const expectedToken = this.csrfTokenFor(refreshToken);
-    if (!headerToken || !cookieToken || !this.safeEqual(headerToken, cookieToken) || !this.safeEqual(headerToken, expectedToken)) {
-      throw new ForbiddenException({
-        code: "CSRF_INVALID",
-        message: "요청 보안 토큰이 유효하지 않아요"
-      });
-    }
+    if (!cookieToken || !this.safeEqual(cookieToken, this.csrfTokenFor(refreshToken))) throw this.invalidRefreshCsrf();
+    return cookieToken;
+  }
+
+  private invalidRefreshCsrf() {
+    return new ForbiddenException({
+      code: "CSRF_INVALID",
+      message: "요청 보안 토큰이 유효하지 않아요"
+    });
   }
 
   private async recordFailedLogin(userId: string, currentFailedLoginCount: number) {
@@ -503,56 +521,13 @@ export class AuthService {
     return "reading_musical_csrf";
   }
 
-  private refreshCookieOptions(): CookieOptions {
+  private refreshCookieOptions(httpOnly: boolean, path = this.refreshCookiePath()): CookieOptions {
     const options: CookieOptions = {
-      httpOnly: true,
+      httpOnly,
       secure: this.refreshCookieSecure(),
       sameSite: this.refreshCookieSameSite(),
-      path: this.refreshCookiePath(),
+      path,
       maxAge: this.durationToMs(this.refreshTokenExpiresIn())
-    };
-    const domain = this.cookieDomain();
-    if (domain) {
-      options.domain = domain;
-    }
-    return options;
-  }
-
-  private csrfCookieOptions(): CookieOptions {
-    const options: CookieOptions = {
-      httpOnly: false,
-      secure: this.refreshCookieSecure(),
-      sameSite: this.refreshCookieSameSite(),
-      path: this.refreshCookiePath(),
-      maxAge: this.durationToMs(this.refreshTokenExpiresIn())
-    };
-    const domain = this.cookieDomain();
-    if (domain) {
-      options.domain = domain;
-    }
-    return options;
-  }
-
-  private refreshCookieClearOptions(): CookieOptions {
-    const options: CookieOptions = {
-      httpOnly: true,
-      secure: this.refreshCookieSecure(),
-      sameSite: this.refreshCookieSameSite(),
-      path: this.refreshCookiePath()
-    };
-    const domain = this.cookieDomain();
-    if (domain) {
-      options.domain = domain;
-    }
-    return options;
-  }
-
-  private csrfCookieClearOptions(): CookieOptions {
-    const options: CookieOptions = {
-      httpOnly: false,
-      secure: this.refreshCookieSecure(),
-      sameSite: this.refreshCookieSameSite(),
-      path: this.refreshCookiePath()
     };
     const domain = this.cookieDomain();
     if (domain) {
@@ -562,8 +537,8 @@ export class AuthService {
   }
 
   private refreshCookiePath() {
-    const apiPrefix = (this.config.get<string>("API_PREFIX") || "/api/v1").replace(/^\/?/, "/").replace(/\/+$/, "");
-    return `${apiPrefix}/auth/refresh`;
+    const apiPrefix = (this.config.get<string>("API_PREFIX") || "/api/v1").replace(/^\/+|\/+$/g, "");
+    return `/${apiPrefix}/auth`;
   }
 
   private refreshCookieSecure() {

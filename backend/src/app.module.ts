@@ -1,6 +1,9 @@
 import { Module } from "@nestjs/common";
 import { APP_FILTER } from "@nestjs/core";
 import { SiteModule } from "./site/site.module";
+import { StoriesModule } from "./stories/stories.module";
+import { ShowcaseModule } from "./showcase/showcase.module";
+import { RecruitmentModule } from "./recruitment/recruitment.module";
 import { ConfigModule } from "@nestjs/config";
 import { AdminModule } from "./admin/admin.module";
 import { AuthModule } from "./auth/auth.module";
@@ -33,6 +36,9 @@ import { validateEnvironment } from "./config/env.validation";
     PrismaModule,
     HealthModule,
     SiteModule,
+    ShowcaseModule,
+    StoriesModule,
+    RecruitmentModule,
     AdminModule,
     AuthModule,
     AssetsModule,

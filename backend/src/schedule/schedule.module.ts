@@ -10,6 +10,7 @@ import { ScheduleService } from "./schedule.service";
 @Module({
   imports: [PrismaModule, JwtModule.register({}), MailModule, NotificationsModule],
   controllers: [ProductionScheduleController, MyScheduleController],
-  providers: [ScheduleService, RolesGuard]
+  providers: [ScheduleService, RolesGuard],
+  exports: [ScheduleService]
 })
 export class ScheduleModule {}

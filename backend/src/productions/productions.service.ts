@@ -1,15 +1,12 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import {
-  AnchorStatus,
   AssetKind,
-  ChecklistStatus,
   Phase,
   PlatformRole,
   ProfileType,
   Prisma,
   ProductionRole,
-  RunSheetStatus,
   StaffDiscipline,
   Visibility
 } from "@prisma/client";
@@ -17,6 +14,7 @@ import { randomBytes } from "node:crypto";
 import { PrismaService } from "../prisma/prisma.service";
 import type { RequestUser } from "../common/types/request-user";
 import { isProductionAdmin } from "../common/access/is-production-admin";
+import { cancelProductionRecruitments } from "../recruitment/recruitment-lifecycle";
 import { MailService } from "../mail/mail.service";
 import { NotificationsGateway } from "../notifications/notifications.gateway";
 import { NotificationsService } from "../notifications/notifications.service";
@@ -29,6 +27,7 @@ import {
   PositionRequirementDto,
   PutStaffAssignmentsDto,
   ReplacePositionRequirementsDto,
+  RestoreProductionDto,
   SearchProductionQueryDto,
   SetBackgroundVideoDto,
   UpdateMemberDto,
@@ -36,6 +35,11 @@ import {
   UpdateProductionDto
 } from "./dto";
 import { checklistPhaseCreateDataFromTemplates } from "../checklist/checklist-template-seed";
+import { buildProductionReadiness } from "./production-readiness";
+import { productionCapabilities } from "./production-capabilities";
+import { projectProfileDetails } from "./profile-projector";
+
+const PRODUCTION_TITLE_TAKEN_MESSAGE = "같은 이름을 사용 중인 공연이 있어요. 다른 이름을 입력해 주세요.";
 
 type ProductionSearchResultType =
   | "SCRIPT_BLOCK"
@@ -60,18 +64,6 @@ type ProductionSearchGroup = {
   label: string;
   count: number;
   items: ProductionSearchResult[];
-};
-
-type ReadinessCheck = {
-  key: string;
-  label: string;
-  ready: boolean;
-  detail: string;
-  href: string;
-  readyCount?: number;
-  totalCount?: number;
-  blockingCount?: number;
-  warningCount?: number;
 };
 
 const PEOPLE_MANAGER_ROLES: readonly ProductionRole[] = [
@@ -106,14 +98,31 @@ export class ProductionsService {
       });
     }
 
-    // 조직 운영자는 소속 조직의 공연을 모두 본다(멤버로 지정돼 있지 않아도).
+    // 소속 조직 운영과 다른 조직에서의 공연 참여를 함께 보여 주되 권한은 공연별로 계산한다.
     if (user.platformRole === "ORG_ADMIN") {
       const caller = await this.prisma.user.findUnique({ where: { id: user.id }, select: { organizationId: true } });
       if (caller?.organizationId) {
-        return this.prisma.production.findMany({
-          where: { archived: false, deletedAt: null, organizationId: caller.organizationId },
-          orderBy: { createdAt: "desc" },
-          include: this.productionListInclude()
+        const [productions, memberships] = await Promise.all([
+          this.prisma.production.findMany({
+            where: { archived: false, deletedAt: null, OR: [
+              { organizationId: caller.organizationId },
+              { memberships: { some: { userId: user.id } } }
+            ] },
+            orderBy: { createdAt: "desc" },
+            include: this.productionListInclude()
+          }),
+          this.prisma.membership.findMany({ where: { userId: user.id }, include: { roles: true } })
+        ]);
+        return productions.map((production) => {
+          const membership = memberships.find((item) => item.productionId === production.id);
+          return {
+            ...production,
+            canManageProduction: production.organizationId === caller.organizationId ||
+              Boolean(membership?.roles.some((role) => PEOPLE_MANAGER_ROLES.includes(role.role))),
+            ...(membership ? { myMembership: {
+              id: membership.id, primaryRole: membership.primaryRole, roles: membership.roles.map((role) => role.role)
+            } } : {})
+          };
         });
       }
     }
@@ -134,6 +143,7 @@ export class ProductionsService {
       .filter((membership) => !membership.production.archived && !membership.production.deletedAt)
       .map((membership) => ({
         ...membership.production,
+        canManageProduction: membership.roles.some((role) => PEOPLE_MANAGER_ROLES.includes(role.role)),
         myMembership: {
           id: membership.id,
           primaryRole: membership.primaryRole,
@@ -151,11 +161,7 @@ export class ProductionsService {
       throw new BadRequestException("새 공연은 먼저 DRAFT로 생성한 뒤 공개 준비 점검을 통과해야 해요");
     }
 
-    const titleExists = await this.prisma.production.findFirst({
-      where: { organizationId, title },
-      select: { id: true }
-    });
-    if (titleExists) {
+    if (await this.findActiveTitle(organizationId, title)) {
       throw this.titleTakenException();
     }
 
@@ -223,6 +229,37 @@ export class ProductionsService {
       throw new NotFoundException("찾을 수 없어요");
     }
     return production;
+  }
+
+  async getCapabilities(productionId: string, user: RequestUser) {
+    const [production, caller, membership] = await Promise.all([
+      this.prisma.production.findFirst({
+        where: { id: productionId, deletedAt: null },
+        select: { organizationId: true, archived: true }
+      }),
+      this.prisma.user.findUnique({
+        where: { id: user.id },
+        select: { status: true, platformRole: true, organizationId: true }
+      }),
+      this.prisma.membership.findUnique({
+        where: { userId_productionId: { userId: user.id, productionId } },
+        select: { roles: { select: { role: true } } }
+      })
+    ]);
+    if (!production || !caller || caller.status !== "ACTIVE") {
+      throw new NotFoundException("공연을 찾을 수 없어요");
+    }
+    const capabilities = productionCapabilities({
+      platformRole: caller.platformRole,
+      organizationId: caller.organizationId,
+      productionOrganizationId: production.organizationId,
+      archived: production.archived,
+      roles: membership?.roles.map((role) => role.role) ?? []
+    });
+    if (!membership && !capabilities.canEditProduction) {
+      throw new NotFoundException("공연을 찾을 수 없어요");
+    }
+    return capabilities;
   }
 
   async listPositionRequirements(productionId: string, user: RequestUser) {
@@ -351,158 +388,7 @@ export class ProductionsService {
       throw new NotFoundException("찾을 수 없어요");
     }
 
-    const staffMemberships = production.memberships.filter((membership) => membership.roles.some((role) => role.role === "STAFF"));
-    const staffWithoutDiscipline = staffMemberships.filter((membership) => membership.staffAssignments.length === 0).length;
-    const scriptSummaries = production.scripts.map((script) => ({
-      hasVersion: script.versions.length > 0,
-      blockCount: script.acts.reduce(
-        (actTotal, act) => actTotal + act.scenes.reduce((sceneTotal, scene) => sceneTotal + scene.blocks.length, 0),
-        0
-      )
-    }));
-    const confirmedScripts = scriptSummaries.filter((script) => script.hasVersion && script.blockCount > 0).length;
-    const scriptBlockCount = scriptSummaries.reduce((total, script) => total + script.blockCount, 0);
-    const scriptsWithVersion = scriptSummaries.filter((script) => script.hasVersion).length;
-    const scriptsWithBlocks = scriptSummaries.filter((script) => script.blockCount > 0).length;
-    const brokenCues = production.musicCues.filter((cue) => cue.anchorStatus !== AnchorStatus.OK).length;
-    const attendances = production.events.flatMap((event) => event.attendances);
-    const pendingAttendances = attendances.filter((attendance) => attendance.status === "INVITED").length;
-    const checklistItems = production.checklistPhases.flatMap((phase) => phase.items);
-    const doneChecklist = checklistItems.filter((item) => item.status === ChecklistStatus.DONE).length;
-    const blockedChecklist = checklistItems.filter((item) => item.status === ChecklistStatus.BLOCKED).length;
-    const waitingApprovalChecklist = checklistItems.filter((item) => item.status === ChecklistStatus.WAITING_APPROVAL).length;
-    const incompleteChecklist = checklistItems.length - doneChecklist;
-    const lockedRunSheets = production.runSheets.filter(
-      (sheet) => sheet.status === RunSheetStatus.LOCKED || sheet.status === RunSheetStatus.COMPLETED
-    ).length;
-
-    const checks: ReadinessCheck[] = [
-      {
-        key: "SCRIPT_READY",
-        label: "대본 확정",
-        ready: confirmedScripts > 0,
-        detail:
-          confirmedScripts > 0
-            ? `확정 버전과 장면 블록이 있는 대본 ${confirmedScripts}개, 총 블록 ${scriptBlockCount}개`
-            : production.scripts.length === 0
-              ? "대본 에디터에서 첫 대본을 등록해 주세요."
-              : scriptsWithBlocks === 0
-                ? "장면/대사 블록을 먼저 입력하거나 파일 import를 반영해 주세요."
-                : scriptsWithVersion === 0
-                  ? "대본 버전을 생성해 공개 기준 확정본을 남겨 주세요."
-                  : "확정 버전과 장면 블록을 모두 가진 대본이 필요해요.",
-        href: "script",
-        readyCount: confirmedScripts,
-        totalCount: Math.max(production.scripts.length, 1),
-        blockingCount: confirmedScripts > 0 ? 0 : 1
-      },
-      {
-        key: "MEMBER_MATCHED",
-        label: "멤버 매칭",
-        ready: production.memberships.length > 1,
-        detail:
-          production.memberships.length > 1
-            ? `${production.memberships.length}명 연결`
-            : "기획자 외 배우·스태프·음악감독을 연결해 주세요.",
-        href: "members",
-        readyCount: production.memberships.length > 1 ? 1 : 0,
-        totalCount: 1,
-        blockingCount: production.memberships.length > 1 ? 0 : 1
-      },
-      {
-        key: "STAFF_DISCIPLINE",
-        label: "스태프 직무 지정",
-        ready: staffMemberships.length > 0 && staffWithoutDiscipline === 0,
-        detail:
-          staffMemberships.length === 0
-            ? "STAFF 역할 멤버가 필요해요."
-            : staffWithoutDiscipline > 0
-              ? `직무 미지정 STAFF ${staffWithoutDiscipline}명`
-              : "모든 STAFF에 세부 직무가 지정됐어요.",
-        href: "members",
-        readyCount: staffMemberships.length - staffWithoutDiscipline,
-        totalCount: Math.max(staffMemberships.length, 1),
-        blockingCount: staffMemberships.length === 0 ? 1 : staffWithoutDiscipline
-      },
-      {
-        key: "MUSIC_CUE_ANCHOR",
-        label: "음악 큐 anchor",
-        ready: production.musicCues.length > 0 && brokenCues === 0,
-        detail:
-          production.musicCues.length === 0
-            ? "음악 큐시트에 최소 1개 cue를 등록해 주세요."
-            : brokenCues > 0
-              ? `대본 anchor가 필요한 cue ${brokenCues}개`
-              : "모든 음악 cue가 대본에 연결됐어요.",
-        href: "music",
-        readyCount: production.musicCues.length - brokenCues,
-        totalCount: Math.max(production.musicCues.length, 1),
-        blockingCount: production.musicCues.length === 0 ? 1 : brokenCues
-      },
-      {
-        key: "SCHEDULE_ATTENDANCE",
-        label: "일정·출석",
-        ready: production.events.length > 0 && attendances.length > 0,
-        detail:
-          production.events.length === 0
-            ? "리딩 또는 리허설 일정을 만들어 주세요."
-            : attendances.length === 0
-              ? "일정 참석자를 연결해 주세요."
-              : pendingAttendances > 0
-                ? `출석 미응답 ${pendingAttendances}건이 남아 있어요. 공개는 가능하지만 확인이 필요합니다.`
-                : "일정과 참석자가 연결됐어요.",
-        href: "schedule",
-        readyCount: attendances.length - pendingAttendances,
-        totalCount: Math.max(attendances.length, 1),
-        blockingCount: production.events.length === 0 || attendances.length === 0 ? 1 : 0,
-        warningCount: pendingAttendances
-      },
-      {
-        key: "RUN_SHEET_LOCKED",
-        label: "진행표 확정",
-        ready: lockedRunSheets > 0,
-        detail: lockedRunSheets > 0
-          ? "확정된 진행표가 있어요."
-          : "일정 기반 진행표를 생성하고 확정해 주세요.",
-        href: "run-sheets",
-        readyCount: lockedRunSheets,
-        totalCount: Math.max(production.runSheets.length, 1),
-        blockingCount: lockedRunSheets > 0 ? 0 : 1
-      },
-      {
-        key: "CHECKLIST_REQUIRED",
-        label: "필수 체크리스트",
-        ready: checklistItems.length > 0 && incompleteChecklist === 0,
-        detail:
-          checklistItems.length === 0
-            ? "체크리스트 단계가 필요해요."
-            : blockedChecklist > 0
-              ? `차단 항목 ${blockedChecklist}개를 먼저 해결해 주세요.`
-              : waitingApprovalChecklist > 0
-                ? `승인 대기 항목 ${waitingApprovalChecklist}개가 남아 있어요.`
-                : incompleteChecklist > 0
-                  ? `완료되지 않은 체크리스트 ${incompleteChecklist}개가 남아 있어요.`
-                  : "필수 체크리스트가 모두 완료됐어요.",
-        href: "checklist",
-        readyCount: doneChecklist,
-        totalCount: Math.max(checklistItems.length, 1),
-        blockingCount: checklistItems.length === 0 ? 1 : incompleteChecklist,
-        warningCount: waitingApprovalChecklist
-      }
-    ];
-
-    const ready = checks.every((check) => check.ready);
-    return {
-      productionId,
-      ready,
-      summary: {
-        readyCount: checks.filter((check) => check.ready).length,
-        totalCount: checks.length,
-        blockingCount: checks.filter((check) => !check.ready).length,
-        warningCount: checks.reduce((total, check) => total + (check.warningCount ?? 0), 0)
-      },
-      checks
-    };
+    return buildProductionReadiness(productionId, production);
   }
 
   /** 공연 뒷배경 영상 지정/해제 — 타임라인 재생의 기준 시계가 되는 영상. */
@@ -542,14 +428,8 @@ export class ProductionsService {
     const data: Prisma.ProductionUpdateInput = {};
     if (dto.title !== undefined) {
       const title = this.requiredText(dto.title, "공연 제목을 입력해 주세요");
-      if (title !== production.title) {
-        const titleExists = await this.prisma.production.findFirst({
-          where: { organizationId: production.organizationId, title, id: { not: productionId } },
-          select: { id: true }
-        });
-        if (titleExists) {
-          throw this.titleTakenException();
-        }
+      if (title !== production.title && await this.findActiveTitle(production.organizationId, title, productionId)) {
+        throw this.titleTakenException();
       }
       data.title = title;
     }
@@ -630,11 +510,16 @@ export class ProductionsService {
     if (!production) {
       throw new NotFoundException("찾을 수 없어요");
     }
-    const archived = await this.prisma.production.update({
-      where: { id: productionId },
-      data: { archived: true, visibility: Visibility.DRAFT },
-      include: this.productionListInclude()
-    });
+    const archived = await this.prisma.$transaction(async (tx) => {
+      const result = await tx.production.update({
+        where: { id: productionId },
+        data: { archived: true, visibility: Visibility.DRAFT },
+        include: this.productionListInclude()
+      });
+      await this.clearShowcasePublication(tx, productionId);
+      await cancelProductionRecruitments(tx, productionId, user.id);
+      return result;
+    }, { timeout: 30000 });
     await this.logActivity({
       productionId,
       organizationId: production.organizationId,
@@ -662,11 +547,16 @@ export class ProductionsService {
     if (production.deletedAt) {
       return { id: production.id, deletedAt: production.deletedAt };
     }
-    const deleted = await this.prisma.production.update({
-      where: { id: productionId },
-      data: { deletedAt: new Date() },
-      select: { id: true, deletedAt: true }
-    });
+    const deleted = await this.prisma.$transaction(async (tx) => {
+      const result = await tx.production.update({
+        where: { id: productionId },
+        data: { deletedAt: new Date() },
+        select: { id: true, deletedAt: true }
+      });
+      await this.clearShowcasePublication(tx, productionId);
+      await cancelProductionRecruitments(tx, productionId, user.id);
+      return result;
+    }, { timeout: 30000 });
     await this.logActivity({
       productionId,
       organizationId: production.organizationId,
@@ -690,16 +580,34 @@ export class ProductionsService {
   }
 
   /** 삭제(휴지통)된 공연을 복구한다. */
-  async restore(productionId: string, user: RequestUser) {
+  async restore(productionId: string, user: RequestUser, dto: RestoreProductionDto = {}) {
     await this.getProductionAccess(productionId, user);
     const production = await this.prisma.production.findUnique({ where: { id: productionId } });
     if (!production) {
       throw new NotFoundException("찾을 수 없어요");
     }
-    const restored = await this.prisma.production.update({
-      where: { id: productionId },
-      data: { deletedAt: null },
-      include: this.productionListInclude()
+    const title = production.deletedAt && dto.title !== undefined
+      ? this.requiredText(dto.title, "복구할 공연 이름을 입력해 주세요")
+      : production.title;
+    const conflictMessage = "같은 이름을 사용 중인 공연이 있어요. 복구할 이름을 바꿔 주세요.";
+    if (production.deletedAt && await this.findActiveTitle(production.organizationId, title, productionId)) {
+      throw this.titleTakenException(conflictMessage);
+    }
+    const restored = await this.prisma.$transaction(async (tx) => {
+      const result = await tx.production.update({
+        where: { id: productionId, deletedAt: production.deletedAt },
+        data: { deletedAt: null, ...(title !== production.title ? { title } : {}) },
+        include: this.productionListInclude()
+      });
+      // 예전 삭제 데이터에 공개본이 남아 있어도 복구만으로 다시 게시하지 않는다.
+      if (production.deletedAt) await this.clearShowcasePublication(tx, productionId);
+      return result;
+    }).catch((error: unknown) => {
+      if (error instanceof Prisma.PrismaClientKnownRequestError) {
+        if (error.code === "P2002") throw this.titleTakenException(conflictMessage);
+        if (error.code === "P2025") throw new ConflictException("공연 상태가 바뀌었어요. 휴지통을 새로고침해 주세요.");
+      }
+      throw error;
     });
     await this.logActivity({
       productionId,
@@ -709,10 +617,17 @@ export class ProductionsService {
       entity: "Production",
       entityId: productionId,
       reason: "공연 복구",
-      beforeJson: { deletedAt: production.deletedAt },
-      afterJson: { deletedAt: null }
+      beforeJson: { deletedAt: production.deletedAt, title: production.title },
+      afterJson: { deletedAt: null, title: restored.title }
     });
     return restored;
+  }
+
+  private async clearShowcasePublication(tx: Prisma.TransactionClient, productionId: string) {
+    await tx.productionShowcase.updateMany({
+      where: { productionId, publishedAt: { not: null } },
+      data: { published: Prisma.DbNull, publishedAt: null, publishedById: null, revision: { increment: 1 } }
+    });
   }
 
   /** 삭제(휴지통)된 공연 목록 — 관리자 복구 화면용. */
@@ -748,11 +663,7 @@ export class ProductionsService {
     }
 
     const title = this.requiredText(dto.title, "복제할 공연 제목을 입력해 주세요");
-    const titleExists = await this.prisma.production.findFirst({
-      where: { organizationId: source.organizationId, title },
-      select: { id: true }
-    });
-    if (titleExists) {
+    if (await this.findActiveTitle(source.organizationId, title)) {
       throw this.titleTakenException();
     }
     const slug = this.optionalText(dto.slug);
@@ -815,20 +726,13 @@ export class ProductionsService {
     await this.assertCanCreateProduction(user);
     const organizationId = await this.resolveOrganizationId(query.organizationId, user);
     const title = this.requiredText(query.title, "공연 제목을 입력해 주세요");
-    const exists = await this.prisma.production.findFirst({
-      where: {
-        organizationId,
-        title,
-        ...(query.excludeProductionId ? { id: { not: query.excludeProductionId } } : {})
-      },
-      select: { id: true }
-    });
+    const exists = await this.findActiveTitle(organizationId, title, query.excludeProductionId);
     return {
       available: !exists,
       organizationId,
       title,
       reason: exists ? "TITLE_TAKEN" : null,
-      message: exists ? "같은 공연명이 있어요. 날짜·지역을 붙여 주세요" : "사용할 수 있는 공연 제목이에요"
+      message: exists ? PRODUCTION_TITLE_TAKEN_MESSAGE : "사용할 수 있는 공연 제목이에요"
     };
   }
 
@@ -862,6 +766,7 @@ export class ProductionsService {
     }
 
     const results = await this.prisma.$transaction(async (tx) => {
+      await this.lockProductionForMemberChanges(tx, productionId, user);
       const memberships = [];
       for (const userId of userIds) {
         const existing = await tx.membership.findUnique({
@@ -905,7 +810,7 @@ export class ProductionsService {
       });
 
       return memberships;
-    }, { timeout: 20000 });
+    }, { timeout: 20000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
 
     if (dto.sendNotification !== false) {
       const userById = new Map(users.map((matchedUser) => [matchedUser.id, matchedUser]));
@@ -961,8 +866,8 @@ export class ProductionsService {
   }
 
   async updateMember(productionId: string, membershipId: string, dto: UpdateMemberDto, user: RequestUser) {
-    await this.assertCanManageMembers(productionId, user);
     const updated = await this.prisma.$transaction(async (tx) => {
+      await this.lockProductionForMemberChanges(tx, productionId, user);
       const membership = await tx.membership.findUnique({
         where: { id: membershipId },
         include: {
@@ -1033,7 +938,7 @@ export class ProductionsService {
         production: membership.production,
         targetUser: membership.user
       };
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
 
     if (updated.changed) {
       const payload = {
@@ -1079,8 +984,8 @@ export class ProductionsService {
   }
 
   async removeMember(productionId: string, membershipId: string, user: RequestUser) {
-    await this.assertCanManageMembers(productionId, user);
     const removed = await this.prisma.$transaction(async (tx) => {
+      await this.lockProductionForMemberChanges(tx, productionId, user);
       const membership = await tx.membership.findUnique({
         where: { id: membershipId },
         include: {
@@ -1133,7 +1038,7 @@ export class ProductionsService {
         primaryRole: membership.primaryRole,
         roles: beforeRoles
       };
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
 
     let notificationId: string | undefined;
     let emailDeliveryId: string | undefined;
@@ -1399,6 +1304,7 @@ export class ProductionsService {
           }
         },
         attendances: {
+          where: access.canViewSensitive ? {} : { membership: { userId: user.id } },
           select: {
             status: true,
             event: { select: { id: true, title: true, type: true, startAt: true } }
@@ -1411,7 +1317,9 @@ export class ProductionsService {
 
     const people = memberships.map((membership) => {
       const roles = membership.roles.map((role) => role.role);
-      const attendanceSummary = membership.attendances.reduce<Record<string, number>>((summary, attendance) => {
+      const canReadDetails = access.canViewSensitive || membership.userId === user.id;
+      const attendances = canReadDetails ? membership.attendances : [];
+      const attendanceSummary = attendances.reduce<Record<string, number>>((summary, attendance) => {
         summary[attendance.status] = (summary[attendance.status] ?? 0) + 1;
         return summary;
       }, {});
@@ -1425,7 +1333,7 @@ export class ProductionsService {
           email: access.canViewSensitive ? membership.user.email : this.maskEmail(membership.user.email),
           phone: access.canViewSensitive ? membership.user.phone : null,
           profileType: membership.user.profileType,
-          profileDetails: membership.user.profileDetails,
+          profileDetails: projectProfileDetails(membership.user.profileDetails, canReadDetails),
           profileComplete: membership.user.profileComplete,
           status: membership.user.status,
           photoAssetId: membership.user.photoAssetId,
@@ -1438,7 +1346,7 @@ export class ProductionsService {
           role: assignment.role
         })),
         attendanceSummary,
-        recentAttendances: membership.attendances.map((attendance) => ({
+        recentAttendances: attendances.map((attendance) => ({
           status: attendance.status,
           event: attendance.event
         }))
@@ -1851,17 +1759,25 @@ export class ProductionsService {
   }
 
   // 멤버 지정·수정·삭제 권한: 운영자(SUPER_ADMIN 전역 / ORG_ADMIN 소속 조직) 또는 그 공연의 기획자.
-  private async assertCanManageMembers(productionId: string, user: RequestUser) {
-    if (await isProductionAdmin(this.prisma, user, productionId)) {
+  private async assertCanManageMembers(productionId: string, user: RequestUser, db: Prisma.TransactionClient = this.prisma) {
+    if (await isProductionAdmin(db, user, productionId)) {
       return;
     }
-    const membership = await this.prisma.membership.findFirst({
+    const membership = await db.membership.findFirst({
       where: { productionId, userId: user.id, roles: { some: { role: ProductionRole.PRODUCER } } },
       select: { id: true }
     });
     if (!membership) {
       throw new ForbiddenException("멤버를 관리할 권한이 없어요");
     }
+  }
+
+  private async lockProductionForMemberChanges(tx: Prisma.TransactionClient, productionId: string, user: RequestUser) {
+    // 서로 다른 멤버를 바꾸더라도 마지막 기획자 확인과 역할 변경은 같은 공연 행을 잠근 뒤 실행한다.
+    const rows = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM productions WHERE id = ${productionId} AND deleted_at IS NULL FOR NO KEY UPDATE`;
+    if (!rows.length) throw new NotFoundException("찾을 수 없어요");
+    await this.assertCanManageMembers(productionId, user, tx);
   }
 
   private async getProductionAccess(productionId: string, user: RequestUser) {
@@ -1888,7 +1804,7 @@ export class ProductionsService {
       })
     ]);
 
-    if (user.platformRole === PlatformRole.ORG_ADMIN && dbUser?.organizationId === production.organizationId) {
+    if (user.platformRole === PlatformRole.ORG_ADMIN && dbUser?.organizationId && dbUser.organizationId === production.organizationId) {
       return { production, viewerMembership: membership, canViewSensitive: true };
     }
 
@@ -2184,11 +2100,18 @@ export class ProductionsService {
     return text ? text : null;
   }
 
-  private titleTakenException() {
+  private findActiveTitle(organizationId: string, title: string, excludeId?: string) {
+    return this.prisma.production.findFirst({
+      where: { organizationId, title, deletedAt: null, ...(excludeId ? { id: { not: excludeId } } : {}) },
+      select: { id: true }
+    });
+  }
+
+  private titleTakenException(message = PRODUCTION_TITLE_TAKEN_MESSAGE) {
     return new ConflictException({
       code: "TITLE_TAKEN",
       field: "title",
-      message: "같은 공연명이 있어요. 날짜·지역을 붙여 주세요"
+      message
     });
   }
 

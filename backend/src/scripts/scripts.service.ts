@@ -200,7 +200,6 @@ export class ScriptsService {
 
   async getScript(productionId: string, scriptId: string, user: RequestUser) {
     await this.assertMembership(productionId, user, VIEW_ROLES);
-    const canSeeAllAnnotations = await this.hasAnyRole(productionId, user, EDIT_ROLES);
     const script = await this.prisma.script.findFirst({
       where: { id: scriptId, productionId, deletedAt: null },
       include: this.scriptDetailInclude()
@@ -208,7 +207,7 @@ export class ScriptsService {
     if (!script) {
       throw new NotFoundException("대본을 찾을 수 없어요");
     }
-    return this.filterPrivateAnnotations(script as unknown as ScriptWithAnnotations, user.id, canSeeAllAnnotations);
+    return this.filterPrivateAnnotations(script as unknown as ScriptWithAnnotations, user.id);
   }
 
   /**
@@ -751,11 +750,10 @@ export class ScriptsService {
   async listAnnotations(productionId: string, blockId: string, user: RequestUser) {
     await this.assertMembership(productionId, user, VIEW_ROLES);
     const block = await this.assertBlock(productionId, blockId);
-    const canSeeAll = await this.hasAnyRole(productionId, user, EDIT_ROLES);
     return this.prisma.annotation.findMany({
       where: {
         anchorBlockId: block.id,
-        OR: canSeeAll ? undefined : [{ isShared: true }, { authorId: user.id }]
+        OR: [{ isShared: true }, { authorId: user.id }]
       },
       orderBy: { createdAt: "asc" }
     });
@@ -1452,12 +1450,9 @@ export class ScriptsService {
 
   private filterPrivateAnnotations<T extends ScriptWithAnnotations>(
     script: T,
-    userId: string,
-    canSeeAll: boolean
+    userId: string
   ) {
-    if (canSeeAll) {
-      return script;
-    }
+    // 공연 편집 권한은 다른 작성자의 개인 주석 열람 권한을 포함하지 않는다.
     return {
       ...script,
       acts: script.acts.map((act) => ({

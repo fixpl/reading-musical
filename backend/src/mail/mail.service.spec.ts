@@ -18,12 +18,21 @@ describe("MailService worker recovery", () => {
     const result = await service.processQueuedEmails();
 
     expect(result.picked).toBe(0);
-    expect(updateMany).toHaveBeenCalledTimes(2);
+    expect(updateMany).toHaveBeenCalledTimes(3);
     const terminalRecovery = updateMany.mock.calls[0][0];
     expect(terminalRecovery.where.status).toBe(EmailDeliveryStatus.PROCESSING);
     expect(terminalRecovery.where.attempts.gte).toBe(3);
+    expect(terminalRecovery.where.templateKey).toEqual({ notIn: ["inquiry.access_code", "auth.registration_code"] });
     expect(terminalRecovery.data.status).toBe(EmailDeliveryStatus.FAILED);
-    const recovery = updateMany.mock.calls[1][0];
+    expect(terminalRecovery.data).not.toHaveProperty("bodyText");
+    const terminalCodeRecovery = updateMany.mock.calls[1][0];
+    expect(terminalCodeRecovery.where).toMatchObject({
+      status: EmailDeliveryStatus.PROCESSING, attempts: { gte: 3 },
+      templateKey: { in: ["inquiry.access_code", "auth.registration_code"] }
+    });
+    expect(terminalCodeRecovery.where.lastAttemptAt.lte).toEqual(terminalRecovery.where.lastAttemptAt.lte);
+    expect(terminalCodeRecovery.data).toMatchObject({ status: EmailDeliveryStatus.FAILED, bodyText: "인증번호 안내 발송 실패", nextAttemptAt: null });
+    const recovery = updateMany.mock.calls[2][0];
     expect(recovery.where.status).toBe(EmailDeliveryStatus.PROCESSING);
     expect(recovery.where.attempts.lt).toBe(3);
     expect(recovery.where.lastAttemptAt.lte).toBeInstanceOf(Date);

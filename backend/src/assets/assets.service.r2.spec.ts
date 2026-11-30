@@ -48,6 +48,21 @@ describe("assets on R2", () => {
     expect(prisma.asset.findUnique).toHaveBeenCalled();
   });
 
+  test("project renaming keeps legacy asset downloads on R2 while new registrations use art-bridge", async () => {
+    const { service, rows } = fixture({ R2_PROJECT_NAME: "art-bridge", R2_LEGACY_PROJECT_NAMES: "reading-musical" });
+    const oldKey = "attachment/reading-musical/cue-media/2026/uuid-old.mp4";
+    rows.push({ id: "old-r2", productionId, kind: "VIDEO", mime: "video/mp4", sizeBytes: 10, fileName: "old.mp4", storageKey: oldKey, ownerId: "admin" });
+    const signed = await service.getSignedUrl("old-r2", admin) as { url: string; downloadUrl?: string };
+    expect(new URL(signed.url).pathname).toBe(`/common/${oldKey}`);
+    expect(new URL(signed.downloadUrl!).pathname).toBe(`/common/${oldKey}`);
+    expect(service.isShowcaseImageStorageKey("attachment/reading-musical/showcase/2026/old.png")).toBe(true);
+    expect(service.isShowcaseImageStorageKey(oldKey)).toBe(false);
+    expect(service.isShowcaseImageStorageKey("attachment/other/showcase/2026/old.png")).toBe(false);
+    await expect(service.assertMockObjectAccess("old-r2", "download", {})).rejects.toMatchObject({ status: 404 });
+    const created = await service.createAsset({ purpose: "CUE_MEDIA", productionId, fileName: "new.mp4", mimeType: "video/mp4", size: 5000 } as never, admin);
+    expect(created.asset.storageKey).toMatch(/^attachment\/art-bridge\/cue-media\//);
+  });
+
   test("the local mock-object route refuses R2 files", async () => {
     const { service } = fixture();
     const created = await service.createAsset({ purpose: "CUE_MEDIA", productionId, fileName: "a.mp4", mimeType: "video/mp4", size: 5000 } as never, admin);

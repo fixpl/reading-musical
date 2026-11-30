@@ -1,4 +1,6 @@
 import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { Readable } from "node:stream";
+import { readExactBytes } from "./read-exact-bytes";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 // Cloudflare R2(S3 호환) 저장소. 브라우저가 서명된 주소로 R2에 직접 올리고 받으므로 API 서버는 파일 본문을 거치지 않는다.
@@ -9,6 +11,8 @@ export type R2Settings = {
   bucket: string;
   /** 같은 버킷을 여러 프로젝트가 쓰므로 키의 첫 구간이 프로젝트 이름이다. */
   projectName: string;
+  /** 같은 버킷·고정 경로에서 계속 읽을 이전 프로젝트. 신규 파일은 projectName에만 저장한다. */
+  legacyProjectNames?: string[];
   /** 키 맨 앞에 붙는 고정 경로(예: "attachment"). 비우면 붙지 않는다. */
   keyPrefix: string;
   endpoint?: string;
@@ -18,6 +22,17 @@ export type R2Settings = {
 export type ObjectStat = { sizeBytes: number };
 
 const clean = (value: string) => value.replace(/^\/+|\/+$/g, "");
+
+function validateProjectName(value: string, key: string): string {
+  if (!value || value === "." || value === ".." || /[\\/\s*?%\u0000-\u001f\u007f]/.test(value)) {
+    throw new Error(`${key} must contain literal project names without paths or wildcards.`);
+  }
+  return value;
+}
+
+function normalizeLegacyProjectNames(names: string[], current: string): string[] {
+  return [...new Set(names.map((name) => validateProjectName(name.trim(), "R2_LEGACY_PROJECT_NAMES")))].filter((name) => name !== current);
+}
 
 /** 변수 이름은 R2_BUCKET / R2_BUCKET_NAME, R2_ENDPOINT / R2_ENDPOINT_URL 둘 다 받는다. */
 const pick = (env: Record<string, string | undefined>, ...keys: string[]) => keys.map((key) => env[key]?.trim()).find(Boolean);
@@ -37,9 +52,12 @@ export function readR2Settings(env: Record<string, string | undefined>): R2Setti
   };
   const missing = Object.entries(values).filter(([, value]) => !value).map(([key]) => key);
   if (missing.length) throw new Error(`ASSET_STORAGE=r2 에는 ${missing.join(", ")} 설정이 필요합니다.`);
+  const currentProject = validateProjectName(clean(env.R2_PROJECT_NAME?.trim() || "reading-musical"), "R2_PROJECT_NAME");
+  const legacyProjects = env.R2_LEGACY_PROJECT_NAMES?.trim();
   return {
     accountId: values.R2_ACCOUNT_ID!, accessKeyId: values.R2_ACCESS_KEY_ID!, secretAccessKey: values.R2_SECRET_ACCESS_KEY!, bucket: values.R2_BUCKET!,
-    projectName: clean(env.R2_PROJECT_NAME?.trim() || "reading-musical"),
+    projectName: currentProject,
+    legacyProjectNames: normalizeLegacyProjectNames(legacyProjects ? legacyProjects.split(",") : [], currentProject),
     keyPrefix: clean(env.R2_KEY_PREFIX?.trim() || ""),
     endpoint: pick(env, "R2_ENDPOINT", "R2_ENDPOINT_URL"),
     region: env.R2_REGION?.trim() || "auto"
@@ -48,8 +66,11 @@ export function readR2Settings(env: Record<string, string | undefined>): R2Setti
 
 export class R2Storage {
   private readonly client: S3Client;
+  private readonly readableRoots: string[];
 
   constructor(private readonly settings: R2Settings, client?: S3Client) {
+    const currentProject = validateProjectName(settings.projectName, "R2_PROJECT_NAME");
+    this.readableRoots = [currentProject, ...normalizeLegacyProjectNames(settings.legacyProjectNames ?? [], currentProject)].map((name) => this.root(name));
     this.client = client ?? new S3Client({
       region: settings.region || "auto",
       endpoint: settings.endpoint || `https://${settings.accountId}.r2.cloudflarestorage.com`,
@@ -61,7 +82,12 @@ export class R2Storage {
 
   /** 이 저장소에 있는 키인지 — 예전 로컬 파일 키(cue-media/…)와 구분한다. */
   owns(storageKey: string): boolean {
-    return storageKey.startsWith(this.root());
+    return this.readableRoots.some((root) => storageKey.startsWith(root));
+  }
+
+  /** 고정 prefix에 같은 단어가 있어도 실제 파일 목적 폴더와 혼동하지 않는다. */
+  isInFolder(storageKey: string, folder: string): boolean {
+    return this.readableRoots.some((root) => storageKey.startsWith(`${root}${clean(folder)}/`));
   }
 
   /** {고정경로}/{프로젝트}/{폴더}/{연도}/{고유값-파일명} */
@@ -69,8 +95,8 @@ export class R2Storage {
     return `${this.root()}${clean(folder)}/${now.getUTCFullYear()}/${uniqueFileName}`;
   }
 
-  private root(): string {
-    return `${this.settings.keyPrefix ? `${this.settings.keyPrefix}/` : ""}${this.settings.projectName}/`;
+  private root(project = this.settings.projectName): string {
+    return `${this.settings.keyPrefix ? `${this.settings.keyPrefix}/` : ""}${project}/`;
   }
 
   /** 올리기용 서명 주소. 크기를 서명에 넣어 신고한 크기와 다른 본문은 R2가 거부한다. */
@@ -111,9 +137,19 @@ export class R2Storage {
   }
 
   /** 문서 가져오기처럼 서버가 본문을 읽어야 할 때만 쓴다(50MB 이하 문서). */
-  async read(key: string): Promise<Buffer | null> {
+  async read(key: string, expectedBytes?: number): Promise<Buffer | null> {
     try {
-      const object = await this.client.send(new GetObjectCommand({ Bucket: this.settings.bucket, Key: key }));
+      const object = await this.client.send(new GetObjectCommand({
+        Bucket: this.settings.bucket, Key: key,
+        // 마지막 한 바이트를 더 요청해 크기가 늘어난 객체의 앞부분만 정상 파일로 처리하지 않는다.
+        ...(expectedBytes !== undefined ? { Range: "bytes=0-" + expectedBytes } : {})
+      }));
+      if (expectedBytes !== undefined) {
+        if (!object.Body) return null;
+        // 이 클라이언트는 Node의 HTTP handler를 사용한다.
+        if (!(object.Body instanceof Readable)) throw new Error("Unexpected storage response type");
+        return await readExactBytes(object.Body, expectedBytes, object.ContentLength);
+      }
       const bytes = await object.Body?.transformToByteArray();
       return bytes ? Buffer.from(bytes) : null;
     } catch (error) {

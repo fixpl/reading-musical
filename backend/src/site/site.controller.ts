@@ -7,7 +7,7 @@ import { JwtAuthGuard } from "../common/guards/jwt-auth.guard";
 import { RateLimitGuard } from "../common/guards/rate-limit.guard";
 import { RolesGuard } from "../common/guards/roles.guard";
 import type { RequestUser } from "../common/types/request-user";
-import { CreateSupportDto, FaqCategoryDto, FaqQuestionDto, GuestSupportLookupDto, MarketingConsentDto, SaveLegalDocumentDto, SaveSiteSettingsDto, SupportListDto, UpdateSupportDto } from "./site.dto";
+import { CorrectLegalDocumentDto, CreateSupportDto, FaqCategoryDto, FaqQuestionDto, GuestSupportLookupDto, MarketingConsentDto, SaveLegalDocumentDto, SaveSiteSettingsDto, SupportListDto, UpdateSupportDto } from "./site.dto";
 import { SiteService } from "./site.service";
 import { SupportService } from "./support.service";
 
@@ -52,6 +52,7 @@ export class AdminSiteController {
   @Get("policies") policies(@Query("kind") kind: string) { return this.site.adminDocuments(kind); }
   @Get("policies/:id") document(@Param("id", ParseUUIDPipe) id: string) { return this.site.adminDocument(id); }
   @Post("policies") savePolicy(@Body() dto: SaveLegalDocumentDto, @CurrentUser() user: RequestUser) { return this.site.saveDocument(dto, user.id); }
+  @Patch("policies/:id/correction") correctPolicy(@Param("id", ParseUUIDPipe) id: string, @Body() dto: CorrectLegalDocumentDto, @CurrentUser() user: RequestUser) { return this.site.correctDocument(id, dto, user.id); }
   @Get("faq") faq() { return this.site.faqs(true); }
   @Post("faq/categories") createCategory(@Body() dto: FaqCategoryDto, @CurrentUser() user: RequestUser) { return this.site.saveCategory(dto, user.id); }
   @Patch("faq/categories/:id") saveCategory(@Param("id", ParseUUIDPipe) id: string, @Body() dto: FaqCategoryDto, @CurrentUser() user: RequestUser) { return this.site.saveCategory(dto, user.id, id); }

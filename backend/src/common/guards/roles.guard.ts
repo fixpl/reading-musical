@@ -61,11 +61,11 @@ export class RolesGuard implements CanActivate {
           this.prisma.production.findUnique({ where: { id: productionId }, select: { organizationId: true } }),
           this.prisma.user.findUnique({ where: { id: user.id }, select: { organizationId: true } })
         ]);
-        if (!caller?.organizationId || production?.organizationId !== caller.organizationId) {
-          throw new ForbiddenException("소속 조직의 공연만 관리할 수 있습니다");
-        }
+        if (caller?.organizationId && production?.organizationId === caller.organizationId) return true;
+        // 타 조직에서는 전역 운영자 등급 대신 이 공연에 배정된 역할만 검사한다.
+      } else {
+        return true;
       }
-      return true;
     }
 
     if (!productionRoles?.length) {

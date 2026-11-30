@@ -54,11 +54,11 @@ describe("performance community and time memo boundaries", () => {
     expect(prisma.boardPost.findFirst).toHaveBeenLastCalledWith({ where: { id: "post", productionId: "show", OR: [{ visibility: "TEAM" }, { visibility: "PRIVATE", authorId: "admin" }] } });
     expect(prisma.boardComment.create).not.toHaveBeenCalled();
   });
-  test("unassigned and foreign organization accounts cannot access community", async () => {
+  test("unassigned accounts cannot access community, including foreign organization administrators", async () => {
     const { service, prisma } = fixture();
     prisma.membership.findUnique.mockResolvedValue(null);
     await expect(service.list("show", {}, actor)).rejects.toMatchObject({ status: 403 });
-    prisma.membership.findUnique.mockResolvedValue({ id: "foreign-membership" });
+    // 조직에 관계없이 배정된 회원은 참여하므로 미배정 계정의 차단을 확인한다.
     prisma.user.findUnique.mockResolvedValue({ organizationId: "other-org" });
     await expect(service.list("show", {}, { ...actor, platformRole: "ORG_ADMIN" })).rejects.toMatchObject({ status: 403 });
     expect(prisma.boardPost.findMany).not.toHaveBeenCalled();

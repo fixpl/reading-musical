@@ -1,3 +1,5 @@
+import type { ClientOptions } from "openai";
+
 export const MAX_TIMELINE_MS = 86_400_000;
 export const NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1";
 export const NVIDIA_MODEL = "deepseek-ai/deepseek-v4-pro-0813";
@@ -10,6 +12,7 @@ export function readLlmSettings(env: Record<string, string | undefined>) {
     throw new Error("LLM_BASE_URL은 인증정보가 없는 HTTPS 주소여야 합니다");
   }
   const nvidia = url.hostname === "integrate.api.nvidia.com";
+  const exaone = url.hostname === "api.exaone.ai";
   if (env.NVIDIA_API_KEY?.trim() && !nvidia) {
     throw new Error("NVIDIA_API_KEY와 LLM_BASE_URL의 공급자가 다릅니다. NVIDIA 주소를 설정해 주세요");
   }
@@ -23,6 +26,8 @@ export function readLlmSettings(env: Record<string, string | undefined>) {
     return value;
   };
   const model = env.LLM_MODEL?.trim() || NVIDIA_MODEL;
+  const isOpenAiTerra = url.hostname === "api.openai.com" && model === "gpt-6.1-terra";
+  const usesCompletionTokens = url.hostname === "api.openai.com" && /^(?:gpt-[56](?:[.-]|$)|o[134](?:-|$))/.test(model);
   let extra: Record<string, unknown> = nvidia && model.startsWith("deepseek-ai/deepseek-v4")
     ? { chat_template_kwargs: { thinking: false } } : {};
   if (env.LLM_EXTRA_BODY_JSON?.trim()) {
@@ -35,16 +40,18 @@ export function readLlmSettings(env: Record<string, string | undefined>) {
     }
   }
   return {
-    apiKey, baseURL, model, extra,
+    apiKey, baseURL, model, extra, isExaone: exaone, isOpenAiTerra, usesCompletionTokens,
     temperature: number("LLM_TEMPERATURE", 1, 0, 1),
     topP: number("LLM_TOP_P", 0.95, 0.01, 1),
     maxTokens: number("LLM_MAX_TOKENS", 16_384, 256, 16_384, true),
-    seed: number("LLM_SEED", 42, 0, 2_147_483_647, true),
+    seed: exaone || isOpenAiTerra ? undefined : number("LLM_SEED", 42, 0, 2_147_483_647, true),
     timeout: number("LLM_TIMEOUT_MS", 150_000, 1_000, 300_000, true),
     maxRetries: number("LLM_MAX_RETRIES", 1, 0, 3, true),
     jsonMode: env.LLM_JSON_MODE === "true"
   };
 }
+
+export type LlmSettings = ReturnType<typeof readLlmSettings> & { fetch?: ClientOptions["fetch"] };
 
 export function milliseconds(value: unknown, duration = false): number | null {
   if (value === undefined || value === null) return null;

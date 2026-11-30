@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { categoryDraft, questionDraft, applySavedCategory, applySavedQuestion, sortFaq, validOrder } from "../../../frontend/src/lib/domain/admin-faq";
 import { ADMIN_SITE_LINKS, isAdminPath, settingsTab, settingsTabHref } from "../../../frontend/src/lib/domain/admin-navigation";
+import { actionLabel } from "../../../frontend/src/lib/domain/activity";
+import { pageNumbers } from "../../../frontend/src/lib/components/ui/pagination/page-numbers";
 import { safeLoginReturn } from "../../../frontend/src/lib/domain/login-return";
 import type { FaqCategory, FaqQuestion } from "../../../frontend/src/lib/api/site";
 
@@ -97,12 +99,11 @@ describe("admin component wiring contracts (not a browser or DB save test)", () 
     expect(saveButton).toBeGreaterThan(formStart); expect(saveButton).toBeLessThan(faq.indexOf('</form>', formStart));
     expect(faq).toContain('method: id ? "PATCH" : "POST"'); expect(faq).toContain('...(id ? { revision } : {})');
     expect(faq).toContain('categories = applySavedQuestion(categories, saved)');
-    expect(faq).toContain('conflict = Boolean('); expect(faq).toContain('!await confirmation.ask(');
+    expect(faq).toContain('conflict = Boolean('); expect(faq).toContain('confirmation.ask(');
   });
-  it("separates navigation links from real tab triggers on all site-management pages", () => {
-    for (const source of [faq, settings, read("routes/admin/support/+page.svelte")]) expect(source).toContain('<AdminSiteNav />');
-    const nav = read("lib/components/admin/AdminSiteNav.svelte");
-    expect(nav).toContain('href={item.href}'); expect(nav).toContain('aria-current='); expect(nav).not.toContain('role="tab"');
+  it("leaves site-management navigation to the sidebar and keeps real tab triggers", () => {
+    // 사이드바와 중복되는 탭 줄(AdminSiteNav)은 없앴다. 각 화면은 사이드바 링크로만 오간다.
+    for (const source of [faq, settings, read("routes/admin/support/+page.svelte")]) expect(source).not.toContain('AdminSiteNav');
     expect(settings).toContain('<Tabs.Root bind:value={() => tab, changeTab}>');
     expect(settings).toContain('<Tabs.Content value="site"'); expect(settings).toContain('<Tabs.Content value="policy"');
     expect(settings).not.toContain('<Button href="/admin/faq"');
@@ -121,12 +122,13 @@ describe("admin component wiring contracts (not a browser or DB save test)", () 
     expect(method).toContain('sequence !== policySequence'); expect(method).not.toContain('draft = {');
   });
   it("uses non-destructive close defaults and explicit labels", () => {
-    // 확인 창 본체는 ui/confirm-dialog로 옮겼고 admin/ConfirmAction은 얇은 래퍼다.
-    expect(read("lib/components/admin/ConfirmAction.svelte")).toContain('$lib/components/ui/confirm-dialog');
+    // 확인 창은 ui/confirm-dialog 하나만 쓰고 admin 전용 래퍼는 두지 않는다.
+    for (const source of [faq, settings, read("routes/admin/support/+page.svelte")]) { expect(source).toContain('$lib/components/ui/confirm-dialog'); expect(source).not.toContain('ConfirmAction'); }
     const confirm = read("lib/components/ui/confirm-dialog/confirm-dialog.svelte");
     expect(confirm).toContain('AlertDialog.Title'); expect(confirm).toContain('AlertDialog.Description');
     expect(confirm).toContain('settle(false)'); expect(confirm).toContain('resolve?.({ confirmed: false })');
     expect(confirm).toContain('<AlertDialog.Cancel'); expect(confirm).toContain('<AlertDialog.Action');
+    expect(confirm).toContain('>돌아가기</AlertDialog.Cancel>');
     expect(settings).toContain('bind:value={() => kind,');
     expect(faq).not.toContain('onOpenChange={(value) =>');
     expect(faq).toContain('Label for="faq-edit-title"'); expect(faq).toContain('Label for="faq-edit-category"');
@@ -137,5 +139,22 @@ describe("admin component wiring contracts (not a browser or DB save test)", () 
     expect(sidebar).toContain('afterNavigate(() => { sidebar.setOpenMobile(false); })');
     expect(sidebar).toContain('isAdminPath($page.url.pathname, item.url, item.exact)');
     expect(sidebar).toContain('aria-current={active ? "page" : undefined}');
+  });
+});
+
+describe("activity log action labels", () => {
+  it("translates recently added actions and hides unknown English keys", () => {
+    for (const key of ["site.policy.correct", "assistant.work.confirm", "cuesheet.import", "GUEST_READING_LINK_CREATED", "GUEST_READING_LINK_REVOKED"]) {
+      expect(actionLabel(key)).toMatch(/요$/); expect(actionLabel(key)).not.toBe(key);
+    }
+    expect(actionLabel("something.unknown")).toBe("기타 변경");
+  });
+});
+
+describe("shared pagination numbers", () => {
+  it("keeps the first, last and nearby pages and folds the gaps", () => {
+    expect(pageNumbers(1, 3)).toEqual([1, 2, 3]);
+    expect(pageNumbers(10, 20)).toEqual([1, "…", 8, 9, 10, 11, 12, "…", 20]);
+    expect(pageNumbers(1, 1)).toEqual([1]);
   });
 });

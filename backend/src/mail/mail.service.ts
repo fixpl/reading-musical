@@ -4,6 +4,7 @@ import { EmailDeliveryStatus, Prisma } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import nodemailer, { type Transporter } from "nodemailer";
 import { PrismaService } from "../prisma/prisma.service";
+import { INQUIRY_MAIL_TEMPLATES, inquiryRetentionCutoff } from "../inquiries/inquiry-retention";
 import { sendResendEmail } from "./resend-mail.transport";
 import { mailReadiness, prepareResendDispatch, retryDecision } from "./mail-dispatch-policy";
 
@@ -60,6 +61,8 @@ type QueuedEmailDelivery = Prisma.EmailDeliveryGetPayload<{
     updatedAt: true;
   };
 }>;
+
+const VERIFICATION_CODE_TEMPLATE_KEYS = ["inquiry.access_code", "auth.registration_code"];
 
 @Injectable()
 export class MailService {
@@ -248,8 +251,12 @@ export class MailService {
     const now = new Date();
     const staleBefore = new Date(now.getTime() - this.clampedNumber(this.numberConfig("MAIL_WORKER_PROCESSING_TIMEOUT_MS", 300000), 30000, 86400000));
     await this.prisma.emailDelivery.updateMany({
-      where: { status: "PROCESSING", attempts: { gte: maxAttempts }, lastAttemptAt: { lte: staleBefore } },
+      where: { status: "PROCESSING", attempts: { gte: maxAttempts }, lastAttemptAt: { lte: staleBefore }, templateKey: { notIn: VERIFICATION_CODE_TEMPLATE_KEYS } },
       data: { status: "FAILED", errorMessage: "WORKER_INTERRUPTED_REVIEW_REQUIRED", nextAttemptAt: null }
+    });
+    await this.prisma.emailDelivery.updateMany({
+      where: { status: "PROCESSING", attempts: { gte: maxAttempts }, lastAttemptAt: { lte: staleBefore }, templateKey: { in: VERIFICATION_CODE_TEMPLATE_KEYS } },
+      data: { status: "FAILED", errorMessage: "WORKER_INTERRUPTED_REVIEW_REQUIRED", nextAttemptAt: null, bodyText: "인증번호 안내 발송 실패" }
     });
     await this.prisma.emailDelivery.updateMany({
       where: { status: "PROCESSING", attempts: { lt: maxAttempts }, lastAttemptAt: { lte: staleBefore } },
@@ -281,21 +288,29 @@ export class MailService {
       const owned = { id: delivery.id, status: EmailDeliveryStatus.PROCESSING, attempts: delivery.attempts + 1, lastAttemptAt: claimedAt };
       let info: { messageId?: string };
       try {
-        if (preparationError) throw preparationError;
-        if (delivery.templateKey === "inquiry.access_code") {
-          const challengeId = this.metadataObject(metadata).challengeId;
-          const challenge = typeof challengeId === "string" ? await this.prisma.inquiryAccess.findUnique({ where: { id: challengeId }, select: { consumedAt: true, expiresAt: true } }) : null;
-          if (!challenge || challenge.consumedAt || challenge.expiresAt.getTime() <= Date.now()) {
-            await this.prisma.emailDelivery.updateMany({ where: owned, data: { status: "SKIPPED", skippedReason: "CODE_EXPIRED_OR_USED", bodyText: "인증번호 유효기간 종료", nextAttemptAt: null } });
-            result.skipped += 1; continue;
+        const inquiryId = this.metadataObject(metadata).inquiryId;
+        if (INQUIRY_MAIL_TEMPLATES.includes(delivery.templateKey) && typeof inquiryId === "string") {
+          const inquiry = await this.prisma.inquiry.findUnique({
+            where: { id: inquiryId, createdAt: { gt: inquiryRetentionCutoff() } },
+            select: { id: true }
+          });
+          if (!inquiry) {
+            await this.prisma.emailDelivery.deleteMany({ where: owned });
+            result.skipped += 1;
+            continue;
           }
         }
+        if (await this.codeDeliveryUnavailable(delivery, metadata)) {
+          await this.prisma.emailDelivery.updateMany({ where: owned, data: { status: "SKIPPED", skippedReason: "CODE_EXPIRED_OR_USED", bodyText: "인증번호 유효기간 종료", nextAttemptAt: null } });
+          result.skipped += 1; continue;
+        }
+        if (preparationError) throw preparationError;
         info = await this.sendDelivery({ ...delivery, metadata });
       } catch (error) {
         const decision = retryDecision(error, delivery.attempts + 1, maxAttempts, retryDelayMs);
         const changed = await this.prisma.emailDelivery.updateMany({ where: owned, data: {
           status: decision.terminal ? "FAILED" : "QUEUED", errorMessage: decision.errorMessage,
-          ...(delivery.templateKey === "inquiry.access_code" && decision.terminal ? { bodyText: "인증번호 안내 발송 실패" } : {}),
+          ...(VERIFICATION_CODE_TEMPLATE_KEYS.includes(delivery.templateKey) && decision.terminal ? { bodyText: "인증번호 안내 발송 실패" } : {}),
           nextAttemptAt: decision.terminal ? null : new Date(Date.now() + decision.delayMs)
         } });
         if (changed.count === 1) { if (decision.terminal) result.failed += 1; else result.retried += 1; }
@@ -306,11 +321,27 @@ export class MailService {
       // A DB write failure after acceptance is NOT a transport failure. Leave PROCESSING for guarded recovery.
       const completed = await this.prisma.emailDelivery.updateMany({ where: owned, data: {
         status: "SENT", sentAt: new Date(), providerMessageId: info.messageId || null, errorMessage: null, nextAttemptAt: null,
-        ...(delivery.templateKey === "inquiry.access_code" ? { bodyText: "인증번호 안내 발송 완료" } : {})
+        ...(VERIFICATION_CODE_TEMPLATE_KEYS.includes(delivery.templateKey) ? { bodyText: "인증번호 안내 발송 완료" } : {})
       } });
       if (completed.count === 1) result.sent += 1; else result.skipped += 1;
     }
     return result;
+  }
+
+  private async codeDeliveryUnavailable(delivery: QueuedEmailDelivery, metadata: Prisma.JsonValue | Prisma.InputJsonValue) {
+    if (!VERIFICATION_CODE_TEMPLATE_KEYS.includes(delivery.templateKey)) return false;
+    const challengeId = this.metadataObject(metadata).challengeId;
+    if (typeof challengeId !== "string" || !challengeId) return true;
+    if (delivery.templateKey === "inquiry.access_code") {
+      const challenge = await this.prisma.inquiryAccess.findUnique({ where: { id: challengeId }, select: { consumedAt: true, expiresAt: true } });
+      return !challenge || Boolean(challenge.consumedAt) || challenge.expiresAt.getTime() <= Date.now();
+    }
+    const challenge = await this.prisma.registrationEmailChallenge.findUnique({
+      where: { id: challengeId },
+      select: { email: true, expiresAt: true, attempts: true, verifiedAt: true, consumedAt: true }
+    });
+    return !challenge || Boolean(challenge.verifiedAt || challenge.consumedAt) || challenge.attempts >= 5
+      || challenge.expiresAt.getTime() <= Date.now() || challenge.email !== delivery.toEmail;
   }
 
   private async sendDelivery(delivery: Omit<QueuedEmailDelivery, "metadata"> & { metadata: Prisma.JsonValue | Prisma.InputJsonValue }) {

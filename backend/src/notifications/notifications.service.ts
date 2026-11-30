@@ -174,11 +174,13 @@ export class NotificationsService {
 
   private serialize(notification: NotificationWithProduction) {
     const payload = this.toPayload(notification.payload);
-    const presentation = this.presentation(notification.type, notification.productionId, payload);
+    const presentation = this.presentation(notification.type, notification.productionId, payload, notification.production?.title);
     return {
       id: notification.id,
       productionId: notification.productionId,
-      production: notification.production,
+      production: notification.type === "RECRUITMENT_APPLICATION_UPDATED" && notification.production
+        ? { id: notification.production.id, title: notification.production.title }
+        : notification.production,
       type: notification.type,
       title: presentation.title,
       body: presentation.body,
@@ -194,7 +196,7 @@ export class NotificationsService {
     return typeof payload === "object" && payload !== null && !Array.isArray(payload) ? payload : {};
   }
 
-  private presentation(type: string, productionId: string | null, payload: Record<string, unknown>) {
+  private presentation(type: string, productionId: string | null, payload: Record<string, unknown>, currentProductionTitle?: string) {
     const eventId = this.stringValue(payload.eventId);
     const scriptTitle = this.stringValue(payload.scriptTitle);
     const cueNumber = this.stringValue(payload.cueNumber);
@@ -205,6 +207,15 @@ export class NotificationsService {
     const roles = this.stringListValue(payload.roles);
     const beforeRoles = this.stringListValue(payload.beforeRoles);
     const productionRoot = productionId ? `/app/p/${productionId}` : "/app";
+
+    if (type === "RECRUITMENT_APPLICATION_UPDATED") {
+      const target = this.stringValue(payload.href);
+      return {
+        title: `${currentProductionTitle ? `${currentProductionTitle} · ` : ""}${titleFromPayload || "지원 상태가 바뀌었어요"}`,
+        body: this.stringValue(payload.body) || "내 지원 현황에서 안내를 확인해 주세요.",
+        href: target === productionRoot && productionId ? productionRoot : "/app/applications"
+      };
+    }
 
     if (type === "board.notice_created") {
       return {

@@ -6,12 +6,15 @@ import { InquiryAccessService } from "./inquiry-access.service";
 const SECRET = "unit-test-only-not-a-runtime-secret";
 const email = "applicant@example.invalid";
 const code = "031274";
-const grant = () => ({ id: "grant-id", inquiryId: "inquiry-id", email, codeHash: createHmac("sha256", SECRET).update(`inquiry-email-code:grant-id:${code}`).digest("hex"), consumedAt: null, attempts: 0, expiresAt: new Date(Date.now() + 600000), sessionExpiresAt: new Date(Date.now() + 1800000), inquiry: { email } });
-function setup() {
+const grant = (lookupReceiptPrivate = true) => ({ id: "grant-id", inquiryId: "inquiry-id", email, codeHash: createHmac("sha256", SECRET).update(`inquiry-email-code:grant-id:${code}`).digest("hex"), consumedAt: null, attempts: 0, expiresAt: new Date(Date.now() + 600000), sessionExpiresAt: new Date(Date.now() + 1800000), inquiry: { email, lookupReceiptPrivate, createdAt: new Date() } });
+function setup(lookupReceiptPrivate = true) {
   const db = {
-    $queryRaw: jest.fn().mockResolvedValue([]), $transaction: jest.fn(),
-    inquiry: { findFirst: jest.fn().mockResolvedValue({ id: "inquiry-id", email }), findUniqueOrThrow: jest.fn().mockResolvedValue({ id: "inquiry-id", status: "IN_REVIEW", messages: [] }), update: jest.fn() },
-    inquiryAccess: { findFirst: jest.fn().mockResolvedValue(null), count: jest.fn().mockResolvedValue(0), create: jest.fn(), updateMany: jest.fn(), findUnique: jest.fn().mockResolvedValue(grant()), update: jest.fn() },
+    $queryRaw: jest.fn().mockResolvedValue([{ id: "inquiry-id" }]), $transaction: jest.fn(),
+    inquiry: {
+      findFirst: jest.fn(async ({ where }) => where.lookupReceiptPrivate && !lookupReceiptPrivate ? null : { id: "inquiry-id", email }),
+      findUniqueOrThrow: jest.fn().mockResolvedValue({ id: "inquiry-id", status: "IN_REVIEW", messages: [] }), update: jest.fn()
+    },
+    inquiryAccess: { findFirst: jest.fn().mockResolvedValue(null), count: jest.fn().mockResolvedValue(0), create: jest.fn(), updateMany: jest.fn(), findUnique: jest.fn().mockResolvedValue(grant(lookupReceiptPrivate)), update: jest.fn() },
     inquiryMessage: { create: jest.fn() }, emailDelivery: { create: jest.fn() }
   };
   db.$transaction.mockImplementation((callback) => callback(db));
@@ -43,6 +46,23 @@ describe("non-member inquiry email verification", () => {
     expect(Object.keys(result).sort()).toEqual(["challengeId", "message", "retryAfterSeconds"]);
     expect(db.emailDelivery.create).not.toHaveBeenCalled();
   });
+  it("does not issue any code or accept a pending code for an earlier emailed receipt", async () => {
+    const { db, service } = setup(false);
+    const result = await service.request({ inquiryId: "inquiry-id", email });
+    expect(result.challengeId).toMatch(/^[a-f0-9-]{36}$/);
+    expect(db.inquiryAccess.create).not.toHaveBeenCalled();
+    expect(db.emailDelivery.create).not.toHaveBeenCalled();
+    await expect(service.verify({ challengeId: "grant-id", code })).rejects.toThrow(UnauthorizedException);
+    expect(db.inquiryAccess.update).not.toHaveBeenCalled();
+  });
+  it("does not read or write an earlier inquiry with a previously issued lookup session", async () => {
+    const { db, service } = setup(false);
+    const accessToken = "a".repeat(64);
+    await expect(service.read(accessToken)).rejects.toThrow(UnauthorizedException);
+    await expect(service.message({ accessToken, body: "상담 내용" })).rejects.toThrow(UnauthorizedException);
+    expect(db.inquiry.findUniqueOrThrow).not.toHaveBeenCalled();
+    expect(db.inquiryMessage.create).not.toHaveBeenCalled();
+  });
   it("throttles duplicate emails without leaking existence through a stable challenge id", async () => {
     const { db, service } = setup(); db.inquiryAccess.findFirst.mockResolvedValue({ id: "recent", consumedAt: null, createdAt: new Date() });
     const first = await service.request({ inquiryId: "inquiry-id", email });
@@ -64,7 +84,8 @@ describe("non-member inquiry email verification", () => {
   });
   it.each(["expired", "consumed", "attempts", "email-changed"])("rejects %s challenges without creating a session", async (kind) => {
     const { db, service } = setup();
-    db.inquiryAccess.findUnique.mockResolvedValue({ ...grant(), ...(kind === "expired" ? { expiresAt: new Date(0) } : kind === "consumed" ? { consumedAt: new Date() } : kind === "attempts" ? { attempts: 5 } : { inquiry: { email: "different@example.invalid" } }) });
+    const valid = grant();
+    db.inquiryAccess.findUnique.mockResolvedValue({ ...valid, ...(kind === "expired" ? { expiresAt: new Date(0) } : kind === "consumed" ? { consumedAt: new Date() } : kind === "attempts" ? { attempts: 5 } : { inquiry: { ...valid.inquiry, email: "different@example.invalid" } }) });
     await expect(service.verify({ challengeId: "grant-id", code })).rejects.toThrow(UnauthorizedException);
     expect(db.inquiryAccess.update).not.toHaveBeenCalled();
   });
@@ -78,7 +99,7 @@ describe("non-member inquiry email verification", () => {
   it("selects only the authenticated inquiry and public reply fields", async () => {
     const { db, service } = setup(); await service.read("a".repeat(64));
     const query = db.inquiry.findUniqueOrThrow.mock.calls[0][0];
-    expect(query.where).toEqual({ id: "inquiry-id" });
+    expect(query.where).toEqual({ id: "inquiry-id", createdAt: { gt: expect.any(Date) } });
     for (const field of ["adminNote", "planningNote", "production", "source", "handledBy", "accessGrants"]) expect(query.select).not.toHaveProperty(field);
     expect(query.select.messages.where).toEqual({ public: true });
     expect(query.select.messages.select).not.toHaveProperty("authorId");
@@ -87,6 +108,21 @@ describe("non-member inquiry email verification", () => {
     const { db, service } = setup(); db.inquiryAccess.findUnique.mockResolvedValue({ ...grant(), sessionExpiresAt: new Date(0) });
     await expect(service.read("a".repeat(64))).rejects.toThrow(UnauthorizedException);
     expect(db.inquiry.findUniqueOrThrow).not.toHaveBeenCalled();
+  });
+  it("rejects a current code and lookup session after the inquiry retention period ends", async () => {
+    const { db, service } = setup();
+    const activeGrant = grant();
+    db.inquiryAccess.findUnique.mockResolvedValue({ ...activeGrant, inquiry: { ...activeGrant.inquiry, createdAt: new Date(0) } });
+    await expect(service.verify({ challengeId: "grant-id", code })).rejects.toThrow(UnauthorizedException);
+    await expect(service.read("a".repeat(64))).rejects.toThrow(UnauthorizedException);
+    expect(db.inquiryAccess.update).not.toHaveBeenCalled();
+    expect(db.inquiry.findUniqueOrThrow).not.toHaveBeenCalled();
+  });
+  it("does not queue a code for an inquiry removed while waiting for its lock", async () => {
+    const { db, service } = setup();
+    db.$queryRaw.mockResolvedValue([]);
+    await expect(service.request({ inquiryId: "inquiry-id", email })).resolves.toMatchObject({ retryAfterSeconds: 60 });
+    expect(db.emailDelivery.create).not.toHaveBeenCalled();
   });
   it("does not let a message change a production schedule", async () => {
     const { db, service } = setup(); await service.message({ accessToken: "a".repeat(64), body: "시간 변경 요청" });

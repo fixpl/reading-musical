@@ -1,8 +1,60 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { AdminSettingValueType, AttendanceStatus, Gender, OrganizationStatus, Phase, ProductionRole, ProfileType, StaffDiscipline, UserStatus } from "@prisma/client";
 import { Transform, Type } from "class-transformer";
-import { IsBoolean, IsDateString, IsEnum, IsInt, IsObject, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from "class-validator";
+import { ArrayMaxSize, IsArray, IsIn, ValidateNested, IsBoolean, IsDateString, IsEnum, IsInt, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength } from "class-validator";
 import { PASSWORD_POLICY_MESSAGE, PASSWORD_POLICY_REGEX } from "../auth/dto";
+
+export class AssistantContextDto {
+  @IsString() @MaxLength(300) @Matches(/^\/(?:admin(?:\/[a-zA-Z0-9_-]+)*|app\/p\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*)\/?$/)
+  path!: string;
+
+  @IsOptional() @IsUUID()
+  productionId?: string;
+
+  @IsOptional() @IsUUID()
+  eventId?: string;
+
+  @IsOptional() @IsUUID()
+  inquiryId?: string;
+}
+
+class AssistantTurnDto {
+  @IsIn(["user", "assistant"])
+  role!: "user" | "assistant";
+
+  @IsString() @MaxLength(1_000)
+  text!: string;
+}
+
+export class ProductionAssistantDto {
+  @IsOptional() @IsObject() @ValidateNested() @Type(() => AssistantContextDto)
+  context?: AssistantContextDto;
+
+  @IsOptional() @IsArray() @ArrayMaxSize(8) @ValidateNested({ each: true }) @Type(() => AssistantTurnDto)
+  history?: AssistantTurnDto[];
+
+  @IsString()
+  @MinLength(2)
+  @MaxLength(1_000)
+  @Matches(/\S/, { message: "공연에 대해 물어볼 내용을 적어 주세요." })
+  question!: string;
+
+  @IsOptional()
+  @IsUUID()
+  eventId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1_000)
+  previousRequest?: string;
+}
+
+export class ConfirmAssistantScheduleDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(2_000)
+  approvalToken!: string;
+}
 
 function toOptionalBoolean({ value }: { value: unknown }) {
   if (value === undefined || value === null || value === "") return undefined;
@@ -100,13 +152,13 @@ export class AdminListQueryDto {
 
   @ApiPropertyOptional({ description: "이 시각 이후(ISO 날짜)" })
   @IsOptional()
-  @IsString()
+  @IsDateString()
   @MaxLength(40)
   from?: string;
 
   @ApiPropertyOptional({ description: "이 시각 이전(ISO 날짜)" })
   @IsOptional()
-  @IsString()
+  @IsDateString()
   @MaxLength(40)
   to?: string;
 }

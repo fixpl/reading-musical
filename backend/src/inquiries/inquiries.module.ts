@@ -6,11 +6,13 @@ import { AdminInquiriesController, InquiriesController } from "./inquiries.contr
 import { InquiriesService } from "./inquiries.service";
 import { InquiryAccessController } from "./inquiry-access.controller";
 import { InquiryAccessService } from "./inquiry-access.service";
+import { InquiryRetentionService } from "./inquiry-retention.service";
 import { RateLimitGuard } from "../common/guards/rate-limit.guard";
 
 @Module({
   imports: [JwtModule.register({}), ProductionsModule, SiteModule],
   controllers: [InquiriesController, AdminInquiriesController, InquiryAccessController],
-  providers: [InquiriesService, InquiryAccessService, RateLimitGuard]
+  exports: [InquiriesService],
+  providers: [InquiriesService, InquiryAccessService, InquiryRetentionService, RateLimitGuard]
 })
 export class InquiriesModule {}

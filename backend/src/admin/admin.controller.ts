@@ -1,17 +1,27 @@
-import { Body, Controller, Get, Param, Patch, Post, Query, UseGuards, Delete } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Header, HttpCode, Param, Patch, Post, Put, Query, Res, UseGuards } from "@nestjs/common";
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
+import type { Response } from "express";
 import { PlatformRoles } from "../common/decorators/platform-roles.decorator";
 import { CurrentUser } from "../common/decorators/current-user.decorator";
 import { JwtAuthGuard } from "../common/guards/jwt-auth.guard";
 import { RolesGuard } from "../common/guards/roles.guard";
+import { RateLimitGuard } from "../common/guards/rate-limit.guard";
+import { RateLimit } from "../common/decorators/rate-limit.decorator";
 import type { RequestUser } from "../common/types/request-user";
+import { LlmConfigDto, LlmConfigRevisionDto } from "../ai/llm-config.dto";
+import { LlmConfigService } from "../ai/llm-config.service";
 import { AdminOpsService } from "./admin-ops.service";
 import { AdminService } from "./admin.service";
+import { AssistantScheduleService } from "./assistant-schedule.service";
+import { ProductionAssistantService } from "./production-assistant.service";
 import {
   AdminListQueryDto,
   AdminAttendanceStatusDto, AdminAvailabilityDto, ChangeUserStatusDto,
+  ConfirmAssistantScheduleDto,
   CreateChecklistTemplateDto,
   CreateOrganizationDto,
+  ProductionAssistantDto,
+  AssistantContextDto,
   ProfileRequestDto,
   SetUserPasswordDto,
   UpdateChecklistTemplateDto,
@@ -26,7 +36,13 @@ import {
 @PlatformRoles("SUPER_ADMIN")
 @Controller("admin")
 export class AdminController {
-  constructor(private readonly adminService: AdminService, private readonly ops: AdminOpsService) {}
+  constructor(
+    private readonly adminService: AdminService,
+    private readonly ops: AdminOpsService,
+    private readonly assistant: ProductionAssistantService,
+    private readonly assistantSchedule: AssistantScheduleService,
+    private readonly llmConfig: LlmConfigService
+  ) {}
 
   // 공연별 준비 현황(참여자·대본·영상·큐·일정)과 확인이 필요한 일.
   @Get("overview")
@@ -34,10 +50,73 @@ export class AdminController {
     return this.ops.overview();
   }
 
+  @Get("production-assistant/briefing")
+  @Header("Cache-Control", "no-store")
+  assistantBriefing(@Query() context: AssistantContextDto, @CurrentUser() user: RequestUser) {
+    return this.assistant.briefing(context, user);
+  }
+
+  @Get("production-assistant/capabilities")
+  @Header("Cache-Control", "no-store")
+  assistantCapabilities() {
+    return this.assistant.capabilities();
+  }
+
+  @Post("production-assistant")
+  @UseGuards(RateLimitGuard)
+  @RateLimit({ name: "admin.production-assistant", defaultLimit: 10, defaultWindowMs: 60_000, keyMode: "user-or-ip" })
+  async askProductionAssistant(
+    @Body() dto: ProductionAssistantDto,
+    @CurrentUser() user: RequestUser,
+    @Res({ passthrough: true }) res: Response
+  ) {
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    res.once("close", abort);
+    try {
+      return await this.assistant.ask(dto.question.trim(), user, controller.signal, dto.eventId, dto.previousRequest?.trim(), dto.context, dto.history);
+    } finally {
+      res.off("close", abort);
+    }
+  }
+
+  @Post("production-assistant/schedule-confirm")
+  confirmAssistantSchedule(@Body() dto: ConfirmAssistantScheduleDto, @CurrentUser() user: RequestUser) {
+    return this.assistantSchedule.confirm(dto.approvalToken, user);
+  }
+
   // AI·저장소(R2 CORS 포함)·메일·DB 상태 점검. refresh=1이면 캐시를 쓰지 않는다.
   @Get("system-health")
   systemHealth(@Query("refresh") refresh?: string) {
     return this.ops.health(refresh === "1");
+  }
+
+  @Get("ai-connection")
+  @Header("Cache-Control", "no-store")
+  aiConnection() {
+    return this.llmConfig.describe();
+  }
+
+  @Put("ai-connection")
+  @Header("Cache-Control", "no-store")
+  saveAiConnection(@Body() dto: LlmConfigDto, @CurrentUser() user: RequestUser) {
+    return this.llmConfig.save(dto, user.id);
+  }
+
+  @Post("ai-connection/test")
+  @Header("Cache-Control", "no-store")
+  @HttpCode(200)
+  @UseGuards(RateLimitGuard)
+  @RateLimit({ name: "admin.ai-connection.test", defaultLimit: 5, defaultWindowMs: 60_000, keyMode: "user-or-ip" })
+  testAiConnection(@Body() dto: LlmConfigDto) {
+    return this.llmConfig.test(dto);
+  }
+
+  @Post("ai-connection/restore")
+  @Header("Cache-Control", "no-store")
+  @HttpCode(200)
+  restoreAiConnection(@Body() dto: LlmConfigRevisionDto) {
+    return this.llmConfig.restoreEnvironment(dto.revision);
   }
 
   @Get()
@@ -90,13 +169,13 @@ export class AdminController {
   }
 
   @Post("users/:userId/availabilities")
-  createUserAvailability(@Param("userId") userId: string, @Body() dto: AdminAvailabilityDto) {
-    return this.adminService.createUserAvailability(userId, dto);
+  createUserAvailability(@Param("userId") userId: string, @Body() dto: AdminAvailabilityDto, @CurrentUser() user: RequestUser) {
+    return this.adminService.createUserAvailability(userId, dto, user);
   }
 
   @Delete("users/:userId/availabilities/:availabilityId")
-  deleteUserAvailability(@Param("userId") userId: string, @Param("availabilityId") availabilityId: string) {
-    return this.adminService.deleteUserAvailability(userId, availabilityId);
+  deleteUserAvailability(@Param("userId") userId: string, @Param("availabilityId") availabilityId: string, @CurrentUser() user: RequestUser) {
+    return this.adminService.deleteUserAvailability(userId, availabilityId, user);
   }
 
   @Patch("attendances/:attendanceId")

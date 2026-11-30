@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query, UseGuards } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Header, Param, Patch, Post, Put, Query, UseGuards } from "@nestjs/common";
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import { PlatformRoles } from "../common/decorators/platform-roles.decorator";
 import { ProductionRoles } from "../common/decorators/production-roles.decorator";
@@ -15,6 +15,7 @@ import {
   PositionRequirementDto,
   PutStaffAssignmentsDto,
   ReplacePositionRequirementsDto,
+  RestoreProductionDto,
   SearchProductionQueryDto,
   SetBackgroundVideoDto,
   UpdateMemberDto,
@@ -56,6 +57,12 @@ export class ProductionsController {
   @Get(":id")
   findOne(@Param("id") id: string, @CurrentUser() user: RequestUser) {
     return this.productionsService.findOne(id, user);
+  }
+
+  @Get(":id/access")
+  @Header("Cache-Control", "private, no-store")
+  getCapabilities(@Param("id") id: string, @CurrentUser() user: RequestUser) {
+    return this.productionsService.getCapabilities(id, user);
   }
 
   @Get(":id/readiness")
@@ -146,8 +153,8 @@ export class ProductionsController {
   @AllowDeletedProduction()
   @PlatformRoles("SUPER_ADMIN", "ORG_ADMIN")
   @ProductionRoles("PRODUCER")
-  restore(@Param("id") id: string, @CurrentUser() user: RequestUser) {
-    return this.productionsService.restore(id, user);
+  restore(@Param("id") id: string, @CurrentUser() user: RequestUser, @Body() dto?: RestoreProductionDto) {
+    return this.productionsService.restore(id, user, dto);
   }
 
   @Post(":id/duplicate")

@@ -6,7 +6,7 @@ import { ProductionsService } from "../productions/productions.service";
 import type { RequestUser } from "../common/types/request-user";
 import { InquiriesService } from "./inquiries.service";
 const user = { id: "operator", platformRole: "SUPER_ADMIN" } as RequestUser;
-const record = { id: "inquiry", revision: 3, status: "IN_REVIEW", productionId: null, orgName: "기관", contactName: "담당자", email: "applicant@example.invalid", phone: "000", message: "비공개 상담 원문", planningNote: "내부 기획", adminNote: "운영 메모" };
+const record = { id: "inquiry", revision: 3, status: "IN_REVIEW", productionId: null, orgName: "기관", contactName: "담당자", email: "applicant@example.invalid", phone: "000", message: "비공개 상담 원문", planningNote: "내부 기획", adminNote: "운영 메모", lookupReceiptPrivate: true };
 function setup() {
   const db = {
     $queryRaw: jest.fn(), $transaction: jest.fn(),
@@ -25,9 +25,10 @@ describe("performance inquiry administration", () => {
     const { db, site, service } = setup();
     const result = await service.create({ orgName: " 기관 ", contactName: "담당자", email: record.email, message: record.message, privacyConsent: true, age14: true, privacyDocumentId: "document" });
     expect(site.inquiryConsent.mock.calls[0][1]).toBe(db);
-    expect(db.inquiry.create.mock.calls[0][0].data.orgName).toBe("기관");
-    expect(db.emailDelivery.create.mock.calls[0][0].data.bodyText).not.toContain(record.message);
-    expect(result.receiptDelivery).toBe("QUEUED");
+    expect(db.inquiry.create.mock.calls[0][0].data).toMatchObject({ orgName: "기관", lookupReceiptPrivate: true });
+    const { subject, bodyText } = db.emailDelivery.create.mock.calls[0][0].data;
+    for (const secret of [record.id, record.message, record.contactName]) expect(subject + bodyText).not.toContain(secret);
+    expect(result).toMatchObject({ id: record.id, receiptDelivery: "QUEUED" });
   });
   it("rejects stale admin edits before changing any data", async () => {
     const { db, service } = setup(); await expect(service.update("inquiry", { revision: 2, adminNote: "수정" }, user)).rejects.toThrow(ConflictException);
@@ -61,11 +62,16 @@ describe("performance inquiry administration", () => {
     await expect(service.link("inquiry", { revision: 3, productionId: "production" }, user)).rejects.toThrow();
     expect(db.inquiry.update).not.toHaveBeenCalled();
   });
-  it("stores a public answer separately from internal notes and keeps mail notification minimal", async () => {
-    const { db, service } = setup(); await service.reply("inquiry", { revision: 3, body: "신청자에게 답변" }, user);
+  it.each([true, false])("keeps private answers and receipt IDs out of the reply email (private receipt: %s)", async (lookupReceiptPrivate) => {
+    const { db, service } = setup();
+    db.inquiry.findUnique.mockResolvedValue({ ...record, lookupReceiptPrivate });
+    await service.reply("inquiry", { revision: 3, body: "신청자에게 답변" }, user);
     expect(db.inquiryMessage.create.mock.calls[0][0].data).toEqual({ inquiryId: "inquiry", authorKind: "OPERATOR", authorId: user.id, body: "신청자에게 답변", public: true });
     const mail = db.emailDelivery.create.mock.calls[0][0].data;
-    expect(mail.bodyText).not.toContain("신청자에게 답변"); expect(mail.bodyText).not.toContain(record.adminNote);
+    for (const secret of [record.id, record.message, record.contactName, record.adminNote, "신청자에게 답변"]) {
+      expect(mail.subject + mail.bodyText).not.toContain(secret);
+    }
+    expect(mail.bodyText).toContain(lookupReceiptPrivate ? "접수 완료 화면" : "고객센터");
     expect(db.inquiry.update.mock.calls[0][0].data).not.toHaveProperty("adminNote");
   });
   it("paginates and filters linked inquiries on the server", async () => {

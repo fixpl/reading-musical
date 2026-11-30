@@ -1,5 +1,6 @@
 generator client {
-  provider = "prisma-client-js"
+  provider        = "prisma-client-js"
+  previewFeatures = ["partialIndexes"]
 }
 
 datasource db {
@@ -77,6 +78,31 @@ enum UserStatus {
   INACTIVE
   BLOCKED
   @@map("user_status")
+}
+
+enum RecruitmentRoundStatus {
+  DRAFT
+  OPEN
+  CLOSED
+  CANCELLED
+  @@map("recruitment_round_status")
+}
+
+enum RecruitmentPositionRole {
+  ACTOR
+  STAFF
+  @@map("recruitment_position_role")
+}
+
+enum RecruitmentApplicationStatus {
+  SUBMITTED
+  REVIEWING
+  ON_HOLD
+  APPROVED
+  NOT_SELECTED
+  WITHDRAWN
+  CANCELLED
+  @@map("recruitment_application_status")
 }
 
 enum Phase {
@@ -223,6 +249,9 @@ enum EmailDeliveryStatus {
 }
 
 model User {
+  assistantConversations AssistantConversation[]
+  savedAssistantTasks AssistantSavedTask[]
+  assistantWorkDrafts AssistantWorkDraft[]
   id String @id @default(uuid())
   organizationId String? @map("organization_id")
   organization Organization? @relation(fields: [organizationId], references: [id])
@@ -250,6 +279,7 @@ model User {
   supportTickets SupportTicket[]
   platformRole PlatformRole @default(MEMBER) @map("platform_role")
   memberships Membership[]
+  recruitmentApplications RecruitmentApplication[]
   availabilities Availability[]
   emailDeliveries EmailDelivery[]
   authSessions AuthSession[]
@@ -267,6 +297,23 @@ model User {
   @@index([status])
   @@index([lockedUntil])
   @@map("users")
+}
+
+model RegistrationEmailChallenge {
+  id String @id @default(uuid())
+  email String
+  codeHash String @map("code_hash")
+  expiresAt DateTime @map("expires_at")
+  attempts Int @default(0)
+  verifiedAt DateTime? @map("verified_at")
+  proofHash String? @unique @map("proof_hash")
+  proofExpiresAt DateTime? @map("proof_expires_at")
+  consumedAt DateTime? @map("consumed_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  @@index([email, createdAt])
+  @@index([expiresAt])
+  @@index([createdAt])
+  @@map("registration_email_challenges")
 }
 
 model AuthSession {
@@ -299,6 +346,7 @@ model Organization {
 }
 
 model Production {
+  savedAssistantTasks AssistantSavedTask[]
   id String @id @default(uuid())
   organizationId String @map("organization_id")
   organization Organization @relation(fields: [organizationId], references: [id])
@@ -319,6 +367,8 @@ model Production {
   deletedAt DateTime? @map("deleted_at")
   // 장·막 구성의 동시 편집 충돌을 방지하는 낙관적 잠금 버전.
   compositionRevision Int @default(0) @map("composition_revision")
+  showcase ProductionShowcase?
+  recruitmentRounds RecruitmentRound[]
   sections PerformanceSection[]
   personalRehearsals PersonalRehearsal[]
   positionRequirements PositionRequirement[]
@@ -347,7 +397,7 @@ model Production {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
   @@index([organizationId])
-  @@unique([organizationId, title])
+  @@unique([organizationId, title], map: "productions_active_organization_id_title_key", where: raw("(deleted_at IS NULL)"))
   @@map("productions")
 }
 
@@ -361,6 +411,8 @@ model Membership {
   roles MembershipRole[]
   staffAssignments StaffAssignment[]
   castAssignments CastAssignment[]
+  creditConsent PerformanceCreditConsent?
+  recruitmentApplications RecruitmentApplication[]
   attendances Attendance[]
   checklistAssignments ChecklistAssignment[]
   ownedRunSheetItems RunSheetItem[]
@@ -381,6 +433,122 @@ model MembershipRole {
   @@unique([membershipId, role])
   @@index([role])
   @@map("membership_roles")
+}
+
+// 운영용 공개 상태와 관객에게 게시하는 소개를 분리한다. 초안 저장은 공개본을 바꾸지 않는다.
+model ProductionShowcase {
+  id String @id @default(uuid())
+  productionId String @unique @map("production_id")
+  production Production @relation(fields: [productionId], references: [id], onDelete: Cascade)
+  draft Json
+  published Json?
+  publishedAt DateTime? @map("published_at")
+  publishedById String? @map("published_by_id")
+  revision Int @default(1)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  @@index([publishedAt])
+  @@map("production_showcases")
+}
+
+// 이름과 사진은 공연별로 본인이 동의한다. 사진은 당시 파일과 본문 지문까지 고정한다.
+model PerformanceCreditConsent {
+  id String @id @default(uuid())
+  membershipId String @unique @map("membership_id")
+  membership Membership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  displayName String @map("display_name")
+  showName Boolean @default(false) @map("show_name")
+  showPhoto Boolean @default(false) @map("show_photo")
+  photoAssetId String? @map("photo_asset_id")
+  photoFingerprint String? @map("photo_fingerprint")
+  noticeVersion String @map("notice_version")
+  consentedAt DateTime? @map("consented_at")
+  revokedAt DateTime? @map("revoked_at")
+  revision Int @default(1)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  @@map("performance_credit_consents")
+}
+
+// 모집 조건은 게시 후 고정하고, 변경된 모집은 새 회차로 관리한다.
+model RecruitmentRound {
+  id String @id @default(uuid())
+  productionId String @map("production_id")
+  production Production @relation(fields: [productionId], references: [id], onDelete: Cascade)
+  title String
+  summary String
+  description String @db.Text
+  region String
+  activityStartDate DateTime? @db.Date @map("activity_start_date")
+  activityEndDate DateTime? @db.Date @map("activity_end_date")
+  conditions String @db.Text
+  deadlineAt DateTime? @map("deadline_at")
+  status RecruitmentRoundStatus @default(DRAFT)
+  revision Int @default(1)
+  createdById String @map("created_by_id")
+  publishedAt DateTime? @map("published_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  positions RecruitmentPosition[]
+  applications RecruitmentApplication[]
+  @@index([productionId, createdAt])
+  @@index([status, publishedAt])
+  @@map("recruitment_rounds")
+}
+
+model RecruitmentPosition {
+  id String @id @default(uuid())
+  roundId String @map("round_id")
+  round RecruitmentRound @relation(fields: [roundId], references: [id], onDelete: Cascade)
+  role RecruitmentPositionRole
+  label String
+  capacity Int
+  order Int
+  applications RecruitmentApplication[]
+  @@unique([id, roundId])
+  @@index([roundId, order])
+  @@map("recruitment_positions")
+}
+
+// 지원은 내부 자료 접근권을 주지 않는다. 승인 transaction에서만 해당 공연 역할을 추가한다.
+model RecruitmentApplication {
+  id String @id @default(uuid())
+  roundId String @map("round_id")
+  round RecruitmentRound @relation(fields: [roundId], references: [id], onDelete: Cascade)
+  positionId String @map("position_id")
+  position RecruitmentPosition @relation(fields: [positionId, roundId], references: [id, roundId], onDelete: Cascade)
+  userId String @map("user_id")
+  user User @relation(fields: [userId], references: [id])
+  status RecruitmentApplicationStatus @default(SUBMITTED)
+  revision Int @default(1)
+  message String @db.Text
+  availability String @db.Text
+  reviewMessage String? @db.Text @map("review_message")
+  reviewedById String? @map("reviewed_by_id")
+  reviewedAt DateTime? @map("reviewed_at")
+  membershipId String? @map("membership_id")
+  membership Membership? @relation(fields: [membershipId], references: [id], onDelete: SetNull)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  events RecruitmentApplicationEvent[]
+  @@unique([roundId, userId])
+  @@index([userId, updatedAt])
+  @@index([positionId, status])
+  @@map("recruitment_applications")
+}
+
+model RecruitmentApplicationEvent {
+  id String @id @default(uuid())
+  applicationId String @map("application_id")
+  application RecruitmentApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  fromStatus RecruitmentApplicationStatus? @map("from_status")
+  toStatus RecruitmentApplicationStatus @map("to_status")
+  actorId String @map("actor_id")
+  message String? @db.Text
+  revision Int
+  createdAt DateTime @default(now()) @map("created_at")
+  @@unique([applicationId, revision])
+  @@map("recruitment_application_events")
 }
 
 model StaffAssignment {
@@ -678,6 +846,8 @@ model StageSceneNote {
 }
 
 model ScheduleEvent {
+  savedAssistantTasks AssistantSavedTask[]
+  assistantWorkDrafts AssistantWorkDraft[]
   id String @id @default(uuid())
   productionId String @map("production_id")
   production Production @relation(fields: [productionId], references: [id])
@@ -1007,6 +1177,17 @@ model SystemSetting {
   @@map("system_settings")
 }
 
+model LlmConfiguration {
+  id String @id
+  baseUrl String @map("base_url")
+  model String
+  encryptedApiKey String @map("encrypted_api_key")
+  revision String
+  updatedById String @map("updated_by_id")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  @@map("llm_configuration")
+}
+
 enum InquiryStatus {
   NEW
   IN_REVIEW
@@ -1018,12 +1199,16 @@ enum InquiryStatus {
 }
 
 model Inquiry {
+  savedAssistantTasks AssistantSavedTask[]
+  assistantWorkDrafts AssistantWorkDraft[]
   id String @id @default(uuid())
   revision Int @default(1)
   source Json?
   productionSnapshot Json? @map("production_snapshot")
   messages InquiryMessage[]
   accessGrants InquiryAccess[]
+  // 구버전 접수번호는 이메일로 발송됐으므로 공개 조회의 증명으로 사용할 수 없다.
+  lookupReceiptPrivate Boolean @default(false) @map("lookup_receipt_private")
   // 기존 문의에는 동의를 소급 생성하지 않는다.
   privacyDocumentId String? @map("privacy_document_id")
   privacyDocument LegalDocument? @relation(fields: [privacyDocumentId], references: [id])
@@ -1390,4 +1575,123 @@ model PersonalRehearsal {
   @@unique([userId, productionId, source])
   @@index([productionId])
   @@map("personal_rehearsals")
+}
+
+// 공개 당시 글을 별도로 보관해 편집 중인 내용은 작성 화면에서만 표시한다.
+model PerformanceStory {
+  id String @id @default(uuid())
+  title String
+  draft Json
+  published Json?
+  publishedAt DateTime? @map("published_at")
+  deletedAt DateTime? @map("deleted_at")
+  revision Int @default(1)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  @@index([deletedAt, publishedAt])
+  @@map("performance_stories")
+}
+
+enum AssistantWorkKind {
+  REHEARSAL_REMINDER
+  INQUIRY_REPLY
+  @@map("assistant_work_kind")
+}
+
+model AssistantSavedTask {
+  id String
+  ownerId String @map("owner_id")
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  label String @db.VarChar(120)
+  path String @db.VarChar(300)
+  productionId String? @map("production_id")
+  production Production? @relation(fields: [productionId], references: [id], onDelete: Cascade)
+  eventId String? @map("event_id")
+  event ScheduleEvent? @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  inquiryId String? @map("inquiry_id")
+  inquiry Inquiry? @relation(fields: [inquiryId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@id([ownerId, id])
+  @@index([ownerId, createdAt, id])
+  @@map("assistant_saved_tasks")
+}
+
+model AssistantWorkDraft {
+  id String @id @default(uuid())
+  ownerId String @map("owner_id")
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  kind AssistantWorkKind
+  eventId String? @map("event_id")
+  event ScheduleEvent? @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  inquiryId String? @map("inquiry_id")
+  inquiry Inquiry? @relation(fields: [inquiryId], references: [id], onDelete: Cascade)
+  clientRequestId String @map("client_request_id")
+  requestHash String @map("request_hash")
+  targetLabel String @map("target_label")
+  recipientCount Int @map("recipient_count")
+  emailCount Int @map("email_count")
+  previewKey String @map("preview_key")
+  body String @db.Text
+  revision Int @default(1)
+  confirmedAt DateTime? @map("confirmed_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@unique([ownerId, clientRequestId])
+  @@index([ownerId, updatedAt])
+  @@index([eventId])
+  @@index([inquiryId])
+  @@map("assistant_work_drafts")
+}
+
+
+enum AssistantConversationTurnStatus {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+  @@map("assistant_conversation_turn_status")
+}
+
+model AssistantConversation {
+  id String @id @default(uuid())
+  ownerId String @map("owner_id")
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  title String @db.VarChar(120)
+  turns AssistantConversationTurn[]
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+  @@index([ownerId, updatedAt, id])
+  @@map("assistant_conversations")
+}
+
+model AssistantConversationTurn {
+  id String @id @default(uuid())
+  conversationId String @map("conversation_id")
+  conversation AssistantConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  clientRequestId String @map("client_request_id")
+  requestHash String @map("request_hash")
+  question String @db.VarChar(1000)
+  context Json
+  contextKey String @map("context_key")
+  contextLabel String @map("context_label")
+  history Json
+  previousRequest String? @map("previous_request")
+  inquiryIds String[] @default([]) @map("inquiry_ids")
+  answer Json?
+  status AssistantConversationTurnStatus @default(QUEUED)
+  error String? @db.VarChar(300)
+  attempts Int @default(0)
+  nextAttemptAt DateTime @default(now()) @map("next_attempt_at")
+  leaseToken String? @map("lease_token")
+  leaseUntil DateTime? @map("lease_until")
+  createdAt DateTime @default(now()) @map("created_at")
+  completedAt DateTime? @map("completed_at")
+  @@unique([conversationId, clientRequestId])
+  @@index([conversationId, createdAt, id])
+  @@index([status, nextAttemptAt])
+  @@index([inquiryIds], type: Gin)
+  // The migration adds a partial unique index for one queued/running turn per conversation.
+  @@map("assistant_conversation_turns")
 }

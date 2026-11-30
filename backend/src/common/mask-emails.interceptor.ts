@@ -9,7 +9,7 @@ export function maskEmail(email: string): string {
 }
 
 // 사용자 요약({ id, email, name, profileType, … }) 모양의 객체에서 이메일을 가린다.
-// 체크리스트·캐스팅 응답은 모든 역할이 읽을 수 있으므로 연락처는 멤버 화면(권한별 노출)에서만 준다.
+// 공동 작업 응답의 중첩 연락처를 가리고, 권한별 연락처는 멤버 화면에서만 제공한다.
 export function maskUserEmails<T>(value: T): T {
   if (Array.isArray(value)) return value.map((item) => maskUserEmails(item)) as unknown as T;
   if (value && typeof value === "object" && !(value instanceof Date)) {

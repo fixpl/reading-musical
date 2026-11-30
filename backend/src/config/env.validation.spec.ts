@@ -115,4 +115,13 @@ describe("validateEnvironment asset storage", () => {
     expect(() => validateEnvironment(productionEnvironment({ ...r2, R2_BUCKET: "R2_BUCKETattachment" }))).toThrow("R2_BUCKET");
     expect(() => validateEnvironment(productionEnvironment({ ...r2, R2_ACCOUNT_ID: "abc" }))).toThrow("R2_ACCOUNT_ID");
   });
+
+  it("validates and normalizes the explicit legacy project list at startup", () => {
+    const config = validateEnvironment(productionEnvironment({ ...r2, R2_PROJECT_NAME: "art-bridge", R2_LEGACY_PROJECT_NAMES: " reading-musical,art-bridge,reading-musical " }));
+    expect(config.R2_PROJECT_NAME).toBe("art-bridge");
+    expect(config.R2_LEGACY_PROJECT_NAMES).toBe("reading-musical");
+    expect(() => validateEnvironment(productionEnvironment({ ...r2, R2_LEGACY_PROJECT_NAMES: "../other" }))).toThrow("R2_LEGACY_PROJECT_NAMES");
+    expect(() => validateEnvironment(productionEnvironment({ ...r2, R2_LEGACY_PROJECT_NAMES: "old,,other" }))).toThrow("R2_LEGACY_PROJECT_NAMES");
+    expect(() => validateEnvironment(productionEnvironment({ ...r2, R2_PROJECT_NAME: "../other" }))).toThrow("R2_PROJECT_NAME");
+  });
 });

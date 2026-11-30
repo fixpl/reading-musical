@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
-import { IsBoolean, IsEmail, IsEnum, IsOptional, IsString, Matches, MaxLength, MinLength, ValidateNested } from "class-validator";
+import { IsBoolean, IsEmail, IsEnum, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength, ValidateNested } from "class-validator";
 import { Type } from "class-transformer";
 import { ProfileType } from "@prisma/client";
 import { RegistrationConsentDto } from "../site/site.dto";
@@ -9,10 +9,33 @@ export const PASSWORD_POLICY_MESSAGE = "비밀번호는 8자 이상이며 영문
 
 class RegisterAgreementsDto extends RegistrationConsentDto {}
 
+export class RequestRegistrationEmailDto {
+  @ApiProperty()
+  @IsEmail()
+  @MaxLength(254)
+  email!: string;
+}
+
+export class VerifyRegistrationEmailDto extends RequestRegistrationEmailDto {
+  @ApiProperty()
+  @IsUUID()
+  challengeId!: string;
+
+  @ApiProperty()
+  @IsString()
+  @Matches(/^\d{6}$/, { message: "인증번호 6자리를 입력해 주세요" })
+  code!: string;
+}
+
 export class RegisterDto {
   @ApiProperty()
   @IsEmail()
   email!: string;
+
+  @ApiProperty()
+  @IsString()
+  @Matches(/^[a-f0-9]{64}$/, { message: "이메일 인증을 먼저 완료해 주세요" })
+  emailVerificationToken!: string;
 
   @ApiProperty()
   @IsString()

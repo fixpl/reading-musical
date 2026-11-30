@@ -156,6 +156,16 @@ export class UpsertAttendanceDto {
   @IsEnum(AttendanceStatus)
   status?: AttendanceStatus;
 
+  @ApiPropertyOptional({ description: "본인 응답 화면에서 확인한 일정 시작 시각" })
+  @IsOptional()
+  @IsDateString()
+  expectedStartAt?: string;
+
+  @ApiPropertyOptional({ description: "본인 응답 화면에서 확인한 일정 종료 시각" })
+  @IsOptional()
+  @IsDateString()
+  expectedEndAt?: string;
+
   @ApiPropertyOptional({ type: [AttendanceEntryDto] })
   @IsOptional()
   @IsArray()

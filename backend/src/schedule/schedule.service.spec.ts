@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException } from "@nestjs/common";
+import { Prisma } from "@prisma/client";
 import { plainToInstance } from "class-transformer";
 import { validate } from "class-validator";
 import { CreateScheduleEventDto, UpsertAttendanceDto } from "./dto";
@@ -76,11 +77,13 @@ describe("schedule conflict and permission regressions", () => {
   });
 
   it("cannot gain edit access by changing a rehearsal to music practice", async () => {
-    const { internal, service } = fixture();
+    const { internal, service, prisma } = fixture();
+    const tx = { $queryRaw: jest.fn().mockResolvedValue([{ id: "e" }]) };
+    Object.assign(prisma, { $transaction: jest.fn(async (callback) => callback(tx)) });
     jest.spyOn(internal, "assertEvent").mockResolvedValue({ type: "REHEARSAL" });
     const permission = jest.spyOn(internal, "assertEditPermission").mockRejectedValue(new ForbiddenException());
     await expect(service.updateEvent("p", "e", { type: "MUSIC_PRACTICE" } as never, {} as never)).rejects.toThrow(ForbiddenException);
-    expect(permission).toHaveBeenCalledWith("p", {}, "REHEARSAL");
+    expect(permission).toHaveBeenCalledWith("p", {}, "REHEARSAL", tx);
   });
 
   it("deduplicates reminders by attendance and current start time", async () => {
@@ -103,8 +106,11 @@ describe("schedule conflict and permission regressions", () => {
 
   it("saves bulk attendance in one transaction so a failing row leaves nothing behind", async () => {
     const { prisma, internal, service, range } = fixture();
-    const tx = { attendance: { upsert: jest.fn().mockResolvedValueOnce({ id: "a1" }).mockRejectedValueOnce(new Error("db down")) } };
-    const transaction = jest.fn(async (callback: (client: typeof tx) => Promise<unknown>, _options?: { timeout: number }) => callback(tx));
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([{ id: "e" }]),
+      attendance: { upsert: jest.fn().mockResolvedValueOnce({ id: "a1" }).mockRejectedValueOnce(new Error("db down")) }
+    };
+    const transaction = jest.fn(async (callback: (client: typeof tx) => Promise<unknown>, _options?: { timeout: number; isolationLevel: Prisma.TransactionIsolationLevel }) => callback(tx));
     (prisma as any).$transaction = transaction;
     jest.spyOn(internal, "assertEvent").mockResolvedValue({ id: "e", title: "합주", type: "REHEARSAL", ...range, attendances: [] });
     jest.spyOn(internal, "getUserMembership").mockResolvedValue(null);
@@ -114,7 +120,7 @@ describe("schedule conflict and permission regressions", () => {
     const forced = jest.spyOn(internal, "handleForcedAttendances").mockResolvedValue(undefined);
     await expect(service.upsertAttendance("p", "e", { membershipIds: ["m1", "m2"] } as never, { id: "u" } as never)).rejects.toThrow("db down");
     expect(transaction).toHaveBeenCalledTimes(1);
-    expect(transaction.mock.calls[0][1]).toEqual({ timeout: 20000 });
+    expect(transaction.mock.calls[0][1]).toEqual({ timeout: 20000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
     expect(tx.attendance.upsert).toHaveBeenCalledTimes(2);
     expect(forced).not.toHaveBeenCalled();
   });
