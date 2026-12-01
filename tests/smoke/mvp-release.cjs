@@ -924,7 +924,7 @@ async function configureAiOnMobile(adminToken, memberToken) {
   await login(page, adminEmail, "/admin");
   await page.getByRole("button", { name: "관리자 메뉴 열기" }).click();
   await page.getByRole("link", { name: "시스템 점검", exact: true }).click();
-  await page.getByRole("link", { name: "AI 설정", exact: true }).click();
+  await page.locator("#admin-main").getByRole("link", { name: "AI 설정", exact: true }).click();
   await page.getByText("연결 정보 없음", { exact: true }).waitFor();
   const form = page.getByRole("form", { name: "AI 연결 정보" });
   await form.getByLabel("연결 주소 (필수)", { exact: true }).fill(baseUrl);
