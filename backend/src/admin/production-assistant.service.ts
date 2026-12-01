@@ -12,7 +12,9 @@ import { guardCompletionClaims } from "./assistant-claim-guard";
 import { guardPromptLeak, isPromptProbe, PROMPT_PROBE_REPLY } from "./assistant-leak-guard";
 import { AssistantSavedTasksService } from "./assistant-saved-tasks.service";
 import { AssistantSettingsService, type PublishedAssistantSettings } from "./assistant-settings.service";
-import { isOperatorManualQuestion, operatorModelReference } from "./assistant-operator-manual";
+import { isOperatorManualQuestion, operatorManualReply, operatorModelReference } from "./assistant-operator-manual";
+import { selectOperationPlaybooks } from "../ai/harness/playbooks";
+import { hasManualMatch } from "./assistant-program-manual";
 import { assistantCapabilities, assistantToolLabels, guidanceIntent, guidanceTools } from "./assistant-guidance";
 import { AdminOpsService } from "./admin-ops.service";
 import { AssistantScheduleService, isIsoDate, seoulScheduleTime } from "./assistant-schedule.service";
@@ -201,7 +203,7 @@ export class ProductionAssistantService {
       title: modelText(title), productionTitle: modelText(productionTitle), startAt: modelTime(startAt), endAt: modelTime(endAt)
     });
     const result = await runResponses({
-      skill: "production-operations", firstTool: work?.firstTool, nextTool: work?.nextTool, signal, schema: answerSchema, settings: await this.llmConfig?.resolve(),
+      skill: "production-operations", playbooks: selectOperationPlaybooks(question, { focusedEvent: Boolean(focusedEvent), previousRequest: Boolean(previousRequest) }), firstTool: work?.firstTool, nextTool: work?.nextTool, signal, schema: answerSchema, settings: await this.llmConfig?.resolve(),
       parse: (text): AssistantAnswer => {
         try { return parseAnswer(text); }
         catch (error) {
@@ -339,7 +341,13 @@ export class ProductionAssistantService {
       return { answer: "등록할 공연 이름을 알려 주세요.", draft: null, evidence, run };
     }
     if (!draft && !evidence) {
-      return { answer: "공연 준비, 리허설 참석, 공연 신청 상담 중 어떤 일을 확인할까요? 공연이나 신청을 선택하면 해당 기록을 확인해 드려요.", draft: null, evidence, run };
+      // 조회 근거가 없는 모델 답변은 쓰지 않는다. 대신 사용 안내에서 질문과 맞는 항목을 찾아 보여 준다.
+      if (hasManualMatch(question)) {
+        const manual = operatorManualReply(question, current?.path ?? "/admin", current?.production?.id, published);
+        return { answer: manual.answer, draft: null, evidence: null, guidance: manual.guidance, run };
+      }
+      return { answer: "그 내용은 제가 확인할 수 있는 안내와 기록에서 찾지 못했어요. 아래에서 도와드릴 수 있는 일을 골라 주세요.",
+        draft: null, evidence: null, guidance: assistantCapabilities(), run };
     }
     return { ...result.value, evidence, run };
   }

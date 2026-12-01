@@ -3,7 +3,13 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ServiceUnavailableException } from "@nestjs/common";
 
-const allowed = ["script-analysis", "cue-sheet-match", "production-operations"] as const;
+/** 관리자 AI 도우미의 업무별 실행 절차. 공통 규칙(production-operations) 뒤에 질문에 맞는 것만 붙는다. */
+export const OPERATION_PLAYBOOKS = [
+  "ops-readiness-check", "ops-schedule-change", "ops-rehearsal-attendance", "ops-inquiry-reply", "ops-new-production", "ops-work-guide"
+] as const;
+export type OperationPlaybook = typeof OPERATION_PLAYBOOKS[number];
+
+const allowed = ["script-analysis", "cue-sheet-match", "production-operations", ...OPERATION_PLAYBOOKS] as const;
 export type Skill = typeof allowed[number];
 
 export const SKILL_NAMES: readonly Skill[] = allowed;

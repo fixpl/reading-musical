@@ -60,6 +60,8 @@ function terraSettings() {
 /** A request owns its context, tools, deadline and receipts. Results carry no authority to write. */
 export async function runResponses<T>(options: {
   skill: Skill;
+  /** 질문에 맞게 서버가 고른 업무 스킬. 공통 스킬 뒤에 붙는다. */
+  playbooks?: readonly Skill[];
   settings?: LlmSettings;
   input: unknown;
   tools: AgentTool[];
@@ -93,8 +95,11 @@ export async function runResponses<T>(options: {
   let instructionHash: string | undefined;
   try {
     const skill = await loadSkill(options.skill);
-    const instructions = `선택된 업무 스킬: ${options.skill}\n\n${skill.body}`;
-    sourceHash = skill.sourceHash;
+    // 공통 규칙은 요청마다 같게 앞에 두고, 업무별 스킬은 고정된 순서로 뒤에 붙인다(프리픽스 캐시).
+    const playbooks = await Promise.all((options.playbooks ?? []).map(async name => ({ name, ...(await loadSkill(name)) })));
+    const instructions = `선택된 업무 스킬: ${options.skill}\n\n${skill.body}` +
+      playbooks.map(item => `\n\n# 업무 스킬: ${item.name}\n${item.body}`).join("");
+    sourceHash = playbooks.length ? createHash("sha256").update([skill, ...playbooks].map(item => item.sourceHash).join("\n")).digest("hex") : skill.sourceHash;
     instructionHash = createHash("sha256").update(instructions).digest("hex");
     const client = nativeResponses ? new OpenAI({
       apiKey: settings.apiKey, baseURL: settings.baseURL, maxRetries: 0,

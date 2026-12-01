@@ -1,5 +1,6 @@
 import { builtinPromptFingerprints, containsBuiltinPromptText } from "../ai/builtin-prompt-fingerprints";
 import { isPromptProbe, PROMPT_PROBE_REPLY } from "../ai/prompt-safety";
+import { SKILL_NAMES } from "../ai/harness/skill";
 import { assistantToolLabels } from "./assistant-guidance";
 
 /**
@@ -11,7 +12,7 @@ import { assistantToolLabels } from "./assistant-guidance";
 
 // 도구 이름은 화면에 나가는 라벨 표와 같은 목록에서 가져와 도구를 추가해도 빠뜨리지 않는다.
 const INTERNAL_NAMES = [
-  ...Object.keys(assistantToolLabels), "find_scene_candidates", "read_source_excerpt",
+  ...Object.keys(assistantToolLabels), ...SKILL_NAMES, "find_scene_candidates", "read_source_excerpt",
   "operatorReference", "manualIndex", "scheduleQuestion", "reviewRequested", "currentWork", "focusedEvent", "previousRequest",
   "SKILL.md", "tool_choice", "function_call"
 ];

@@ -63,6 +63,16 @@ export function isProgramManualQuestion(question: string) {
   return isGettingStartedQuestion(question) || howTo || /사용법|사용\s*방법|이용\s*방법|매뉴얼|메뉴얼|(?:메뉴|프로그램|화면).{0,18}(?:설명|안내|기능)|(?:등록|배정|복구|설정|작성|변경|보내는|연습|모집|배역|체크리스트|대본).{0,8}(?:방법|절차)/.test(question);
 }
 
+/** 질문과 직접 맞는 안내 항목이 있는지. 없으면 programManual이 현재 화면 기준 기본 항목을 돌려주므로 구분이 필요하다. */
+export function hasManualMatch(query: string, supplementalTopics: ManualTopic[] = []) {
+  const question = query.normalize("NFC").toLowerCase().replace(/\s+/g, "");
+  return [...topics, ...supplementalTopics].some(topic => topic.keywords.some(keyword => {
+    const compact = keyword.normalize("NFC").toLowerCase().replace(/\s+/g, "");
+    // 한 글자 이하와 "ai" 같은 짧은 키워드는 우연히 걸리기 쉬워 직접 일치로 보지 않는다.
+    return compact.length >= 3 && question.includes(compact);
+  }));
+}
+
 export function programManual(query: string, path: string, productionId?: string, supplementalTopics: ManualTopic[] = []) {
   const compact = (text: string) => text.normalize("NFC").toLowerCase().replace(/\s+/g, "");
   const question = compact(query);
