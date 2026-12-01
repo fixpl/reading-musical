@@ -1,5 +1,5 @@
 /** 프로그램 사용 설명. 공연·신청·회원 등 운영 DB의 기록과 독립적으로 버전 관리한다. */
-export const PROGRAM_MANUAL_VERSION = "2026-12-01";
+export const PROGRAM_MANUAL_VERSION = "2026-12-02";
 export type ManualTopic = {
   title: string;
   keywords: string[];
@@ -25,8 +25,9 @@ export const topics: ManualTopic[] = [
   { title: "AI 작업 지침", keywords: ["AI 작업 지침", "작업 지침", "추가 지침", "대본 분석 지침", "AI 지침"], path: "/admin/system/prompts", summary: "AI 설정의 작업 지침 탭에서 대본 분석 등 AI 작업에 기관 맞춤 추가 지침을 적어요.", steps: ["기본 지침은 보안을 위해 화면에 표시되지 않아요. 추가 지침은 기본 지침 뒤에 붙고 응답 형식과 안전 규칙은 바꾸지 못해요.", "저장하면 다음 AI 작업부터 적용돼요. 바꾼 뒤에는 짧은 대본으로 AI 구성을 한 번 해 보고 결과를 확인해 주세요."] },
   { title: "도우미 안내·설정", keywords: ["도우미 설정", "도우미 안내", "운영 안내서", "안내서 게시", "매뉴얼 수정", "매뉴얼 업데이트", "응답 방식", "응대 참고사항"], path: "/admin/system/assistant", summary: "AI 설정의 도우미 안내 탭에서 기관의 운영 절차와 도우미의 응답 방식을 관리해요.", steps: ["응답 방식을 고르고 반복해서 안내할 업무 절차를 추가해요.", "초안 저장은 편집 내용을 보관해요. 안내서 게시를 눌러야 도우미가 새 답변에 참고해요.", "게시 후 새 질문으로 내용을 확인해 주세요. 이전 대화에는 당시 안내와 버전이 남아요."] },
   { title: "활동 기록", keywords: ["활동 기록", "이력", "로그"], path: "/admin/activity", summary: "관리 작업이 언제 처리됐는지 확인해요.", steps: ["기간과 작업 내용을 보며 필요한 기록을 찾아요.", "채팅 초안의 저장·발송 결과는 저장한 초안에서도 확인할 수 있어요."] },
+  { title: "대본 등록과 AI 장면 초안", keywords: ["대본 등록", "대본 올리기", "AI 장면 초안", "장면 초안", "AI로 장면", "AI 구성", "AI 초안", "초안 만들기", "직접 장면 작성"], path: "/composition", production: true, summary: "대본 등록은 대본 파일이나 붙여 넣은 글로 장면·배역·큐·예상 시간을 공연에 올리는 과정이고, 큐시트는 등록된 장면에 맞춰 음향·영상 큐를 짜는 화면이에요. 서로 다른 단계예요.", steps: ["대본 선택: 대본 파일(Word·PDF·Markdown·텍스트)을 올리거나 글을 붙여 넣어요. 큐시트 Word 파일을 함께 올리면 대본과 비교해요.", "AI로 장면 초안 만들기: AI가 대본을 읽고 장·장면·배역·큐·예상 시간 초안을 만들어요. 긴 대본은 몇 분 걸릴 수 있고, 대본 내용이 설정된 AI 공급자에게 전송돼요.", "직접 장면 작성하기: AI 없이 장면을 손으로 입력해요.", "초안 검토: 만들어진 초안을 확인하고 고쳐요. 이 단계에서는 공연에 아직 반영되지 않아요.", "공연에 반영: 확인한 초안을 저장하면 대본 읽기·개인 연습·큐시트에서 쓸 수 있어요."] },
   { title: "대본·자료", keywords: ["대본", "장면", "자료", "영상", "배경"], path: "/composition", production: true, summary: "대본·자료에서 공연의 대본과 장면을 구성하고 준비한 자료를 연결해요.", steps: ["공연에서 사용하는 영상·배경 연결과 장면 순서를 확인한 뒤 큐시트를 준비해요."] },
-  { title: "큐시트", keywords: ["큐시트", "큐", "타임시트"], path: "/cuesheet", production: true, summary: "공연 진행에 맞춰 장면에 연결한 자료와 음향·영상 등의 큐를 확인해요. 큐 순서·시점도 함께 살펴요.", steps: ["담당자가 진행 화면에서 사용할 내용을 맞추고 리허설에서 실제 재생을 확인해 주세요."] },
+  { title: "큐시트", keywords: ["큐시트", "큐", "타임시트"], path: "/cuesheet", production: true, summary: "공연 진행에 맞춰 장면에 연결한 자료와 음향·영상 등의 큐를 확인해요. 큐 순서·시점도 함께 살펴요.", steps: ["큐시트는 대본 등록으로 만든 장면 위에서 큐를 정리하는 곳이에요. 대본과 장면을 먼저 등록해 주세요.", "담당자가 진행 화면에서 사용할 내용을 맞추고 리허설에서 실제 재생을 확인해 주세요."] },
   { title: "일정과 리허설 참석", keywords: ["일정", "리허설", "참석", "미응답"], path: "/schedule", production: true, summary: "공연 일정과 참여자의 참석 응답을 관리해요.", steps: ["일정을 열어 시간과 참여 대상을 확인해요.", "채팅에서 리허설 참석 미응답자 조회와 안내 초안 작성을 부탁할 수 있어요.", "안내 발송과 일정 변경은 대상·내용을 확인한 뒤 실행해요."] },
   { title: "팀 게시판", keywords: ["게시판", "팀 소통", "공지", "소통"], path: "/board", production: true, summary: "공연팀이 공지와 작업 내용을 공유하는 곳이에요.", steps: ["공연을 연 뒤 팀 게시판에 내용을 남겨요.", "실제 일정은 일정 메뉴에도 등록해서 참여자가 참석 여부를 응답할 수 있게 해 주세요."] },
   { title: "대본 읽기", keywords: ["대본 읽기", "대본 보기", "대본 인쇄", "글자 크기"], path: "/script", production: true, summary: "등록한 대본을 읽고 내 배역의 대사를 찾아요.", steps: ["공연 안에서 대본 읽기를 열고 읽을 대본이나 최신 장·막 구성을 선택해요.", "내 배역을 고르거나 검색으로 필요한 대사를 찾아요. 글자 크게 버튼으로 읽기 편한 크기로 바꿀 수 있어요.", "대본을 바꾸려면 대본·자료로 이동해요."] },
@@ -42,6 +43,12 @@ function isGettingStartedQuestion(question: string) {
   return /(?:공연|리딩뮤지컬).{0,12}(?:만들|시작|등록).{0,8}(?:려면|려는데|순서|절차|방법)|(?:공연|리딩뮤지컬).{0,8}(?:등록|시작|만들기)(?:은|는|을|를)?\s*(?:어디|어떻게|뭐부터|무엇부터)|공연.{0,8}준비.{0,8}(?:순서|절차|방법)|처음(?:인데|이라(?:서)?|이에요|이야|입니다).{0,12}(?:뭐|뭘|무엇|어디|어떻게)/u.test(question);
 }
 
+const CONCEPT_WORDS = /다른가|다른\s*(?:건가|거야|거예요|점)|차이|뭔가|뭐야|뭐예요|뭔데|뭐지|무엇인가|무슨\s*(?:뜻|기능|역할)|어떤\s*(?:기능|역할)|뭐\s*하는|역할이/u;
+const FEATURE_TERMS = /큐시트|대본\s*(?:등록|읽기|올리기)|장면\s*초안|AI\s*(?:장면|구성|초안)|배역\s*배정|개인\s*연습|체크리스트|공연\s*멤버|모집|관객용\s*소개|공연\s*이야기|도우미\s*안내/iu;
+function isFeatureConceptQuestion(question: string) {
+  return CONCEPT_WORDS.test(question) && FEATURE_TERMS.test(question) && !/조회|몇\s*(?:명|개|건)|누구|누가|바꿔|옮겨|미뤄/.test(question);
+}
+
 export function isProgramManualQuestion(question: string) {
   question = question.normalize("NFC");
   const howTo = /어떻게.{0,14}(?:사용|이용|쓰|써|등록|추가|설정|작성|배정|연결|열|수정|삭제|변경|보내)/.test(question);
@@ -49,6 +56,8 @@ export function isProgramManualQuestion(question: string) {
   // "방법 말고 바꿔 줘"는 사용 안내가 아니라 실제 변경 검토 요청이다.
   if (/(?:방법|절차|사용법|설명|안내).{0,6}(?:말고|대신|빼고|아니라)/.test(question) &&
       /바꿔|옮겨|미뤄|당겨|(?:등록|저장|수정|변경|삭제|발송|전송).{0,4}(?:해|줘)|보내\s*줘/.test(question)) return false;
+  // "A와 B는 다른가?", "AI 장면 초안은 뭔가?"처럼 기능의 뜻·차이를 묻는 질문도 사용 안내로 답한다.
+  if (isFeatureConceptQuestion(question)) return true;
   if (!instructions && /조회|찾아|보여|몇\s*(?:명|개|건)|언제|누구|누가/.test(question)) return false;
   if (!instructions && /(?:초안|안내문|답변).{0,12}(?:작성|만들|써|보내|저장)|(?:발송|삭제|변경).{0,8}(?:해|줘)/.test(question)) return false;
   return isGettingStartedQuestion(question) || howTo || /사용법|사용\s*방법|이용\s*방법|매뉴얼|메뉴얼|(?:메뉴|프로그램|화면).{0,18}(?:설명|안내|기능)|(?:등록|배정|복구|설정|작성|변경|보내는|연습|모집|배역|체크리스트|대본).{0,8}(?:방법|절차)/.test(question);

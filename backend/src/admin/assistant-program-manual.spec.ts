@@ -95,3 +95,23 @@ test("published supplemental instructions are searchable without replacing opera
   expect(programManual("큐시트 사용법", "/app/p/show", "show", supplemental).items[0].href).toBe("/app/p/show/cuesheet");
   expect(programManual("휴관일 안내 방법", "/admin").items.some(item => item.label === "휴관일 안내")).toBe(false);
 });
+
+test.each([
+  "큐시트와 대본 등록은 다른가? ai 장면 초안만들기는 뭔가?",
+  "AI 장면 초안이 뭐야?",
+  "큐시트랑 대본 등록 차이가 뭐예요?"
+])("answers feature-meaning questions like %s from the program manual instead of the generic fallback", question => {
+  expect(isProgramManualQuestion(question)).toBe(true);
+  expect(guidanceIntent(question)).toBe("get_program_manual");
+  const reply = programManualReply(question, "/composition", "p1");
+  expect(reply.guidance.items.map(item => item.label)).toContain("대본 등록과 AI 장면 초안");
+  if (question.includes("큐시트")) expect(reply.guidance.items.map(item => item.label)).toContain("큐시트");
+});
+
+test.each([
+  "이 공연의 큐는 몇 개야?",
+  "리허설 일정을 내일로 바꿔 줘",
+  "리허설 미응답자는 누구야?"
+])("does not treat data or change request %s as a manual question", question => {
+  expect(isProgramManualQuestion(question)).toBe(false);
+});
