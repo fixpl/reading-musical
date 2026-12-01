@@ -4,6 +4,7 @@
   import { apiRequest } from "$lib/api/client";
   import { captureSession, isCurrentSession, type ClientSession } from "$lib/api/session";
   import { Button } from "$lib/components/ui/button";
+  import { ConfirmDialog, type ConfirmAsk } from "$lib/components/ui/confirm-dialog";
   import { formatTimelineTime } from "$lib/domain/performance-timeline";
 
   type RecordState = { source: string; positionMs: number; completedKeys: string[]; notes: Record<string, string>; revision: number };
@@ -18,12 +19,13 @@
   let savedAt = $state("");
   let recordSession = $state.raw<ClientSession | null>(null);
   let requestVersion = 0;
+  let confirmation: { ask: ConfirmAsk };
   const done = $derived(completed.includes(unitKey));
   const positionChanged = $derived(Boolean(record && Math.round(positionMs) !== record.positionMs));
   $effect(() => { ondirty(dirty); });
 
   beforeNavigate((navigation) => {
-    if (dirty && !window.confirm("개인 메모와 완료 표시가 아직 저장되지 않았어요. 저장하지 않고 이동할까요?")) navigation.cancel();
+    if (dirty && !window.confirm("저장하지 않은 내용이 있어요. 이동할까요?")) navigation.cancel();
   });
 
   $effect(() => {
@@ -52,6 +54,14 @@
       notes = { ...record.notes }; completed = [...record.completedKeys]; dirty = false;
     } catch (cause) { if (active()) error = cause instanceof Error ? cause.message : "연습 기록을 읽지 못했어요."; }
     finally { if (active()) loading = false; }
+  }
+
+  async function reloadLatest() {
+    if (dirty) {
+      const answer = await confirmation.ask({ title: "최신 기록을 불러올까요?", description: "입력한 메모와 완료 표시는 사라지고 저장된 기록으로 바뀌어요. 필요한 메모는 먼저 복사해 두세요.", confirmLabel: "최신 기록 불러오기", destructive: true });
+      if (!answer.confirmed) return;
+    }
+    await reload();
   }
 
   async function save() {
@@ -90,6 +100,8 @@
     <label class="flex min-h-11 items-center gap-2 text-sm"><input class="accent-primary size-4" type="checkbox" checked={done} disabled={loading || saving || !record} onchange={(event) => { completed = event.currentTarget.checked ? [...completed.filter((key) => key !== unitKey), unitKey] : completed.filter((key) => key !== unitKey); dirty = true; savedAt = ""; }} />{unitTitle} 연습 완료</label>
     <Button class="ms-auto min-h-11" disabled={loading || saving || !record} onclick={save}>{saving ? "저장 중…" : "현재 위치·메모 저장"}</Button>
   </div>
-  {#if error}<div role="alert" class="text-destructive space-y-2 text-sm"><p>{error}</p><Button variant="outline" disabled={saving || loading} onclick={() => { if (!dirty || window.confirm("메모를 복사했거나 입력을 버려도 괜찮으면 최신 기록을 불러와 주세요.")) void reload(); }}>최신 기록 불러오기</Button></div>{/if}
+  {#if error}<div role="alert" class="text-destructive space-y-2 text-sm"><p>{error}</p><Button variant="outline" disabled={saving || loading} onclick={reloadLatest}>최신 기록 불러오기</Button></div>{/if}
   <p class="text-muted-foreground text-xs" role="status">{dirty ? "저장하지 않은 메모·완료 변경이 있어요." : positionChanged ? "지금 연습 위치는 아직 저장되지 않았어요." : savedAt || `${completed.length}개 구간에 완료 표시했어요.`}</p>
 </section>
+
+<ConfirmDialog bind:this={confirmation} />

@@ -14,6 +14,7 @@ import type { RequestUser } from "../common/types/request-user";
 import { NotificationsGateway } from "../notifications/notifications.gateway";
 import { NotificationsService } from "../notifications/notifications.service";
 import { PrismaService } from "../prisma/prisma.service";
+import { lockScheduleEvent } from "../schedule/schedule-event-lock";
 import {
   CreateGuestReadingAccessDto,
   EndReadingSessionDto,
@@ -341,31 +342,33 @@ export class ReadingSessionsService {
 
   async startSession(productionId: string, dto: StartReadingSessionDto, user: RequestUser) {
     await this.assertMembership(productionId, user, START_END_ROLES);
-    const event = await this.assertEvent(productionId, dto.eventId);
-    const activeSession = await this.prisma.readingSession.findFirst({
-      where: { productionId, eventId: event.id, endedAt: null },
-      orderBy: { createdAt: "desc" },
-      include: this.sessionInclude()
-    });
+    const { event, session, reusedActive } = await this.prisma.$transaction(async (tx) => {
+      await lockScheduleEvent(tx, productionId, dto.eventId);
+      const event = await this.assertEvent(productionId, dto.eventId, tx);
+      const activeSession = await tx.readingSession.findFirst({
+        where: { productionId, eventId: event.id, endedAt: null },
+        orderBy: { createdAt: "desc" },
+        include: this.sessionInclude()
+      });
+      if (activeSession) return { event, session: activeSession, reusedActive: true };
 
-    if (activeSession) {
-      return { session: activeSession, reusedActive: true };
-    }
-
-    const runSheet = await this.resolveRunSheet(productionId, event.id, dto.runSheetId);
-    const initialPosition = await this.resolveInitialPosition(productionId, runSheet, dto.currentSceneId, dto.currentBlockId);
-    const session = await this.prisma.readingSession.create({
-      data: {
-        productionId,
-        eventId: event.id,
-        runSheetId: runSheet?.id ?? null,
-        startedAt: new Date(),
-        currentSceneId: initialPosition.currentSceneId,
-        currentBlockId: initialPosition.currentBlockId,
-        progressNote: dto.progressNote?.trim() || null
-      },
-      include: this.sessionInclude()
-    });
+      const runSheet = await this.resolveRunSheet(productionId, event.id, dto.runSheetId, tx);
+      const initialPosition = await this.resolveInitialPosition(productionId, runSheet, dto.currentSceneId, dto.currentBlockId, tx);
+      const session = await tx.readingSession.create({
+        data: {
+          productionId,
+          eventId: event.id,
+          runSheetId: runSheet?.id ?? null,
+          startedAt: new Date(),
+          currentSceneId: initialPosition.currentSceneId,
+          currentBlockId: initialPosition.currentBlockId,
+          progressNote: dto.progressNote?.trim() || null
+        },
+        include: this.sessionInclude()
+      });
+      return { event, session, reusedActive: false };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+    if (reusedActive) return { session, reusedActive };
 
     await this.createNotificationsForEvent(event.id, productionId, user.id, "READING_SESSION_STARTED", {
       eventId: event.id,
@@ -547,8 +550,8 @@ export class ReadingSessionsService {
     });
   }
 
-  private async assertEvent(productionId: string, eventId: string) {
-    const event = await this.prisma.scheduleEvent.findFirst({
+  private async assertEvent(productionId: string, eventId: string, db: Prisma.TransactionClient = this.prisma) {
+    const event = await db.scheduleEvent.findFirst({
       where: { id: eventId, productionId },
       include: this.eventInclude()
     });
@@ -609,9 +612,9 @@ export class ReadingSessionsService {
     }
   }
 
-  private async resolveRunSheet(productionId: string, eventId: string, runSheetId?: string | null) {
+  private async resolveRunSheet(productionId: string, eventId: string, runSheetId: string | null | undefined, db: Prisma.TransactionClient) {
     const where = runSheetId ? { id: runSheetId, productionId, eventId } : { productionId, eventId, status: RunSheetStatus.LOCKED };
-    const runSheet = await this.prisma.runSheet.findFirst({
+    const runSheet = await db.runSheet.findFirst({
       where,
       orderBy: runSheetId ? undefined : { version: "desc" },
       include: this.runSheetInclude()
@@ -626,16 +629,16 @@ export class ReadingSessionsService {
     return runSheet;
   }
 
-  private async resolveInitialPosition(productionId: string, runSheet: RunSheetForReading | null, sceneId?: string | null, blockId?: string | null) {
+  private async resolveInitialPosition(productionId: string, runSheet: RunSheetForReading | null, sceneId?: string | null, blockId?: string | null, db: Prisma.TransactionClient = this.prisma) {
     if (sceneId || blockId) {
-      return this.resolveExplicitPosition(productionId, sceneId, blockId);
+      return this.resolveExplicitPosition(productionId, sceneId, blockId, db);
     }
     const firstItem = runSheet?.items[0] ?? null;
     if (firstItem) {
       const position = this.positionFromRunSheetItem(firstItem);
-      return this.resolveExplicitPosition(productionId, position.currentSceneId, position.currentBlockId);
+      return this.resolveExplicitPosition(productionId, position.currentSceneId, position.currentBlockId, db);
     }
-    const firstScene = await this.prisma.scene.findFirst({
+    const firstScene = await db.scene.findFirst({
       where: { act: { script: { productionId, deletedAt: null } } },
       orderBy: [{ act: { order: "asc" } }, { order: "asc" }],
       select: { id: true, blocks: { orderBy: { order: "asc" }, take: 1, select: { id: true } } }
@@ -667,11 +670,11 @@ export class ReadingSessionsService {
     return { currentSceneId: undefined, currentBlockId: undefined };
   }
 
-  private async resolveExplicitPosition(productionId: string, sceneId?: string | null, blockId?: string | null) {
+  private async resolveExplicitPosition(productionId: string, sceneId?: string | null, blockId?: string | null, db: Prisma.TransactionClient = this.prisma) {
     let currentSceneId = sceneId || null;
     let currentBlockId = blockId || null;
     if (currentBlockId) {
-      const block = await this.prisma.sceneBlock.findFirst({
+      const block = await db.sceneBlock.findFirst({
         where: { id: currentBlockId, scene: { act: { script: { productionId, deletedAt: null } } } },
         select: { id: true, sceneId: true }
       });
@@ -685,7 +688,7 @@ export class ReadingSessionsService {
       currentBlockId = block.id;
     }
     if (currentSceneId) {
-      const scene = await this.prisma.scene.findFirst({
+      const scene = await db.scene.findFirst({
         where: { id: currentSceneId, act: { script: { productionId, deletedAt: null } } },
         select: { id: true }
       });

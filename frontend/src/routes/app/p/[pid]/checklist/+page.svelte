@@ -1,10 +1,12 @@
 <script lang="ts">
+  import { NativeSelect } from "$lib/components/ui/native-select";
   import { untrack } from "svelte";
   import { page } from "$app/stores";
   import { toast } from "svelte-sonner";
   import * as Dialog from "$lib/components/ui/dialog";
   import { Button } from "$lib/components/ui/button";
   import { PageHeader } from "$lib/components/ui/page-header";
+  import { PageContainer } from "$lib/components/ui/page-container";
   import { ErrorPanel } from "$lib/components/ui/error-panel";
   import { EmptyState } from "$lib/components/ui/empty-state";
   import { LoadingBlock } from "$lib/components/ui/loading-block";
@@ -29,8 +31,8 @@
   const pid = $derived($page.params.pid ?? "");
   const STATUS_LABEL: Record<Status, string> = { TODO: "해야 해요", IN_PROGRESS: "진행 중", WAITING_APPROVAL: "승인 대기", DONE: "완료", BLOCKED: "도움 필요" };
   const STATUS_STYLE: Record<Status, string> = {
-    TODO: "bg-muted text-muted-foreground", IN_PROGRESS: "bg-sky-500/15 text-sky-700 dark:text-sky-300", WAITING_APPROVAL: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
-    DONE: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300", BLOCKED: "bg-red-500/15 text-red-700 dark:text-red-300"
+    TODO: "bg-muted text-muted-foreground", IN_PROGRESS: "bg-primary/10 text-primary", WAITING_APPROVAL: "bg-warning/10 text-warning",
+    DONE: "bg-success/10 text-success", BLOCKED: "bg-destructive/10 text-destructive"
   };
 
   let data = $state<Workspace | null>(null);
@@ -90,7 +92,7 @@
       if (done) toast.success(done);
       return true;
     }
-    catch (failure) { if (active()) toast.error(failure instanceof Error ? failure.message : "처리하지 못했어요."); return false; }
+    catch (failure) { if (active()) toast.error(failure instanceof Error ? failure.message : "처리하지 못했어요. 잠시 뒤 다시 시도해 주세요."); return false; }
     finally { if (active()) busyId = null; }
   }
   const setStatus = (item: Item, status: Status) => act(item.id, () => apiRequest(`/productions/${pid}/checklist/items/${item.id}/status`, { method: "PATCH", body: JSON.stringify({ status }) }));
@@ -130,24 +132,24 @@
   }
   async function remove(item: Item) {
     const productionId = pid, epoch = productionEpoch;
-    const answer = await confirmation.ask({ title: "항목 지우기", description: `“${item.label}” 항목을 지울까요? 지우는 이유를 적어 주세요(기록에 남아요).`, confirmLabel: "지우기", destructive: true, reason: { label: "지우는 이유", required: true } });
+    const answer = await confirmation.ask({ title: "항목 삭제", description: `‘${item.label}’ 항목을 삭제할까요? 삭제하는 이유를 적어 주세요. 이유는 기록에 남아요.`, confirmLabel: "삭제", destructive: true, reason: { label: "삭제 이유", required: true } });
     const reason = answer.reason?.trim();
     if (!answer.confirmed || !reason || productionId !== pid || epoch !== productionEpoch) return;
-    const removed = await act(item.id, () => apiRequest(`/productions/${pid}/checklist/items/${item.id}?force=true`, { method: "DELETE", body: JSON.stringify({ reason }) }), "항목을 지웠어요.");
+    const removed = await act(item.id, () => apiRequest(`/productions/${pid}/checklist/items/${item.id}?force=true`, { method: "DELETE", body: JSON.stringify({ reason }) }), "항목을 삭제했어요.");
     if (removed && editing?.id === item.id) editing = null;
   }
 </script>
 
 <svelte:head><title>준비 체크리스트 — {data?.production.title ?? "공연"}</title></svelte:head>
-<div class="mx-auto min-w-0 w-full max-w-4xl space-y-6">
-  <PageHeader title="준비 체크리스트" description="해야 할 일과 담당자, 마감일을 함께 확인해요. 내 담당 항목은 끝낸 뒤 완료로 표시해 주세요." />
+<PageContainer class="space-y-6">
+  <PageHeader title="준비 체크리스트" />
 
   {#if error}<ErrorPanel title="체크리스트를 불러오지 못했어요" message={error + (data ? " 현재 표시된 내용은 이전 조회 결과예요." : "")} onRetry={load} />{/if}
   {#if loading && !data}<LoadingBlock lines={5} />
   {:else if data}
     <div class="bg-card rounded-xl border p-4">
       <div class="flex flex-wrap items-baseline justify-between gap-2"><p class="text-sm font-semibold">전체 진행 <span class="text-muted-foreground font-normal tabular-nums">{data.totals.done} / {data.totals.items} 완료</span></p>
-        {#if data.totals.waitingApproval}<p class="text-xs text-amber-700 dark:text-amber-300">승인 기다리는 항목 {data.totals.waitingApproval}개</p>{/if}</div>
+        {#if data.totals.waitingApproval}<p class="text-xs text-warning">승인 기다리는 항목 {data.totals.waitingApproval}개</p>{/if}</div>
       <div class="bg-muted mt-2 h-2 overflow-hidden rounded-full" role="img" aria-label={`전체 ${data.totals.items}개 중 ${data.totals.done}개 완료`}><div class="bg-primary h-full rounded-full transition-all" style={`width:${data.totals.items ? Math.round((data.totals.done / data.totals.items) * 100) : 0}%`}></div></div>
     </div>
 
@@ -166,23 +168,23 @@
             {#each items as item (item.id)}
               {@const can = data.canEdit || mine(item)}
               <li class="flex flex-wrap items-start gap-x-3 gap-y-2 p-3.5 {item.status === 'DONE' ? 'opacity-70' : ''}">
-                <button type="button" class={["mt-0.5 flex size-11 shrink-0 items-center justify-center rounded-full border-2 text-xs font-bold transition-colors", item.status === "DONE" ? "border-emerald-500 bg-emerald-500 text-white" : item.status === "WAITING_APPROVAL" ? "border-amber-500 text-amber-600" : "border-muted-foreground/40 hover:border-primary"]} disabled={!can || busyId === item.id} aria-label={item.status === "DONE" ? "완료 취소" : "완료로 표시"} onclick={() => quickToggle(item)}>{item.status === "DONE" ? "✓" : item.status === "WAITING_APPROVAL" ? "…" : ""}</button>
+                <button type="button" class={["mt-0.5 flex size-11 shrink-0 items-center justify-center rounded-full border-2 text-xs font-bold transition-colors", item.status === "DONE" ? "border-success bg-success text-white" : item.status === "WAITING_APPROVAL" ? "border-warning text-warning" : "border-muted-foreground/40 hover:border-primary"]} disabled={!can || busyId === item.id} aria-label={item.status === "DONE" ? `${item.label} 완료 취소` : item.status === "WAITING_APPROVAL" ? `${item.label} 승인 요청 취소` : `${item.label} 완료로 표시`} onclick={() => quickToggle(item)}>{item.status === "DONE" ? "✓" : item.status === "WAITING_APPROVAL" ? "…" : ""}</button>
                 <div class="min-w-0 flex-1">
                   <p class={["break-words text-sm font-medium", item.status === "DONE" && "line-through"]}>{item.label}</p>
                   {#if item.description}<p class="text-muted-foreground mt-0.5 text-xs leading-5">{item.description}</p>{/if}
                   <p class="text-muted-foreground mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                    {#if item.dueAt}<span class={late(item) ? "font-semibold text-red-600 dark:text-red-400" : ""}>마감 {dueText(item.dueAt)}{late(item) ? " · 지났어요" : ""}</span>{/if}
+                    {#if item.dueAt}<span class={late(item) ? "font-semibold text-destructive" : ""}>마감 {dueText(item.dueAt)}{late(item) ? " · 지났어요" : ""}</span>{/if}
                     {#if item.event}<span>일정 · {item.event.title}</span>{/if}
                     {#if item.assignments.length}<span>담당 {item.assignments.map((assignment) => assignment.membership.user.name).join(", ")}</span>{:else}<span>담당 미정</span>{/if}
                     {#if item.requiresApproval}<span>승인 필요</span>{/if}
                   </p>
-                  {#if item.reviewNote && item.status !== "DONE"}<p class="mt-1 rounded bg-red-500/10 px-2 py-1 text-xs">반려 사유: {item.reviewNote}</p>{/if}
+                  {#if item.reviewNote && item.status !== "DONE"}<p class="mt-1 rounded bg-destructive/10 px-2 py-1 text-xs">반려 사유: {item.reviewNote}</p>{/if}
                 </div>
                 <div class="flex flex-wrap items-center gap-1.5">
                   {#if can && item.status !== "WAITING_APPROVAL"}
-                    <select class={["min-h-11 rounded-md border px-2 text-xs font-medium", STATUS_STYLE[item.status]]} value={item.status} disabled={busyId === item.id} aria-label={`${item.label} 상태`} onchange={(event) => setStatus(item, event.currentTarget.value as Status)}>
+                    <NativeSelect class={["min-h-11 rounded-md border px-2 text-xs font-medium", STATUS_STYLE[item.status]]} value={item.status} disabled={busyId === item.id} aria-label={`${item.label} 상태`} onchange={(event) => setStatus(item, event.currentTarget.value as Status)}>
                       {#each Object.entries(STATUS_LABEL).filter(([value]) => value !== "WAITING_APPROVAL") as [value, label] (value)}<option {value}>{label}</option>{/each}
-                    </select>
+                    </NativeSelect>
                   {:else}<span class={["rounded-md px-2 py-1 text-xs font-medium", STATUS_STYLE[item.status]]}>{STATUS_LABEL[item.status]}</span>{/if}
                   {#if item.status === "WAITING_APPROVAL" && data.canEdit}
                     <Button size="sm" class="min-h-11" disabled={busyId === item.id} onclick={() => decide(item, "APPROVED")}>승인</Button>
@@ -206,17 +208,17 @@
       {/if}
     {/each}
     {#if data.phases.every((phase) => visible(phase.items).length === 0)}
-      <EmptyState title={filter === "all" ? "등록된 할 일이 없어요" : "이 조건에 해당하는 할 일이 없어요"} description={filter === "all" ? "공연 준비에 필요한 일을 단계별로 추가해 주세요." : "다른 필터를 선택하거나 전체 할 일을 확인해 보세요."}>
+      <EmptyState title={filter === "all" ? "등록된 할 일이 없어요" : "이 조건에 해당하는 할 일이 없어요"} description={filter === "all" ? "공연 준비에 필요한 일을 단계별로 추가해 주세요." : "전체 할 일에서 모든 항목을 확인할 수 있어요."}>
         {#snippet action()}{#if filter !== "all"}<Button variant="outline" size="touch" onclick={() => filter = "all"}>전체 할 일 보기</Button>{/if}{/snippet}
       </EmptyState>
     {/if}
   {/if}
-</div>
+</PageContainer>
 
 {#if editing}
   <Dialog.Root open onOpenChange={(open) => { if (!open) editing = null; }}>
     <Dialog.Content class="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
-      <Dialog.Header><Dialog.Title>할 일 수정</Dialog.Title><Dialog.Description>담당자와 마감일을 정하면 알림과 “내 담당” 목록에 반영돼요.</Dialog.Description></Dialog.Header>
+      <Dialog.Header><Dialog.Title>할 일 수정</Dialog.Title><Dialog.Description>담당자와 마감일을 정하면 알림과 ‘내 담당’ 목록에 반영돼요.</Dialog.Description></Dialog.Header>
       <div class="space-y-3 text-sm">
         <label class="grid gap-1 font-medium">할 일<Input bind:value={editLabel} maxlength={200} /></label>
         <label class="grid gap-1 font-medium">설명<Textarea rows={3} bind:value={editDescription} /></label>
@@ -232,7 +234,7 @@
         </fieldset>
       </div>
       <Dialog.Footer class="flex-wrap gap-2">
-        <Button variant="ghost" class="text-destructive me-auto min-h-11" onclick={() => editing && remove(editing)}>지우기</Button>
+        <Button variant="ghost" class="text-destructive me-auto min-h-11" onclick={() => editing && remove(editing)}>삭제</Button>
         <Button variant="ghost" class="min-h-11" onclick={() => (editing = null)}>취소</Button>
         <Button class="min-h-11" disabled={!editLabel.trim() || busyId === editing.id} onclick={saveEdit}>저장</Button>
       </Dialog.Footer>

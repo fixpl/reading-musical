@@ -6,10 +6,11 @@
   import { Input } from "$lib/components/ui/input";
   import { ErrorPanel } from "$lib/components/ui/error-panel";
   import { EmptyState } from "$lib/components/ui/empty-state";
-  import { Skeleton } from "$lib/components/ui/skeleton";
+  import { LoadingBlock } from "$lib/components/ui/loading-block";
+  import { PageHeader } from "$lib/components/ui/page-header";
+  import { PageContainer } from "$lib/components/ui/page-container";
   import { apiRequest } from "$lib/api/client";
-  import { PRODUCTION_ROLE_LABELS, PROFILE_TYPE_LABELS } from "$lib/domain/labels";
-  import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
+  import { PRODUCTION_ROLE_LABELS, PROFILE_TYPE_LABELS, STAFF_DISCIPLINE_LABELS } from "$lib/domain/labels";
 
   type Person = {
     id: string;
@@ -29,22 +30,8 @@
 
   const pid = $derived($page.params.pid ?? "");
 
-  const DISCIPLINE_LABELS: Record<string, string> = {
-    SOUND: "음향",
-    LIGHTING: "조명",
-    STAGE_CREW: "무대",
-    PROPS: "소품",
-    COSTUME: "의상",
-    MAKEUP: "분장",
-    VIDEO: "영상",
-    FRONT_OF_HOUSE: "하우스",
-    PRODUCTION_ASSISTANT: "진행",
-    ACCOMPANIST: "반주",
-    OTHER: "기타"
-  };
-
   let people = $state<Person[]>([]);
-  let title = $state("참여자");
+  let title = $state("");
   let loading = $state(true);
 
   let loadError = $state("");
@@ -75,7 +62,7 @@
   $effect(() => {
     const id = pid;
     const controller = new AbortController();
-    people = []; title = "공연팀"; search = "";
+    people = []; title = ""; search = "";
     void loadPage(id, controller.signal);
     return () => controller.abort();
   });
@@ -87,7 +74,7 @@
       parts.push(`배역 · ${cast.join(", ")}`);
     }
     const staff = person.staffAssignments.map(
-      (assignment) => assignment.customLabel ?? DISCIPLINE_LABELS[assignment.discipline] ?? assignment.discipline
+      (assignment) => assignment.customLabel ?? STAFF_DISCIPLINE_LABELS[assignment.discipline] ?? assignment.discipline
     );
     if (staff.length > 0) {
       parts.push(`담당 · ${staff.join(", ")}`);
@@ -100,36 +87,24 @@
 </script>
 
 <svelte:head>
-  <title>공연팀 — {title}</title>
+  <title>공연팀 — {title || "공연"}</title>
 </svelte:head>
 
-<div class="mx-auto w-full max-w-xl">
-  <div class="flex items-center gap-1 py-2">
-    <Button href={`/app/p/${pid}`} variant="ghost" size="icon" class="-ms-2 size-11" aria-label="공연 홈으로">
-      <ChevronLeftIcon />
-    </Button>
-    <div>
-      <h1 class="text-xl font-bold tracking-tight">공연팀</h1>
-      <p class="text-muted-foreground text-sm">{title}{#if !loading && !loadError} · {people.length}명{/if}</p>
-    </div>
-  </div>
+<PageContainer>
+  <PageHeader title="공연팀" description={[title, !loading && !loadError ? `${people.length}명` : ""].filter(Boolean).join(" · ")} />
 
   {#if !loading && !loadError && people.length}<label class="mt-4 grid gap-2 text-sm font-medium">공연팀 찾기<Input class="min-h-11" type="search" bind:value={search} placeholder="이름·역할·배역·담당 분야 검색" /></label><p class="mt-2 text-xs text-muted-foreground" role="status">{filteredPeople.length}명 표시</p>{/if}
 
   {#if loading}
-    <div class="mt-4 space-y-2">
-      {#each Array(5) as _, i (i)}
-        <Skeleton class="h-16 w-full rounded-2xl" />
-      {/each}
-    </div>
+    <LoadingBlock class="mt-4" lines={5} />
   {:else if loadError}
     <ErrorPanel class="mt-4" title="공연팀을 불러오지 못했어요" message={loadError} onRetry={() => loadPage()} />
   {:else if people.length === 0}
-    <EmptyState class="mt-4" title="아직 참여자가 없어요" description="운영팀이 참여자를 배정하거나 초대하면 이곳에서 확인할 수 있어요." />
+    <EmptyState class="mt-4" title="아직 공연팀 멤버가 없어요" description="제작진이 멤버를 배정하거나 초대하면 이곳에서 확인할 수 있어요." />
   {:else if filteredPeople.length === 0}
-    <EmptyState class="mt-4" title="검색에 맞는 참여자가 없어요" description="이름이나 담당 분야를 바꿔 검색해 보세요.">{#snippet action()}<Button variant="outline" class="min-h-11" onclick={() => search = ""}>검색어 지우기</Button>{/snippet}</EmptyState>
+    <EmptyState class="mt-4" title="검색 결과가 없어요" description="이름이나 담당 분야를 바꿔 검색해 주세요.">{#snippet action()}<Button variant="outline" class="min-h-11" onclick={() => search = ""}>검색어 지우기</Button>{/snippet}</EmptyState>
   {:else}
-    <div class="mt-4 grid gap-2">
+    <div class="mt-4 grid gap-2 md:grid-cols-2">
       {#each filteredPeople as person (person.id)}
         <div class="bg-card flex items-center gap-4 rounded-2xl px-5 py-4">
           <Avatar.Root class="size-10 rounded-xl">
@@ -154,4 +129,4 @@
       {/each}
     </div>
   {/if}
-</div>
+</PageContainer>

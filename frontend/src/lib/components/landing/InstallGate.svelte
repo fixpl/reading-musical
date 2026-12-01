@@ -47,17 +47,17 @@
   function useWeb() { onSkip(); void goto("/app"); }
 </script>
 
-<main class="bg-background text-foreground flex min-h-dvh flex-col px-6 pt-[max(2rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+<main id="main-content" tabindex="-1" class="bg-background text-foreground flex min-h-dvh flex-col px-6 pt-[max(2rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))]">
   <div class="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center gap-8">
     <!-- 홈 화면에 이렇게 생겨요 -->
     <div class="flex flex-col items-center gap-2" aria-hidden="true">
       <BrandMark size={48} />
-      <span class="text-muted-foreground text-[13px] font-medium">아트브릿지</span>
+      <span class="text-muted-foreground text-sm font-medium">아트브릿지</span>
     </div>
 
     <div class="space-y-2 text-center">
       <h1 class="text-2xl font-bold tracking-tight text-balance">웹에서도, 홈 화면에서도 열 수 있어요</h1>
-      <p class="text-muted-foreground text-[15px] leading-relaxed">홈 화면에서 내 공연·연습·일정을 바로 열 수 있어요. 설치 없이 웹에서도 같은 기능을 사용할 수 있어요.</p>
+      <p class="text-muted-foreground text-base leading-relaxed">홈 화면에서 내 공연·연습·일정을 바로 열 수 있어요. 설치 없이 웹에서도 같은 기능을 사용할 수 있어요.</p>
     </div>
 
     <Button class="min-h-12 w-full" onclick={useWeb}>설치 없이 웹에서 시작하기</Button>
@@ -70,7 +70,7 @@
     {#if installError}<p role="alert" class="text-destructive text-sm">{installError}</p>{/if}
 
     {#if installed}
-      <div class="rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-5 text-center" role="status">
+      <div class="rounded-2xl border border-success/40 bg-success/10 p-5 text-center" role="status">
         <p class="font-semibold">추가했어요</p>
         <p class="mt-1 text-sm leading-relaxed">홈 화면의 아트브릿지 아이콘으로 열면 로그인부터 시작해요.</p>
       </div>
@@ -83,7 +83,7 @@
     {:else if deferred}
       <Button variant="outline" class="min-h-12 w-full" onclick={install}>홈 화면에 추가</Button>
     {:else if platform === "ios-safari"}
-      <ol class="space-y-4 text-[15px] leading-snug">
+      <ol class="space-y-4 text-base leading-snug">
         <li class="flex items-center gap-3">
           <span class="bg-muted flex size-11 shrink-0 items-center justify-center rounded-xl" aria-hidden="true">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M8 7l4-4 4 4M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1" /></svg>
@@ -107,7 +107,7 @@
         <Button variant="outline" class="min-h-11 w-full" onclick={copyLink}>{copied ? "주소를 복사했어요" : "주소 복사"}</Button>
       </div>
     {:else}
-      <ol class="space-y-4 text-[15px] leading-snug">
+      <ol class="space-y-4 text-base leading-snug">
         <li class="flex items-center gap-3"><span class="bg-muted flex size-11 shrink-0 items-center justify-center rounded-xl text-lg font-bold" aria-hidden="true">⋮</span><span>브라우저 오른쪽 위의 <strong>메뉴</strong>를 눌러 주세요</span></li>
         <li class="flex items-center gap-3"><span class="bg-muted flex size-11 shrink-0 items-center justify-center rounded-xl text-lg" aria-hidden="true">＋</span><span><strong>앱 설치</strong> 또는 <strong>홈 화면에 추가</strong>를 골라 주세요</span></li>
       </ol>

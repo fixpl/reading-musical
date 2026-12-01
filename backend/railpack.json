@@ -16,6 +16,6 @@
     }
   },
   "deploy": {
-    "startCommand": "if [ \"${PROCESS_ROLE:-api}\" = \"mail-worker\" ]; then npm run mail:worker:prod; else npm run prisma:deploy && npm run start; fi"
+    "startCommand": "case \"${PROCESS_ROLE:-api}\" in mail-worker) npm run mail:worker:prod ;; assistant-worker) npm run assistant:worker:prod ;; api) npm run prisma:deploy && npm run start ;; *) echo \"Unknown PROCESS_ROLE\" >&2; exit 1 ;; esac"
   }
 }

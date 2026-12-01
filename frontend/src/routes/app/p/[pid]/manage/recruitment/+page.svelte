@@ -2,13 +2,14 @@
   import { page } from "$app/stores";
   import { beforeNavigate, goto } from "$app/navigation";
   import { onDestroy, tick, untrack } from "svelte";
-  import { Plus, Users, ArrowUpRight, RefreshCw, CalendarDays, MapPin } from "@lucide/svelte";
+  import { Plus, ArrowUpRight, RefreshCw, CalendarDays, MapPin } from "@lucide/svelte";
   import { toast } from "svelte-sonner";
   import { Button } from "$lib/components/ui/button";
   import { Badge } from "$lib/components/ui/badge";
   import { PageHeader } from "$lib/components/ui/page-header";
-  import { Skeleton } from "$lib/components/ui/skeleton";
   import { ErrorPanel } from "$lib/components/ui/error-panel";
+  import { ForbiddenPanel } from "$lib/components/ui/forbidden-panel";
+  import { LoadingBlock } from "$lib/components/ui/loading-block";
   import { EmptyState } from "$lib/components/ui/empty-state";
   import { ConfirmDialog, type ConfirmAsk } from "$lib/components/ui/confirm-dialog";
   import { ApiError } from "$lib/api/client";
@@ -214,7 +215,6 @@
       if (wasCreating) roundsTotal += 1;
       applyRound(result); selected = result; creating = false; formDocument = documentFor(result); formDirty = false;
       actionMessage = "모집 초안을 저장했어요. 내용을 확인한 뒤 게시하면 회원들이 지원할 수 있어요.";
-      toast.success("모집 초안을 저장했어요");
       if (wasCreating) void fetchRounds(0, false, id, version);
     } catch (error) {
       if (!current(id, version)) return;
@@ -242,7 +242,7 @@
       if (!latest) throw new Error("현재 목록에서 이 모집을 찾지 못했어요. 목록을 새로 불러오고 모집을 다시 선택해 주세요. 입력한 내용은 남아 있어요.");
       rounds = result.items; roundsTotal = result.total; roundsOffset = result.offset; roundsHasMore = result.hasMore;
       selected = latest; formDocument = documentFor(latest); formDirty = false; formError = ""; draftStale = false; reviewsStale = false;
-      actionMessage = "최신 모집 상태를 확인했어요.";
+      actionMessage = "최신 모집 상태를 불러왔어요.";
       if (latest.status !== "DRAFT") await fetchApplications(applicationsOffset, rid);
     } catch (error) { if (current(id, version) && selected?.id === rid) actionError = error instanceof Error ? error.message : "최신 상태를 불러오지 못했어요. 입력한 내용은 그대로예요."; }
     finally { if (current(id, version)) busy = ""; }
@@ -255,7 +255,7 @@
       ? { title: "이 모집을 게시할까요?", description: "게시하면 회원들이 지원할 수 있어요. 게시한 뒤에는 내용·자리·정원·마감일을 바꿀 수 없으니 조건이 달라지면 새 모집을 작성해 주세요.", confirmLabel: "모집 게시" }
       : action === "close"
         ? { title: "지원 접수를 마감할까요?", description: "새 지원과 재지원을 받지 않아요. 이미 접수한 지원서는 계속 검토하고 승인할 수 있어요.", confirmLabel: "접수 마감" }
-        : { title: "이 모집을 취소할까요?", description: "검토가 끝나지 않은 지원은 모집 취소로 종료돼요. 이미 참여가 확정된 공연 멤버는 유지돼요. 저장하지 않은 초안 수정은 남지 않아요.", confirmLabel: "모집 취소", destructive: true };
+        : { title: "이 모집을 취소할까요?", description: "검토가 끝나지 않은 지원은 함께 종료돼요. 이미 참여가 확정된 공연 멤버는 유지돼요. 저장하지 않은 초안 수정은 남지 않아요.", confirmLabel: "모집 취소", destructive: true };
     const answer = await confirmation.ask(options);
     if (!answer.confirmed || !current(id, version) || selected?.id !== round.id || busy) return;
     busy = action; actionError = ""; actionMessage = "";
@@ -265,14 +265,12 @@
         : await cancelRecruitmentRound(id, round.id, round.revision);
       if (!current(id, version) || selected?.id !== round.id) return;
       applyRound(result); formDocument = documentFor(result); formDirty = false; formError = "";
-      actionMessage = action === "publish" ? "모집을 게시했어요. 회원들이 ‘참여할 공연 찾기’에서 지원할 수 있어요." : action === "close" ? "접수를 마감했어요. 기존 지원은 계속 검토할 수 있어요." : "모집을 취소했어요. 이미 확정한 멤버는 그대로예요.";
-      toast.success(action === "publish" ? "모집을 게시했어요" : action === "close" ? "접수를 마감했어요" : "모집을 취소했어요");
+      actionMessage = action === "publish" ? "모집을 게시했어요. 회원들이 ‘참여할 공연 찾기’에서 지원할 수 있어요." : action === "close" ? "접수를 마감했어요. 기존 지원은 계속 검토할 수 있어요." : "모집을 종료했어요. 이미 확정한 멤버는 그대로예요.";
       if (result.status !== "DRAFT") await fetchApplications(0, result.id);
     } catch (error) {
       if (!current(id, version) || selected?.id !== round.id) return;
       if (error instanceof ApiError && error.status === 409) { draftStale = true; actionError = "다른 창에서 모집 상태가 바뀌었어요. 최신 상태를 확인한 뒤 다시 진행해 주세요."; }
-      else actionError = error instanceof Error ? error.message : "모집 상태를 바꾸지 못했어요.";
-      toast.error(actionError);
+      else actionError = error instanceof Error ? error.message : "모집 상태를 바꾸지 못했어요. 잠시 뒤 다시 시도해 주세요.";
     } finally { if (current(id, version)) busy = ""; }
   }
   async function review(application: RecruitmentApplication, status: RecruitmentReviewStatus) {
@@ -293,42 +291,39 @@
       applications = applications.map((item) => item.id === result.id ? result : item);
       reviewNotes = { ...reviewNotes, [result.id]: "" }; applyRound(result.round);
       actionMessage = status === "APPROVED" ? `${result.applicantName}님을 ${role}로 공연팀에 추가했어요. ${result.position.role === "ACTOR" ? "배역을 배정해 주세요." : "담당 직무를 지정해 주세요."}` : "지원 상태를 바꿨어요. 지원자에게 알림으로 안내했어요.";
-      toast.success(status === "APPROVED" ? "공연 참여를 승인했어요" : "지원 상태를 바꿨어요");
     } catch (error) {
       if (!current(id, version) || selected?.id !== rid) return;
       if (error instanceof ApiError && error.status === 409) { reviewsStale = true; actionError = "지원 상태나 남은 정원이 바뀌었어요. 입력한 말은 남아 있어요. 최신 모집·지원 상태를 확인해 주세요."; }
       else actionError = error instanceof Error ? error.message : "지원 상태를 바꾸지 못했어요. 입력한 말은 그대로예요.";
-      toast.error(actionError);
     } finally { if (current(id, version)) busy = ""; }
   }
 </script>
 
-<svelte:head><title>모집 관리 — 아트브릿지</title></svelte:head>
+<svelte:head><title>배우·스태프 모집 — 아트브릿지</title></svelte:head>
 
 <div class="mx-auto w-full max-w-6xl">
-  <PageHeader title="모집 관리" description={productionTitle || "배우와 스태프를 모집하고 지원서를 검토해요."}>
+  <PageHeader title="배우·스태프 모집" description={productionTitle || undefined}>
     {#snippet actions()}
-      <Button href={`/app/p/${pid}/manage/members`} variant="outline" size="touch"><Users class="size-4" />공연 멤버</Button>
       {#if !loading && !forbidden && !loadError}<Button size="touch" disabled={Boolean(busy) || roundsLoading} onclick={startNew}><Plus class="size-4" />새 모집 작성</Button>{/if}
     {/snippet}
   </PageHeader>
   {#if loading}
-    <Skeleton class="mt-4 h-80 w-full rounded-xl" />
+    <LoadingBlock class="mt-4" lines={6} />
   {:else if forbidden}
-    <div class="mt-4 rounded-xl border bg-card p-6"><h2 class="font-semibold">모집을 관리할 권한이 없어요</h2><p class="text-muted-foreground mt-2 text-sm leading-6">모집은 이 공연의 기획 담당자나 관리자가 작성하고 검토해요.</p><Button href={`/app/p/${pid}`} size="touch" variant="outline" class="mt-4">공연 홈으로</Button></div>
+    <ForbiddenPanel class="mt-4" />
   {:else if loadError}
     <ErrorPanel class="mt-4" title="모집 관리를 불러오지 못했어요" message={loadError} onRetry={() => initialize(pid)} />
   {:else}
-    <div class="mt-4 rounded-xl border border-amber-200 bg-amber-50/60 p-4 text-sm leading-6 dark:border-amber-900 dark:bg-amber-950/25">
+    <div class="mt-4 rounded-xl border border-warning/30 bg-warning/10 p-4 text-sm leading-6 ">
       <p class="font-medium">지원 승인까지 마치면 공연팀에 연결돼요.</p>
       <p class="text-muted-foreground mt-1">모집을 게시해도 내부 자료가 열리지는 않아요. 승인한 뒤 배우·스태프로 참여하며, 배역·담당 직무·출연진 공개는 각각 따로 정해요.</p>
     </div>
     <div class="mt-6 grid items-start gap-5 lg:grid-cols-[17rem_minmax(0,1fr)]">
       <aside class="min-w-0 rounded-xl border bg-card p-4" aria-labelledby="rounds-heading">
-        <div class="mb-3 flex items-center justify-between gap-2"><h2 id="rounds-heading" class="font-semibold">모집 회차 <span class="text-muted-foreground ml-1 text-sm font-normal">{roundsTotal}개</span></h2><Button size="icon-touch" variant="ghost" aria-label="모집 목록 새로 확인" disabled={Boolean(busy) || roundsLoading} onclick={() => fetchRounds(roundsOffset)}><RefreshCw class="size-4" /></Button></div>
+        <div class="mb-3 flex items-center justify-between gap-2"><h2 id="rounds-heading" class="font-semibold">모집 회차 <span class="text-muted-foreground ml-1 text-sm font-normal">{roundsTotal}개</span></h2><Button size="icon-touch" variant="ghost" aria-label="모집 목록 새로고침" disabled={Boolean(busy) || roundsLoading} onclick={() => fetchRounds(roundsOffset)}><RefreshCw class="size-4" /></Button></div>
         {#if roundsError}<div role="alert" class="mb-3 text-sm leading-6 text-destructive">{roundsError}<Button class="mt-2" size="touch" variant="outline" disabled={roundsLoading} onclick={() => fetchRounds(roundsOffset)}>다시 불러오기</Button></div>{/if}
         {#if roundsLoading}<p role="status" class="text-muted-foreground mb-3 text-sm">모집 목록을 확인하고 있어요…</p>{/if}
-        {#if rounds.length === 0 && !roundsLoading && !roundsError}<p class="text-muted-foreground py-6 text-sm leading-6">등록한 모집이 없어요.<br />새 모집에서 필요한 자리를 적어 주세요.</p>{/if}
+        {#if rounds.length === 0 && !roundsLoading && !roundsError}<p class="text-muted-foreground py-6 text-sm leading-6">등록한 모집이 없어요.</p>{/if}
         <div class="grid gap-2">
           {#each rounds as round (round.id)}
             <button type="button" aria-pressed={!creating && selected?.id === round.id} disabled={Boolean(busy) || roundsLoading} onclick={() => chooseRound(round)} class="focus-visible:ring-ring min-h-20 min-w-0 rounded-xl border p-3 text-left transition-colors outline-none focus-visible:ring-2 disabled:opacity-50 {selected?.id === round.id && !creating ? 'border-primary bg-primary/5' : 'hover:bg-muted/50'}">
@@ -342,17 +337,17 @@
       </aside>
       <section class="min-w-0 space-y-5" aria-label="선택한 모집 관리">
         {#if actionError}<div role="alert" class="rounded-xl border border-destructive/20 bg-destructive/5 p-4 text-sm leading-6 text-destructive">{actionError}</div>{/if}
-        {#if actionMessage}<p role="status" class="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 text-sm leading-6 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300">{actionMessage}</p>{/if}
+        {#if actionMessage}<p role="status" class="rounded-xl border border-success/30 bg-success/10 p-4 text-sm leading-6">{actionMessage}</p>{/if}
         {#if creating || selected?.status === "DRAFT"}
           <section class="rounded-xl border bg-card p-4 sm:p-5" aria-labelledby="draft-heading">
             <div class="mb-5 flex flex-wrap items-center justify-between gap-3"><div><h2 id="draft-heading" tabindex="-1" class="scroll-mt-20 text-lg font-semibold outline-none">{creating ? "새 모집 작성" : "모집 초안"}</h2><p class="text-muted-foreground mt-1 text-sm leading-6">공연에 필요한 자리와 참여 조건을 정리해요. 게시 전까지는 회원에게 보이지 않아요.</p></div><Badge variant="outline">모집 준비</Badge></div>
             <ManagerRoundForm document={formDocument} busy={Boolean(busy)} error={formError} onsubmit={saveDocument} ondirty={(value) => { formDirty = value; }} />
-            {#if draftStale}<div class="mt-4 rounded-xl border border-amber-300 p-4 text-sm leading-6 dark:border-amber-800"><p>최신 초안을 불러오기 전까지 저장·게시를 멈춰 주세요. 현재 입력은 남아 있으니 필요한 내용을 먼저 확인해 주세요.</p><Button class="mt-3" size="touch" variant="outline" disabled={Boolean(busy)} onclick={refreshSelected}>최신 초안 불러오기</Button></div>{/if}
-            {#if selected && !creating}<div class="mt-6 flex flex-wrap items-center justify-between gap-3 border-t pt-4"><p class="text-muted-foreground max-w-sm text-xs leading-5">게시한 뒤에는 모집 조건을 고칠 수 없어요. 초안을 확인한 뒤 게시해 주세요.</p><div class="flex flex-wrap gap-2"><Button size="touch" variant="outline" disabled={Boolean(busy) || draftStale} onclick={() => changeRoundStatus("cancel")}>모집 취소</Button><Button size="touch" disabled={Boolean(busy) || formDirty || draftStale} onclick={() => changeRoundStatus("publish")}>{busy === "publish" ? "게시 중…" : "모집 게시"}</Button></div></div>{/if}
+            {#if draftStale}<div class="mt-4 rounded-xl border border-warning/40 p-4 text-sm leading-6 "><p>최신 초안을 불러오기 전까지 저장·게시를 멈춰 주세요. 현재 입력은 남아 있으니 필요한 내용을 먼저 확인해 주세요.</p><Button class="mt-3" size="touch" variant="outline" disabled={Boolean(busy)} onclick={refreshSelected}>최신 초안 불러오기</Button></div>{/if}
+            {#if selected && !creating}<div class="mt-6 flex flex-wrap items-center justify-end gap-3 border-t pt-4"><div class="flex flex-wrap gap-2"><Button size="touch" variant="outline" disabled={Boolean(busy) || draftStale} onclick={() => changeRoundStatus("cancel")}>모집 취소</Button><Button size="touch" disabled={Boolean(busy) || formDirty || draftStale} onclick={() => changeRoundStatus("publish")}>{busy === "publish" ? "게시 중…" : "모집 게시"}</Button></div></div>{/if}
           </section>
         {:else if selected}
           <section class="rounded-xl border bg-card p-4 sm:p-5" aria-labelledby="selected-round-heading">
-            <div class="flex flex-wrap items-start justify-between gap-3"><div class="min-w-0"><span class="mb-3 inline-flex rounded-full border px-2 py-1 text-xs {recruitmentTone(selected.effectiveStatus)}">{RECRUITMENT_ROUND_LABELS[selected.effectiveStatus]}</span><h2 id="selected-round-heading" tabindex="-1" class="scroll-mt-20 break-words text-xl font-semibold leading-8 outline-none">{selected.title}</h2>{#if selected.summary}<p class="text-muted-foreground mt-2 break-words text-sm leading-6">{selected.summary}</p>{/if}</div><Button href={`/app/opportunities/${selected.id}`} size="touch" variant="outline">회원 화면<ArrowUpRight class="size-4" /></Button></div>
+            <div class="flex flex-wrap items-start justify-between gap-3"><div class="min-w-0"><span class="mb-3 inline-flex rounded-full border px-2 py-1 text-xs {recruitmentTone(selected.effectiveStatus)}">{RECRUITMENT_ROUND_LABELS[selected.effectiveStatus]}</span><h2 id="selected-round-heading" tabindex="-1" class="scroll-mt-20 break-words text-xl font-semibold leading-8 outline-none">{selected.title}</h2>{#if selected.summary}<p class="text-muted-foreground mt-2 break-words text-sm leading-6">{selected.summary}</p>{/if}</div><Button href={`/app/opportunities/${selected.id}`} size="touch" variant="outline">지원자 화면 보기<ArrowUpRight class="size-4" /></Button></div>
             <dl class="mt-5 grid gap-4 rounded-xl bg-muted/40 p-4 text-sm sm:grid-cols-2"><div><dt class="text-muted-foreground flex items-center gap-1.5"><MapPin class="size-4" />활동 지역</dt><dd class="mt-1 break-words">{selected.region || "미정"}</dd></div><div><dt class="text-muted-foreground flex items-center gap-1.5"><CalendarDays class="size-4" />참여 기간</dt><dd class="mt-1">{recruitmentPeriod(selected.activityStartDate, selected.activityEndDate)}</dd></div><div class="sm:col-span-2"><dt class="text-muted-foreground">접수 마감</dt><dd class="mt-1">{selected.deadlineAt ? `${recruitmentDateTime(selected.deadlineAt)} (한국 시간)` : "별도 마감 전까지 접수"}</dd></div></dl>
             <div class="mt-4 grid gap-2" aria-label="모집 자리별 정원">{#each selected.positions as position (position.id)}<div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-3 text-sm"><div class="min-w-0"><span class="text-muted-foreground mr-2 text-xs">{RECRUITMENT_ROLE_LABELS[position.role]}</span><span class="break-words font-medium">{position.label}</span></div><span class="shrink-0 font-medium {position.approvedCount >= position.capacity ? 'text-primary' : ''}">{position.approvedCount} / {position.capacity}명 확정</span></div>{/each}</div>
             {#if selected.description}<div class="mt-5"><h3 class="text-sm font-semibold">모집 내용</h3><p class="mt-2 whitespace-pre-wrap break-words text-sm leading-7">{selected.description}</p></div>{/if}
@@ -361,12 +356,12 @@
             {#if selected.status !== "CANCELLED"}<div class="mt-4 flex flex-wrap justify-end gap-2 border-t pt-4">{#if selected.status === "OPEN"}<Button variant="outline" size="touch" disabled={Boolean(busy) || draftStale} onclick={() => changeRoundStatus("close")}>접수 마감</Button>{/if}<Button variant="destructive" size="touch" disabled={Boolean(busy) || draftStale} onclick={() => changeRoundStatus("cancel")}>모집 취소</Button></div>{:else}<p class="text-muted-foreground mt-4 rounded-lg bg-muted/50 p-3 text-sm leading-6">취소한 모집은 다시 열 수 없어요. 이미 참여가 확정된 멤버는 공연팀에 남아 있어요.</p>{/if}
           </section>
         {:else}
-          <EmptyState title="첫 모집을 작성해 보세요" description="배우와 스태프 자리를 등록하고, 지원서를 받아 공연팀을 구성할 수 있어요.">{#snippet action()}<Button size="touch" onclick={startNew}><Plus class="size-4" />새 모집 작성</Button>{/snippet}</EmptyState>
+          <EmptyState title="아직 모집이 없어요" description="배우와 스태프 자리를 등록하고, 지원서를 받아 공연팀을 구성할 수 있어요.">{#snippet action()}<Button size="touch" onclick={startNew}><Plus class="size-4" />새 모집 작성</Button>{/snippet}</EmptyState>
         {/if}
-        {#if (draftStale || reviewsStale) && selected?.status !== "DRAFT"}<div class="rounded-xl border border-amber-300 p-4 text-sm leading-6 dark:border-amber-800"><p>다른 창에서 바뀐 모집·지원 상태를 먼저 확인해 주세요. 보내지 않은 말은 유지돼요.</p><Button size="touch" variant="outline" class="mt-3" disabled={Boolean(busy)} onclick={refreshSelected}>최신 모집·지원 상태 확인</Button></div>{/if}
+        {#if (draftStale || reviewsStale) && selected?.status !== "DRAFT"}<div class="rounded-xl border border-warning/40 p-4 text-sm leading-6 "><p>다른 창에서 바뀐 모집·지원 상태를 먼저 확인해 주세요. 보내지 않은 말은 유지돼요.</p><Button size="touch" variant="outline" class="mt-3" disabled={Boolean(busy)} onclick={refreshSelected}>최신 내용 불러오기</Button></div>{/if}
         {#if selected && !creating && selected.status !== "DRAFT"}
           <section class="rounded-xl border bg-card p-4 sm:p-5" aria-labelledby="applications-heading">
-            <div class="flex flex-wrap items-center justify-between gap-3"><h2 id="applications-heading" class="text-lg font-semibold">접수한 지원 <span class="text-muted-foreground ml-1 text-sm font-normal">{applicationsTotal}건</span></h2><Button size="touch" variant="outline" disabled={Boolean(busy) || applicationsLoading} onclick={refreshSelected}><RefreshCw class="size-4" />최신 상태 확인</Button></div>
+            <div class="flex flex-wrap items-center justify-between gap-3"><h2 id="applications-heading" class="text-lg font-semibold">접수한 지원 <span class="text-muted-foreground ml-1 text-sm font-normal">{applicationsTotal}건</span></h2><Button size="touch" variant="outline" disabled={Boolean(busy) || applicationsLoading} onclick={refreshSelected}><RefreshCw class="size-4" />새로고침</Button></div>
             <p class="text-muted-foreground mt-2 text-sm leading-6">지원 내용과 참여 가능 시간을 확인하고 결과를 정해 주세요. 지원자에게 전할 말은 상태 변경과 함께 전달돼요.</p>
             {#if applicationsLoading}<p role="status" class="text-muted-foreground mt-4 text-sm">지원 목록을 불러오고 있어요…</p>{/if}
             {#if applicationsError}<ErrorPanel class="mt-4" title="지원 목록을 불러오지 못했어요" message={applicationsError} onRetry={() => fetchApplications(applicationsOffset)} />{:else if applications.length === 0 && !applicationsLoading}<EmptyState class="mt-4" title="아직 접수한 지원이 없어요" description={selected.status === "OPEN" && selected.effectiveStatus === "OPEN" ? "회원들이 모집을 보고 지원하면 이곳에서 확인할 수 있어요." : "이 모집에 접수된 지원서가 없어요."} />{/if}

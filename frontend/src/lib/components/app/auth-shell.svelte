@@ -1,15 +1,12 @@
 <script lang="ts">
-  import { page } from "$app/state";
   import type { Snippet } from "svelte";
-  import BrandMark from "$lib/components/ui/brand-mark.svelte";
   let { children }: { children: Snippet } = $props();
 </script>
 
-<div class="grid min-h-dvh lg:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]">
-  <div class="flex min-w-0 flex-col px-5 py-5 sm:px-10 sm:py-7">
-    <a href="/" class="flex min-h-11 w-fit max-w-full items-center gap-2.5 rounded-md font-semibold focus-visible:outline-2 focus-visible:outline-ring"><BrandMark size={30} class="shrink-0" /><span class="min-w-0 [overflow-wrap:anywhere]">{page.data.site?.info.siteName || "아트브릿지"}</span></a>
-    <main class="flex flex-1 items-center justify-center py-10"><div class="w-full max-w-sm">{@render children()}</div></main>
-  </div>
+<div class="mx-auto grid w-full max-w-6xl lg:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]">
+  <main id="main-content" tabindex="-1" class="flex min-h-[32rem] min-w-0 scroll-mt-28 items-center justify-center px-5 py-10 sm:px-10 sm:py-14">
+    <div class="w-full max-w-sm">{@render children()}</div>
+  </main>
   <aside class="hidden min-w-0 flex-col justify-center border-s bg-muted/25 px-12 py-16 lg:flex xl:px-16" aria-labelledby="auth-participation">
     <h2 id="auth-participation" class="max-w-md text-2xl font-semibold tracking-tight">공연에 참여하는 방법</h2>
     <dl class="mt-6 max-w-md divide-y border-y text-sm">

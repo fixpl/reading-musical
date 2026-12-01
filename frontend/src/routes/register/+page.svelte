@@ -17,6 +17,8 @@
   import { captureSession, isCurrentSession, subscribeSession, type ClientSession } from "$lib/api/session";
   import { PROFILE_TYPE_LABELS } from "$lib/domain/labels";
 
+  import { accountLink, safeLoginReturn } from "$lib/domain/login-return";
+
   const passwordPattern = "(?=.*[A-Za-z])(?=.*[0-9]).{8,}";
 
   let name = $state("");
@@ -29,13 +31,13 @@
   let submitting = $state(false);
   let sessionChanged = $state(false);
   let accountCreated = $state(false);
+  let navigationFailed = $state(false);
   let signedIn = $state(false);
   let recoveryHref = $state("/app");
   let emailVerification = $state<{ getProof: (email: string) => RegistrationEmailProof | null; reset: (message: string) => void } | null>(null);
   let active = false;
   let viewSession: ClientSession | null = null;
   let submission: AbortController | null = null;
-  let inviteToken = $state("");
   let terms = $state(false);
   let privacy = $state(false);
   let age14 = $state(false);
@@ -44,6 +46,10 @@
   let marketing = $state(false);
   let requiredOpen = $state(false);
   let optionalOpen = $state(false);
+  const accountParams = $derived(new URLSearchParams($page.url.search));
+  const inviteToken = $derived(accountParams.get("invite") ?? "");
+  const returnTo = $derived(safeLoginReturn(accountParams.get("next")));
+
   const requiredCount = $derived(Number(age14) + Number(terms) + Number(privacy));
   const optionalCount = $derived(Number(optionalProfile) + Number(marketingPrivacy) + Number(marketing));
   const site = $derived($page.data.site);
@@ -52,7 +58,7 @@
   const registrationPolicies = $derived(site?.registration?.policies ?? site?.policies ?? []);
   const policy = (kind: LegalKind) => registrationPolicies.find((item) => item.kind === kind);
   const documentFor = (kind: LegalKind) => policy(kind) ?? displayPolicy(site, kind);
-  const phoneHelp = "연락처는 선택 항목이에요. 입력하지 않아도 가입할 수 있어요. 입력하는 경우 아래 선택 동의에서 연락처 수집·이용에 동의해 주세요.";
+  const phoneHelp = "입력하면 아래 선택 동의가 필요해요.";
   function setRequired(event: Event) {
     if (!registrationReady) return;
     terms = privacy = age14 = (event.currentTarget as HTMLInputElement).checked;
@@ -70,11 +76,9 @@
   onMount(() => {
     active = true;
     viewSession = captureSession();
-    const params = new URLSearchParams(window.location.search);
-    inviteToken = params.get("invite") ?? "";
-    email = params.get("email") ?? email;
+    email = accountParams.get("email") ?? email;
     signedIn = Boolean(viewSession.owner);
-    recoveryHref = inviteToken ? `/invite/${encodeURIComponent(inviteToken)}` : "/app";
+    recoveryHref = inviteToken ? `/invite/${encodeURIComponent(inviteToken)}` : returnTo ?? "/app";
     const unsubscribe = subscribeSession(() => {
       sessionChanged = true;
       submission?.abort();
@@ -139,14 +143,14 @@
         accountCreated = true;
         password = confirm = "";
       }
-      const destination = await finishVerifiedRegistration(registeredSession, inviteAtStart);
+      const destination = await finishVerifiedRegistration(registeredSession, inviteAtStart, returnTo);
       if (!isCurrentSession(registeredSession)) return;
       if (active) recoveryHref = destination;
       await goto(destination);
     } catch (error) {
       if (!active || !isCurrentSession(registeredSession ?? startSession)) return;
       if (accountCreated) {
-        errorMessage = "가입은 완료됐어요. 아래 버튼으로 계속해 주세요.";
+        navigationFailed = true;
         return;
       }
       errorMessage = error instanceof Error ? error.message : "가입하지 못했어요. 입력 내용을 확인해 주세요.";
@@ -175,12 +179,12 @@
     </div>
 
     {#if signedIn}
-      <p role="status" class="text-sm leading-6">로그인되어 있어요. {inviteToken ? "초대 화면에서 공연 참여를 확인해 주세요." : "내 공연에서 일정을 확인해 주세요."}</p>
-      <Button href={recoveryHref} class="min-h-12 w-full">{inviteToken ? "초대 확인하기" : "내 공연으로 이동"}</Button>
+      <p role="status" class="text-sm leading-6">로그인되어 있어요. {inviteToken ? "초대 화면에서 공연 참여를 확인해 주세요." : returnTo ? "이어서 진행할 수 있어요." : "내 공연에서 일정을 확인해 주세요."}</p>
+      <Button href={recoveryHref} class="min-h-12 w-full">{inviteToken ? "초대 확인하기" : returnTo ? "이어서 진행하기" : "내 공연으로 이동"}</Button>
     {:else}
     <form class="grid gap-5" onsubmit={handleSubmit} aria-busy={submitting}>
       <div class="grid gap-2">
-        <Label for="name">이름 <span class="text-destructive">*</span></Label>
+        <Label for="name">이름 <span class="text-xs font-normal text-muted-foreground">(필수)</span></Label>
         <Input id="name" class="min-h-11" autocomplete="name" bind:value={name} required maxlength={60} placeholder="실명을 입력해 주세요" />
       </div>
       <RegistrationEmailVerification bind:this={emailVerification} bind:email disabled={submitting || !registrationReady || sessionChanged || accountCreated} />
@@ -190,7 +194,7 @@
             <Label for="phone">연락처 <span class="ml-1 text-xs font-normal text-muted-foreground">선택</span></Label>
             <FieldHelp id="phone-help" title="연락처 입력 안내" text={phoneHelp} />
           </div>
-          <Input id="phone" class="h-10 w-full" type="tel" autocomplete="tel" aria-describedby="phone-help-description" bind:value={phone} maxlength={40} disabled={submitting || !contactReady} placeholder="선택 입력" />
+          <Input id="phone" class="h-10 w-full" type="tel" autocomplete="tel" aria-describedby="phone-help-description" bind:value={phone} maxlength={40} disabled={submitting || !contactReady} />
         </div>
         <div class="flex min-w-0 flex-col gap-2">
           <div class="flex h-7 items-center gap-1">
@@ -209,7 +213,7 @@
       </div>
       <div class="grid gap-2">
         <div class="flex h-7 items-center gap-1">
-          <Label for="password">비밀번호 <span class="text-destructive">*</span></Label>
+          <Label for="password">비밀번호 <span class="text-xs font-normal text-muted-foreground">(필수)</span></Label>
           <FieldHelp id="password-help" title="비밀번호 설정 안내" text="영문과 숫자를 모두 포함해 8자 이상 입력해 주세요. 아래 비밀번호 확인란에도 같은 비밀번호를 입력해 주세요." />
         </div>
         <Input
@@ -226,7 +230,7 @@
         />
       </div>
       <div class="grid gap-2">
-        <Label for="confirm">비밀번호 확인 <span class="text-destructive">*</span></Label>
+        <Label for="confirm">비밀번호 확인 <span class="text-xs font-normal text-muted-foreground">(필수)</span></Label>
         <Input id="confirm" class="min-h-11" type="password" autocomplete="new-password" bind:value={confirm} required minlength={8} />
       </div>
 
@@ -253,7 +257,7 @@
         </section>
         <section class="rounded-xl bg-muted/25 px-3 py-1" aria-label="선택 동의">
           <div class="flex min-h-11 items-center justify-between gap-3 text-sm">
-            <span>선택 동의 <span class="ml-1 text-xs text-muted-foreground">{optionalCount ? `${optionalCount}개 선택` : "동의하지 않아도 가입 가능"}</span></span>
+            <span>선택 동의 <span class="ml-1 text-xs text-muted-foreground">{optionalCount ? `${optionalCount}개 선택` : "동의하지 않아도 가입할 수 있어요"}</span></span>
             <button id="optional-agreement-toggle" type="button" aria-expanded={optionalOpen} aria-controls="optional-agreement-details" aria-label={`선택 동의 ${optionalOpen ? "닫기" : "열기"}`} class="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring" onclick={() => optionalOpen = !optionalOpen}>{optionalOpen ? "닫기" : "열기"}<ChevronDownIcon aria-hidden="true" class={`size-3.5 transition-transform motion-reduce:transition-none ${optionalOpen ? "rotate-180" : ""}`} /></button>
           </div>
           <div id="optional-agreement-details" hidden={!optionalOpen}>
@@ -281,8 +285,8 @@
       {#if sessionChanged}
         <Button href={`${$page.url.pathname}${$page.url.search}`} variant="outline" class="min-h-12 w-full">가입 화면 다시 열기</Button>
       {:else if accountCreated}
-        <p role="status" class="text-sm leading-6">회원가입을 완료했어요.</p>
-        <Button href={recoveryHref} class="min-h-12 w-full">{inviteToken ? "초대 확인하기" : "내 공연으로 이동"}</Button>
+        <p role="status" class="text-sm leading-6">{navigationFailed ? "회원가입을 완료했어요. 이동하지 못했어요. 아래 버튼으로 이어 가 주세요." : "회원가입을 완료했어요."}</p>
+        <Button href={recoveryHref} class="min-h-12 w-full">{inviteToken ? "초대 확인하기" : returnTo ? "이어서 진행하기" : "내 공연으로 이동"}</Button>
       {:else}
         <Button type="submit" class="min-h-12 w-full" disabled={submitting || !registrationReady}>
           {submitting ? "가입 중…" : "가입하기"}
@@ -293,7 +297,7 @@
 
     <p class="text-muted-foreground text-center text-sm">
       이미 계정이 있나요?
-      <a class="text-foreground inline-flex min-h-11 items-center font-medium underline underline-offset-4" href="/login">로그인</a>
+      <a class="text-foreground inline-flex min-h-11 items-center font-medium underline underline-offset-4" href={accountLink("/login", inviteToken, email || accountParams.get("email") || "", returnTo)}>로그인</a>
     </p>
   </div>
 </AuthShell>

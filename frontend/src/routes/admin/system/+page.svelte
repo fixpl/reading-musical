@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import AdminPage from "$lib/components/admin/AdminPage.svelte";
   import { Button } from "$lib/components/ui/button";
   import { PageHeader } from "$lib/components/ui/page-header";
   import { ErrorPanel } from "$lib/components/ui/error-panel";
@@ -16,6 +17,10 @@
     mail: { transport: string; from: string | null; real: boolean; reason?: "PAUSED" | "CONFIGURATION_REQUIRED" | "INVALID_TRANSPORT" };
     swagger: boolean;
   };
+  const ENV_LABELS: Record<string, string> = { production: "운영 환경", development: "개발 환경", test: "테스트 환경", staging: "점검 환경" };
+  const MAIL_TRANSPORT_LABELS: Record<string, string> = { smtp: "SMTP 서버", resend: "Resend 전송", json: "개발용 기록" };
+  const envLabel = (value: string) => ENV_LABELS[value] ?? "알 수 없는 환경";
+  const mailTransportLabel = (value: string) => MAIL_TRANSPORT_LABELS[value.toLowerCase()] ?? "알 수 없는 방식";
   let health = $state<Health | null>(null);
   let loading = $state(true);
   let error = $state("");
@@ -55,12 +60,12 @@
       },
       {
         title: "파일 저장소", tone: !h.storage.ok || corsBlocked ? "danger" : h.storage.driver === "local" ? "neutral" : "success",
-        status: !h.storage.ok ? "연결 실패" : corsBlocked ? "업로드 차단" : h.storage.driver === "local" ? "개발용 디스크" : "R2 연결됨",
+        status: !h.storage.ok ? "연결 실패" : corsBlocked ? "업로드 차단" : h.storage.driver === "local" ? "개발용 디스크" : "연결됨",
         fields: [
           { name: "버킷", value: h.storage.bucket ? `${h.storage.bucket}${h.storage.prefix ? ` / ${h.storage.prefix}` : ""}` : "" },
           ...h.storage.cors.map((item) => ({ name: item.allowed ? "업로드 허용" : "업로드 차단", value: item.origin }))
         ],
-        note: h.storage.error ?? (corsBlocked ? "차단된 주소를 Cloudflare R2의 CORS 설정에서 확인해 주세요." : h.storage.driver === "local" ? "이 서버의 디스크에 파일을 저장해요." : undefined)
+        note: h.storage.error ?? (corsBlocked ? "차단된 주소를 파일 저장소의 업로드 허용 설정에서 확인해 주세요." : h.storage.driver === "local" ? "이 서버의 디스크에 파일을 저장해요." : undefined)
       },
       {
         title: "데이터베이스", tone: h.db.ok ? "success" : "danger", status: h.db.ok ? "연결됨" : "연결 실패",
@@ -70,24 +75,26 @@
       {
         title: "메일", tone: h.mail.real || localMail ? "neutral" : "warning",
         status: mailPaused ? "발송 보류" : h.mail.real ? "발송 설정 확인" : localMail ? "개발용 기록" : "설정 확인 필요",
-        fields: [{ name: "전송 방식", value: h.mail.transport }, { name: "보내는 주소", value: h.mail.from ?? "" }],
+        fields: [{ name: "전송 방식", value: mailTransportLabel(h.mail.transport) }, { name: "보내는 주소", value: h.mail.from ?? "" }],
         note: mailPaused ? "발송이 멈춰 있어요. 이메일 인증을 이용하려면 발송 설정을 확인해 주세요."
           : h.mail.real ? "실제 수신 여부는 테스트 메일로 확인해 주세요."
             : localMail ? "메일을 발송하는 대신 기록을 남겨요." : undefined
       },
       {
         title: "API 문서", tone: h.env === "production" && h.swagger ? "warning" : "neutral", status: h.swagger ? "공개" : "비공개",
-        fields: [], note: h.env === "production" && h.swagger ? "운영 환경에서 Swagger가 공개되어 있어요." : undefined
+        fields: [], note: h.env === "production" && h.swagger ? "운영 환경에서 API 문서가 공개돼 있어요." : undefined
       }
     ];
   });
   const issues = $derived(checks.filter((check) => check.tone === "danger" || check.tone === "warning").length);
 </script>
 
-<svelte:head><title>시스템 점검 — 운영 콘솔</title></svelte:head>
-<div class="mx-auto w-full min-w-0 max-w-4xl space-y-5">
+<AdminPage>
   <PageHeader title="시스템 점검">
-    {#snippet actions()}<Button variant="outline" size="touch" disabled={loading} onclick={() => load(true)}>{loading ? "점검 중…" : "다시 점검"}</Button>{/snippet}
+    {#snippet actions()}
+      <Button href="/admin/system/ai" variant="outline" size="touch">AI 설정</Button>
+      <Button size="touch" disabled={loading} onclick={() => load(true)}>{loading ? "점검 중…" : "다시 점검"}</Button>
+    {/snippet}
   </PageHeader>
 
   {#if error}<ErrorPanel class="[overflow-wrap:anywhere]" title="점검 결과를 불러오지 못했어요" message={error} onRetry={() => load(true)} />{/if}
@@ -101,13 +108,13 @@
   {#if health}
     <div class="flex flex-wrap items-baseline justify-between gap-2" role="status">
       <p class="text-sm font-medium">{loading ? "다시 점검 중" : error ? "마지막 점검 결과" : issues ? `확인할 항목 ${issues}개` : "연결 점검 완료"}</p>
-      <p class="text-muted-foreground text-xs"><time datetime={health.checkedAt}>{formatDateTime(health.checkedAt)}</time> · {health.env}</p>
+      <p class="text-muted-foreground text-xs"><time datetime={health.checkedAt}>{formatDateTime(health.checkedAt)}</time> · {envLabel(health.env)}</p>
     </div>
     <div class="bg-card divide-y overflow-hidden rounded-xl border" aria-busy={loading}>
       {#each checks as check (check.title)}
         <section class="grid min-w-0 gap-2 px-4 py-4 sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-5 sm:px-5">
           <div class="flex min-w-0 flex-wrap items-center justify-between gap-2 sm:content-start sm:justify-start">
-            <h2 class="text-sm font-semibold leading-6">{check.title}</h2>
+            <h2 class="text-base font-semibold leading-6">{check.title}</h2>
             <StatusBadge tone={check.tone}>{check.status}</StatusBadge>
           </div>
           {#if check.fields.some((field) => field.value) || check.note}
@@ -129,4 +136,4 @@
       {/each}
     </div>
   {/if}
-</div>
+</AdminPage>

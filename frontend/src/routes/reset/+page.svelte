@@ -86,7 +86,7 @@
         {/if}
         {#if !token}<a href="/forgot" class="inline-flex min-h-11 items-center text-sm font-medium underline underline-offset-4">새 재설정 메일 받기</a>{/if}
         <Button type="submit" class="min-h-12 w-full" disabled={submitting || !token}>
-          {submitting ? "변경 중..." : "비밀번호 변경"}
+          {submitting ? "변경 중…" : "비밀번호 변경하기"}
         </Button>
       </form>
     {/if}

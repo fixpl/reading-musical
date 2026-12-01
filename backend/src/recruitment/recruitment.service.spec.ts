@@ -401,6 +401,22 @@ describe("승인 원자성과 정원", () => {
 });
 
 describe("응답 whitelist", () => {
+  test.each([{ archived: true }, { deletedAt: now }])("공연이 보관·삭제되어도 신청자의 취소 이력을 유지한다: %j", async (availability) => {
+    const f = fixture();
+    const application = await f.submitted();
+    await f.service.cancelRound(pid, rid, 1, admin);
+    Object.assign(f.state.production[0], availability);
+
+    const own = await f.service.myApplications({}, applicant);
+    expect(own).toMatchObject({ total: 1, items: [{
+      id: application.id, canOpenRecruitment: false, status: "CANCELLED",
+      events: [expect.objectContaining({ toStatus: "SUBMITTED" }), expect.objectContaining({ toStatus: "CANCELLED" })]
+    }] });
+    expect(await f.service.myApplications({}, otherApplicant)).toMatchObject({ total: 0, items: [] });
+    await expect(f.service.opportunity(rid, applicant)).rejects.toMatchObject({ status: 404 });
+    await expect(f.service.withdraw(application.id, 2, applicant)).rejects.toMatchObject({ status: 404 });
+  });
+
   test("목록·상세·지원·관리 응답에서 연락처·profile·내부 메모·이력 actorId를 노출하지 않는다", async () => {
     const f = fixture(); const application = await f.submitted(); await approve(f, application);
     const responses = [await f.service.opportunities({}, applicant), await f.service.opportunity(rid, applicant),
@@ -409,7 +425,8 @@ describe("응답 whitelist", () => {
     for (const key of ["email", "phone", "profileType", "profileDetails", "passwordHash", "organizationId", "internalNote", "createdById", "reviewedById", "actorId"]) expect(serialized).not.toContain(`"${key}"`);
     for (const secret of ["private@example.test", "010-private", "비공개 프로필", "비공개 공연 메모"]) expect(serialized).not.toContain(secret);
     const own = (await f.service.myApplications({}, applicant)).items[0];
-    expect(Object.keys(own).sort()).toEqual(["id", "roundId", "positionId", "userId", "applicantName", "status", "revision", "message", "availability", "reviewMessage", "membershipId", "createdAt", "updatedAt", "position", "round", "events"].sort());
+    expect(Object.keys(own).sort()).toEqual(["id", "roundId", "positionId", "userId", "applicantName", "status", "revision", "message", "availability", "reviewMessage", "membershipId", "createdAt", "updatedAt", "canOpenRecruitment", "position", "round", "events"].sort());
+    expect(own.canOpenRecruitment).toBe(true);
     expect(Object.keys(own.events[0]).sort()).toEqual(["id", "fromStatus", "toStatus", "message", "createdAt"].sort());
     expect(Object.keys(own.round).sort()).toEqual(["id", "productionId", "productionTitle", "title", "summary", "description", "region", "activityStartDate", "activityEndDate", "conditions", "deadlineAt", "status", "effectiveStatus", "revision", "createdAt", "publishedAt", "positions"].sort());
     expect(Object.keys(own.position).sort()).toEqual(["id", "role", "label", "capacity", "approvedCount"].sort());

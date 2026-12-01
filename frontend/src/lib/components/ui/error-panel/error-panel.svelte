@@ -13,8 +13,20 @@
 	}: WithElementRef<Omit<HTMLAttributes<HTMLDivElement>, "title">> & {
 		title?: string;
 		message: string;
-		onRetry?: () => void;
+		onRetry?: () => unknown;
 	} = $props();
+
+	// onRetry가 Promise를 돌려주면 끝날 때까지 다시 누르지 못하게 한다.
+	let retrying = $state(false);
+	async function retry() {
+		if (retrying || !onRetry) return;
+		retrying = true;
+		try {
+			await onRetry();
+		} finally {
+			retrying = false;
+		}
+	}
 </script>
 
 <div
@@ -29,6 +41,6 @@
 	{/if}
 	<p class={title ? "text-muted-foreground max-w-md text-sm leading-6" : "text-destructive max-w-md text-sm leading-6"}>{message}</p>
 	{#if onRetry}
-		<Button size="touch" variant="outline" onclick={onRetry}>다시 시도</Button>
+		<Button size="touch" variant="outline" disabled={retrying} onclick={retry}>다시 시도</Button>
 	{/if}
 </div>

@@ -65,6 +65,49 @@ test('pilot screens use the standard error panel and expose an h1', () => {
     assert.match(text, /\$lib\/components\/ui\/error-panel/, screen);
     assert.match(text, /<ErrorPanel/, screen);
   }
-  assert.match(read('routes/app/notifications/+page.svelte'), /<h1[^>]*>알림<\/h1>/);
+  assert.match(read('routes/app/notifications/+page.svelte'), /<PageHeader title="알림"/);
   assert.match(read('routes/admin/members/[id]/+page.svelte'), /<h1[\s>]/);
+});
+
+// ── 디자인 일관성 기준: 크기·글자·색·선택 상자 ───────────────────────────────
+const walk = (dir) => fs.readdirSync(path.join(src, dir), { withFileTypes: true }).flatMap((entry) => {
+  const rel = `${dir}/${entry.name}`;
+  if (entry.isDirectory()) return walk(rel);
+  return rel.endsWith('.svelte') && !rel.endsWith('.stories.svelte') ? [rel] : [];
+});
+const screens = [...walk('routes'), ...walk('lib/components')].filter((file) => !file.startsWith('lib/components/ui/'));
+
+test('button and input default to the 44px standard and keep a compact size for dense tools', () => {
+  const button = ui('button', 'button.svelte');
+  assert.match(button, /default: "h-11 /);
+  assert.match(button, /touch: "h-11 /);
+  assert.match(button, /sm: "h-9 /);
+  assert.match(button, /icon: "size-11"/);
+  assert.doesNotMatch(button, /text-\[[0-9.]+(?:px|rem)\]/);
+  assert.match(ui('input', 'input.svelte'), /h-11 rounded-lg border/);
+  assert.match(ui('select', 'select-trigger.svelte'), /data-\[size=default\]:h-11/);
+});
+
+test('type scale has no off-scale font sizes and the 2xs step is defined once', () => {
+  const css = read('app.css');
+  assert.match(css, /--text-2xs: 0\.6875rem/);
+  const offenders = screens.filter((file) => /text-\[[0-9.]+(?:px|rem)\]/.test(read(file)));
+  assert.deepEqual(offenders, [], `임의 글자 크기 대신 text-2xs/xs/sm/base를 쓰세요: ${offenders.join(', ')}`);
+});
+
+test('screens use theme tokens for status colours instead of raw palette classes', () => {
+  // 큐 트랙·랜딩 데모·대본 읽기 형광펜·영상 자리 표시처럼 색 자체가 내용인 곳만 예외로 둔다.
+  const allowed = new Set(['lib/components/app/cue-studio.svelte', 'lib/components/landing/HeroDemo.svelte', 'routes/app/p/[pid]/script/+page.svelte', 'lib/components/stories/StoryVideo.svelte']);
+  const raw = /\b(?:bg|text|border|ring)-(?:s-)?(?:red|rose|orange|amber|yellow|green|emerald|teal|sky|blue|indigo|violet|purple|zinc|slate|gray)-\d{2,3}/;
+  const offenders = screens.filter((file) => !allowed.has(file) && raw.test(read(file)));
+  assert.deepEqual(offenders, [], `상태 색은 destructive/warning/success/primary 토큰을 쓰세요: ${offenders.join(', ')}`);
+});
+
+test('selects share one component and no screen styles a raw select', () => {
+  assert.match(ui('native-select', 'index.ts'), /NativeSelect/);
+  const native = ui('native-select', 'native-select.svelte');
+  assert.match(native, /h-11/);
+  assert.match(native, /data-slot="native-select"/);
+  const offenders = screens.filter((file) => /<select\b/.test(read(file)));
+  assert.deepEqual(offenders, [], `<select> 대신 NativeSelect를 쓰세요: ${offenders.join(', ')}`);
 });

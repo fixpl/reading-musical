@@ -73,8 +73,14 @@ async function main() {
     }
   });
 
+  const demoTitle = "아트브릿지 리딩 쇼케이스";
+  const demoSlug = "artbridge-reading-showcase";
+  const existingDemo = await prisma.production.findFirst({
+    where: { organizationId: organization.id, title: demoTitle, deletedAt: null },
+    select: { id: true }
+  });
   const demoProduction = await prisma.production.upsert({
-    where: { organizationId_title: { organizationId: organization.id, title: "아트브릿지 리딩 쇼케이스" } },
+    where: existingDemo ? { id: existingDemo.id } : { slug: demoSlug },
     update: {
       currentPhase: Phase.READING,
       visibility: Visibility.DRAFT,
@@ -82,8 +88,8 @@ async function main() {
     },
     create: {
       organizationId: organization.id,
-      title: "아트브릿지 리딩 쇼케이스",
-      slug: "artbridge-reading-showcase",
+      title: demoTitle,
+      slug: demoSlug,
       synopsis: "로컬 테스트용 리딩뮤지컬 공연 준비 데이터",
       description: "배우, 스태프, 대본 장면, 음악 큐, 일정 관리 화면을 검증하기 위한 데모 공연입니다.",
       venue: "아트브릿지 리딩룸",

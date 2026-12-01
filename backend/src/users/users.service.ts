@@ -4,6 +4,7 @@ import * as bcrypt from "bcryptjs";
 import type { RequestUser } from "../common/types/request-user";
 import { PrismaService } from "../prisma/prisma.service";
 import { SiteService } from "../site/site.service";
+import { projectProfileDetails } from "../productions/profile-projector";
 import { addsOptionalProfileData } from "./profile-privacy";
 import { ChangePasswordDto, SearchUsersQueryDto, UpdateProfileDto, UpdateUserSettingsDto } from "./dto";
 
@@ -17,16 +18,21 @@ export class UsersService {
     if (!query.productionId && user.platformRole !== "SUPER_ADMIN" && user.platformRole !== "ORG_ADMIN") {
       throw new ForbiddenException("공연 기준 검색만 사용할 수 있어요");
     }
-    // 후보는 공연이 속한 조직(또는 ORG_ADMIN 본인 조직) 안으로 제한한다 — 전 플랫폼 회원 조회 방지.
+    // 공연별 제작 권한과 조직 운영 권한을 구분해 후보 범위·연락처 공개를 결정한다.
     let organizationScope: string | null = null;
-    if (query.productionId) {
-      organizationScope = await this.assertCanSearchForProduction(query.productionId, user);
-    }
+    let callerOrganizationId: string | null = null;
+    let canViewSensitive = user.platformRole === "SUPER_ADMIN";
     if (user.platformRole === "ORG_ADMIN") {
       const caller = await this.prisma.user.findUnique({ where: { id: user.id }, select: { organizationId: true } });
-      organizationScope = caller?.organizationId ?? organizationScope;
-    } else if (user.platformRole === "SUPER_ADMIN" && !query.productionId) {
-      organizationScope = null;
+      callerOrganizationId = caller?.organizationId ?? null;
+    }
+    if (query.productionId) {
+      organizationScope = await this.assertCanSearchForProduction(query.productionId, user, callerOrganizationId);
+      canViewSensitive ||= user.platformRole === "ORG_ADMIN" && callerOrganizationId === organizationScope;
+    } else if (user.platformRole === "ORG_ADMIN") {
+      if (!callerOrganizationId) throw new ForbiddenException("소속 단체를 확인한 뒤 멤버를 검색해 주세요");
+      organizationScope = callerOrganizationId;
+      canViewSensitive = true;
     }
     if (query.minAge !== undefined && query.maxAge !== undefined && query.minAge > query.maxAge) {
       throw new BadRequestException("최소 나이는 최대 나이보다 클 수 없어요");
@@ -134,10 +140,10 @@ export class UsersService {
     });
 
     const specialty = query.specialty?.trim().toLowerCase();
-    const canViewSensitive = user.platformRole === "SUPER_ADMIN" || user.platformRole === "ORG_ADMIN";
     return candidates
       .map((candidate) => {
         const participationCount = candidate._count.memberships;
+        const profileDetails = projectProfileDetails(candidate.profileDetails, true);
         return {
           id: candidate.id,
           email: canViewSensitive ? candidate.email : this.maskEmail(candidate.email),
@@ -148,11 +154,11 @@ export class UsersService {
           age: this.age(candidate.birthDate),
           address: canViewSensitive ? candidate.address : null,
           profileType: candidate.profileType,
-          profileDetails: candidate.profileDetails,
+          profileDetails,
           profileComplete: candidate.profileComplete,
           status: candidate.status,
           participationCount,
-          specialtyText: this.profileDetailsText(candidate.profileDetails)
+          specialtyText: this.profileDetailsText(profileDetails)
         };
       })
       .filter((candidate) => query.minParticipationCount === undefined || candidate.participationCount >= query.minParticipationCount)
@@ -239,7 +245,8 @@ export class UsersService {
       where: { id: userId },
       select: { id: true, passwordHash: true }
     });
-    const passwordOk = await bcrypt.compare(dto.currentPassword, user.passwordHash);
+    const previousPasswordHash = user.passwordHash;
+    const passwordOk = await bcrypt.compare(dto.currentPassword, previousPasswordHash);
     if (!passwordOk) {
       throw new BadRequestException("현재 비밀번호를 확인해 주세요.");
     }
@@ -247,20 +254,24 @@ export class UsersService {
       throw new BadRequestException("현재 비밀번호와 다른 비밀번호를 입력해 주세요");
     }
 
-    await this.prisma.$transaction([
-      this.prisma.user.update({
-        where: { id: user.id },
-        data: {
-          passwordHash: await bcrypt.hash(dto.newPassword, 12),
-          failedLoginCount: 0,
-          lockedUntil: null
-        }
-      }),
-      this.prisma.authSession.updateMany({
-        where: { userId: user.id, revokedAt: null },
-        data: { revokedAt: new Date(), revokedReason: "PASSWORD_CHANGE" }
-      })
-    ]);
+    const passwordHash = await bcrypt.hash(dto.newPassword, 12);
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        await tx.user.update({
+          where: { id: user.id, passwordHash: previousPasswordHash, status: "ACTIVE" },
+          data: { passwordHash, failedLoginCount: 0, lockedUntil: null }
+        });
+        await tx.authSession.updateMany({
+          where: { userId: user.id, revokedAt: null },
+          data: { revokedAt: new Date(), revokedReason: "PASSWORD_CHANGE" }
+        });
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
+        throw new ConflictException("비밀번호나 계정 상태가 바뀌었어요. 다시 로그인한 뒤 변경해 주세요.");
+      }
+      throw error;
+    }
 
     return { ok: true };
   }
@@ -291,15 +302,15 @@ export class UsersService {
     }
   }
 
-  private async assertCanSearchForProduction(productionId: string, user: RequestUser): Promise<string> {
+  private async assertCanSearchForProduction(productionId: string, user: RequestUser, callerOrganizationId: string | null): Promise<string> {
     const production = await this.prisma.production.findUnique({
       where: { id: productionId },
-      select: { organizationId: true }
+      select: { organizationId: true, deletedAt: true }
     });
-    if (!production) {
+    if (!production || production.deletedAt) {
       throw new ForbiddenException("멤버를 검색할 권한이 없어요");
     }
-    if (user.platformRole === "SUPER_ADMIN" || user.platformRole === "ORG_ADMIN") {
+    if (user.platformRole === "SUPER_ADMIN" || (user.platformRole === "ORG_ADMIN" && callerOrganizationId === production.organizationId)) {
       return production.organizationId;
     }
     const membership = await this.prisma.membership.findFirst({
@@ -357,13 +368,7 @@ export class UsersService {
     return age;
   }
 
-  private profileDetailsText(value: unknown) {
-    if (!value) return "";
-    if (typeof value === "string") return value;
-    try {
-      return JSON.stringify(value);
-    } catch {
-      return "";
-    }
+  private profileDetailsText(value: ReturnType<typeof projectProfileDetails>) {
+    return [...(value?.specialties ?? []), value?.voiceRange].filter(Boolean).join(" · ");
   }
 }

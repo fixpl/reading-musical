@@ -2,9 +2,9 @@ import { Injectable, NotFoundException } from "@nestjs/common";
 import type { RequestUser } from "../common/types/request-user";
 import { PrismaService } from "../prisma/prisma.service";
 import { ProductionAccessService } from "./production-access.service";
-import { computeProductionReadiness } from "./production-readiness.calculator";
+import { buildProductionReadiness } from "./production-readiness";
 
-/** 공개 준비 점검 조회 — 데이터 조회만 담당, 계산은 production-readiness.calculator.ts로 분리. */
+/** 공개 준비 점검 조회 — 데이터 조회만 담당, 계산은 production-readiness.ts로 분리. */
 @Injectable()
 export class ProductionReadinessService {
   constructor(
@@ -43,6 +43,6 @@ export class ProductionReadinessService {
       throw new NotFoundException("찾을 수 없어요");
     }
 
-    return computeProductionReadiness(productionId, production);
+    return buildProductionReadiness(productionId, production);
   }
 }

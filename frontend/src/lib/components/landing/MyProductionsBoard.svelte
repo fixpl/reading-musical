@@ -7,11 +7,11 @@
 </script>
 
 <figure class="rounded-xl border bg-card" aria-label="공연별 역할과 연습 자료가 모이는 내 공연 화면 예시">
-  <figcaption class="flex items-center justify-between gap-3 border-b px-5 py-4"><span class="font-semibold">내 공연</span><span class="text-muted-foreground text-xs">사용 예시</span></figcaption>
+  <figcaption class="flex items-center justify-between gap-3 border-b px-5 py-4"><span class="font-semibold">내 공연</span><span class="text-muted-foreground bg-muted rounded-full px-2.5 py-0.5 text-xs">예시 화면</span></figcaption>
   <ol class="divide-y px-5">
     {#each productions as production (production.title)}
       <li class="py-5">
-        <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1"><h2 class="text-lg font-semibold">{production.title}</h2><p class="text-muted-foreground text-sm">{production.role}</p></div>
+        <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1"><p class="text-lg font-semibold">{production.title}</p><p class="text-muted-foreground text-sm">{production.role}</p></div>
         <p class="mt-2 text-sm">{production.task}</p>
         <p class="mt-4 border-s-2 border-primary ps-3 text-sm"><span class="text-muted-foreground me-2 text-xs">다음 연습</span>{production.next}</p>
       </li>

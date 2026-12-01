@@ -261,6 +261,7 @@ function registrationPage(app, search = '') {
     if (name === '$lib/api/session') return app.session;
     if (name === '$lib/api/registration') return app.registration;
     if (name === '$lib/api/auth') return app.load('auth');
+    if (name === '$lib/domain/login-return') return app.load('../domain/login-return');
     if (name === '$lib/api/site') return { displayPolicy: () => null };
     if (name === '$lib/domain/labels') return { PROFILE_TYPE_LABELS: { ACTOR: '배우' } };
     if (name.includes('components/') || name.startsWith('@lucide/')) return {};
@@ -322,6 +323,29 @@ test('a normal verified registration reaches the existing member home path', asy
   assert.deepEqual(page.navigations, ['/app']);
   assert.equal(page.view.get().accountCreated, true);
   assert.equal(page.view.get().submitting, false);
+  dispose();
+});
+
+test('verified signup resumes the requested in-app destination and rejects an external one', async () => {
+  for (const [next, expected] of [['/app/privacy', '/app/privacy'], ['https://example.org/', '/app']]) {
+    const app = setup(async (url) => url.endsWith('/auth/register')
+      ? json({ tokens: { accessToken: token('new-actor') } }) : json({ platformRole: 'MEMBER' }));
+    const page = registrationPage(app, '?next=' + encodeURIComponent(next)), dispose = page.view.mount();
+    page.view.fill();
+    await page.view.submit();
+    assert.deepEqual(page.navigations, [expected]);
+    dispose();
+  }
+});
+
+test('accepted invitation opens its performance directly after signup', async () => {
+  const app = setup(async (url) => url.endsWith('/auth/register')
+    ? json({ tokens: { accessToken: token('new-actor') } })
+    : json({ next: '/app/p/synthetic-show' }));
+  const page = registrationPage(app, '?invite=synthetic-invite&next=%2Fapp%2Fprivacy'), dispose = page.view.mount();
+  page.view.fill();
+  await page.view.submit();
+  assert.deepEqual(page.navigations, ['/app/p/synthetic-show']);
   dispose();
 });
 

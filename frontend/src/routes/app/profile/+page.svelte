@@ -13,6 +13,7 @@
   import { Label } from "$lib/components/ui/label";
   import { ErrorPanel } from "$lib/components/ui/error-panel";
   import { PageHeader } from "$lib/components/ui/page-header";
+  import { PageContainer } from "$lib/components/ui/page-container";
   import { Skeleton } from "$lib/components/ui/skeleton";
   import { apiRequest, saveTokens, uploadSignedObject, type AuthTokens, type SignedObjectRequest } from "$lib/api/client";
   import { fileSha256Checksum } from "$lib/api/checksum";
@@ -215,16 +216,6 @@
     const session = captureSession();
     if (changingPassword || !active(session)) return;
     passwordError = ""; passwordMessage = "";
-    if (!passwordPolicyOk) {
-      passwordError = "비밀번호는 8자 이상이며 영문과 숫자를 모두 포함해야 해요.";
-      toast.error(passwordError);
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      passwordError = "새 비밀번호 확인이 일치하지 않아요.";
-      toast.error(passwordError);
-      return;
-    }
     changingPassword = true;
     try {
       const result = await apiRequest<{ tokens: AuthTokens }>("/auth/password/change", {
@@ -239,8 +230,7 @@
       toast.success("비밀번호를 변경했어요.");
     } catch (error) {
       if (!active(session)) return;
-      passwordError = error instanceof Error ? error.message : "비밀번호를 변경하지 못했어요.";
-      toast.error(passwordError);
+      passwordError = error instanceof Error ? error.message : "비밀번호를 변경하지 못했어요. 잠시 뒤에 다시 시도해 주세요.";
     } finally {
       if (active(session)) changingPassword = false;
     }
@@ -253,7 +243,6 @@
     saveError = ""; saveMessage = "";
     if (addsOptionalData && (!profilePolicy || !profilePrivacyConsent)) {
       saveError = "새 선택 프로필 정보를 저장하려면 개인정보 안내에 동의해 주세요. 기존 정보를 지우는 경우에는 동의하지 않아도 돼요.";
-      toast.error(saveError);
       return;
     }
     const documentId = profilePolicy?.id;
@@ -288,8 +277,7 @@
       void fetchCurrentUser({ fresh: true }).catch(() => {});
     } catch (error) {
       if (!active(session)) return;
-      saveError = error instanceof Error ? error.message : "프로필을 저장하지 못했어요. 입력한 내용은 남아 있어요.";
-      toast.error(saveError);
+      saveError = error instanceof Error ? error.message : "프로필을 저장하지 못했어요. 입력한 내용은 남아 있으니 다시 시도해 주세요.";
       if (error && typeof error === "object" && "code" in error && error.code === "POLICY_CHANGED") {
         profilePrivacyConsent = false;
         await invalidate("site:public");
@@ -304,8 +292,8 @@
   <title>프로필 — {$page.data.site?.info.siteName || "아트브릿지"}</title>
 </svelte:head>
 
-<div class="mx-auto w-full max-w-xl">
-  <PageHeader title="내 프로필" description="이름과 활동 분야를 확인하고, 필요한 선택 정보를 저장해요." />
+<PageContainer size="narrow">
+  <PageHeader title="내 프로필" />
   {#if loading}
     <div class="space-y-3 py-2">
       <Skeleton class="h-80 w-full rounded-2xl" />
@@ -319,7 +307,7 @@
       <Card.Content>
         <form class="grid gap-5" onsubmit={save} aria-busy={saving}>
           <fieldset class="grid gap-5" disabled={saving}>
-          <p class="text-xs leading-6 text-muted-foreground">연락처·생년월일·지역·전문 분야·사진은 선택 항목이에요. 필요한 항목만 입력해 주세요. 연락처·생년월일·지역은 비운 후 저장하면 프로필에서 제거돼요.</p>
+          <p class="text-xs leading-6 text-muted-foreground">연락처·생년월일·지역·전문 분야·사진은 선택 항목이에요. 비운 뒤 저장하면 프로필에서 삭제돼요. 새로 추가하거나 바꿀 때만 아래 개인정보 동의가 필요해요.</p>
           <!-- 사진 -->
           <div class="flex items-center gap-4">
             {#if photoPreviewUrl}
@@ -332,8 +320,8 @@
               </div>
             {/if}
             <div class="min-w-0">
-              <p class="font-semibold">프로필 사진 <span class="text-xs font-normal text-muted-foreground">선택</span></p>
-              <p class="text-muted-foreground text-xs">공연 참여자 목록에 함께 보여요.</p>
+              <p class="font-semibold">프로필 사진 <span class="text-xs font-normal text-muted-foreground">(선택)</span></p>
+              <p class="text-muted-foreground text-xs">공연팀 멤버 목록에 함께 보여요.</p>
             </div>
             <label
               class="border-input hover:bg-accent focus-within:outline-2 focus-within:outline-ring ms-auto inline-flex min-h-11 shrink-0 cursor-pointer items-center rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors"
@@ -344,7 +332,7 @@
           </div>
 
           {#if photoError}<div role="alert" class="text-sm text-destructive"><p>{photoError}</p><Button type="button" variant="outline" class="mt-2 min-h-11" onclick={() => loadPhoto(photoAssetId)}>사진 다시 불러오기</Button></div>{/if}
-          {#if photoAssetId || photoFile}<div class="flex items-center gap-3"><Button type="button" size="sm" class="min-h-11" variant="outline" onclick={clearPhotoLink}>사진 연결 해제</Button><p class="text-xs text-muted-foreground">저장하면 프로필 표시가 해제돼요. 원본 파일 파기 요청은 운영팀 문의를 이용해 주세요.</p></div>{/if}
+          {#if photoAssetId || photoFile}<div class="flex items-center gap-3"><Button type="button" size="sm" class="min-h-11" variant="outline" onclick={clearPhotoLink}>사진 연결 해제</Button><p class="text-xs text-muted-foreground">저장하면 프로필 표시가 해제돼요. 원본 파일 삭제 요청은 고객센터 문의를 이용해 주세요.</p></div>{/if}
 
           <div class="grid gap-2">
             <Label for="name">이름</Label>
@@ -391,14 +379,13 @@
           </div>
 
           <PolicyConsent doc={profilePolicy} label="선택 프로필 개인정보 수집·이용에 동의해요." bind:checked={profilePrivacyConsent} />
-          <p class="text-xs leading-6 text-muted-foreground">새 선택정보·사진을 추가하거나 변경할 때 확인해요. 기존 정보를 지우거나 이름·활동 직군만 변경할 때에는 동의하지 않아도 저장할 수 있어요.</p>
           {#if !profilePolicy}<p class="text-xs leading-6">선택 프로필 안내가 준비되지 않아 새 선택정보·사진을 저장할 수 없어요. <button type="button" class="inline-flex min-h-11 items-center underline" onclick={() => invalidate("site:public")}>다시 확인</button></p>{/if}
           <div class="flex flex-wrap gap-4 text-sm"><a href="/app/privacy" class="inline-flex min-h-11 items-center underline underline-offset-4">마케팅 수신 동의 관리</a><a href="/support" class="inline-flex min-h-11 items-center underline underline-offset-4">개인정보 문의·권리 행사</a></div>
           {#if saveError}<p role="alert" class="text-sm leading-6 text-destructive">{saveError}</p>{/if}
           {#if saveMessage}<p role="status" class="text-sm leading-6">{saveMessage}</p>{/if}
           <div class="flex justify-end">
             <Button type="submit" class="min-h-11" disabled={saving || !name.trim()}>
-              {saving ? "저장 중..." : "프로필 저장"}
+              {saving ? "저장 중…" : "프로필 저장"}
             </Button>
           </div>
           </fieldset>
@@ -434,11 +421,11 @@
           {#if passwordMessage}<p role="status" class="text-sm leading-6">{passwordMessage}</p>{/if}
           <div class="flex justify-end">
             <Button type="submit" class="min-h-11" disabled={changingPassword || !currentPassword || !passwordPolicyOk || newPassword !== confirmPassword}>
-              {changingPassword ? "변경 중..." : "비밀번호 변경"}
+              {changingPassword ? "변경 중…" : "비밀번호 변경"}
             </Button>
           </div>
         </form>
       </Card.Content>
     </Card.Root>
   {/if}
-</div>
+</PageContainer>

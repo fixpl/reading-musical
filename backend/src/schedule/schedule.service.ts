@@ -14,10 +14,14 @@ import {
   UpsertAttendanceDto
 } from "./dto";
 import { isProductionAdmin } from "../common/access/is-production-admin";
-import { assertProductionMembership } from "../common/access/assert-production-membership";
 import { MEMBERSHIP_BASE_INCLUDE } from "../common/prisma-includes/membership.include";
+import { lockScheduleEvent } from "./schedule-event-lock";
 import { escapeIcsText, foldIcsLines, formatIcsDate } from "./schedule-ics.util";
-import { ScheduleNotificationsService, type ScheduleEventForNotification } from "./schedule-notifications.service";
+import {
+  ScheduleNotificationsService,
+  type ScheduleEventForNotification,
+  type ScheduleNotificationKind
+} from "./schedule-notifications.service";
 import { attendanceStatusLabel, EVENT_TYPE_LABELS, toJson } from "./schedule-shared.util";
 
 const VIEW_ROLES: ProductionRole[] = [
@@ -179,12 +183,90 @@ export class ScheduleService {
     return this.withScheduleNotices(event, user, "created", dto.notifyMembers !== false, conflicts, dto.overrideReason);
   }
 
+  async previewTimeChange(productionId: string, eventId: string, startAt: string, endAt: string, user: RequestUser) {
+    const event = await this.assertEvent(productionId, eventId, this.prisma, true);
+    await this.assertEditPermission(productionId, user, event.type);
+    const before = { startAt: event.startAt, endAt: event.endAt };
+    // Preserve the stored duration when the operator only moves the start.
+    const newStart = this.parseOptionalDate(startAt, "startAt") ?? event.startAt;
+    const movedEnd = startAt && !endAt
+      ? new Date(+newStart + (+event.endAt - +event.startAt)).toISOString()
+      : event.endAt.toISOString();
+    const after = this.parseRange(newStart.toISOString(), endAt || movedEnd);
+    const timeChanged = +before.startAt !== +after.startAt || +before.endAt !== +after.endAt;
+    const attendanceIds = event.attendances.map((attendance) => attendance.membershipId);
+    const conflicts = timeChanged ? await this.findConflicts(productionId, attendanceIds, after, eventId) : [];
+    return {
+      event: { id: event.id, title: event.title, productionId, productionTitle: event.production.title, ...before },
+      before,
+      after,
+      timeChanged,
+      eventVersion: this.timeChangeVersion(event),
+      reconfirm: timeChanged ? event.attendances.filter(({ status }) => RECONFIRM_STATUSES.includes(status))
+        .map(({ id, membership, status }) => ({ id, name: membership.user.name, status })) : [],
+      conflicts: conflicts.map(({ userName, reason, startAt, endAt }) => ({ userName, reason, startAt, endAt }))
+    };
+  }
+
+  private timeChangeVersion(event: Awaited<ReturnType<ScheduleService["assertEvent"]>>) {
+    const attendance = event.attendances.map(({ id, status, membership }) => JSON.stringify([id, status, membership.user.name])).sort();
+    return createHash("sha256").update(JSON.stringify([
+      event.id, event.title, event.type, event.production.title, event.startAt, event.endAt, attendance
+    ])).digest("hex");
+  }
+
+  private changedSchedulePreview() {
+    return new ConflictException({ code: "SCHEDULE_PREVIEW_CHANGED", message: "미리보기 이후 일정이나 참석 응답이 바뀌었어요. 최신 내용으로 다시 확인해 주세요." });
+  }
+
+  async wasAssistantTimeChangeSaved(auditId: string, eventId: string, user: RequestUser) {
+    return Boolean(await this.prisma.activityLog.findFirst({
+      where: { id: auditId, entityId: eventId, actorId: user.id, action: CONFIRMED_SCHEDULE_ACTION },
+      select: { id: true }
+    }));
+  }
+
+  private async prepareEventUpdate(
+    productionId: string, eventId: string, dto: UpdateScheduleEventDto, user: RequestUser,
+    tx: Prisma.TransactionClient, confirmation?: ScheduleConfirmation
+  ) {
+    const event = await this.assertEvent(productionId, eventId, tx, Boolean(confirmation));
+    const eventType = this.resolveEventType(dto.type, dto.eventType, event.type);
+    // Check the existing event too: changing its type must not grant edit access.
+    await this.assertEditPermission(productionId, user, event.type, tx);
+    if (eventType !== event.type) await this.assertEditPermission(productionId, user, eventType, tx);
+    if (confirmation && this.timeChangeVersion(event) !== confirmation.eventVersion) throw this.changedSchedulePreview();
+    const editsTime = Boolean(dto.startAt || dto.endAt);
+    const range =
+      editsTime
+        ? this.parseRange(dto.startAt ?? event.startAt.toISOString(), dto.endAt ?? event.endAt.toISOString())
+        : { startAt: event.startAt, endAt: event.endAt };
+    const sceneIds = dto.sceneIds;
+    const musicCueIds = dto.musicCueIds;
+    const attendeeMembershipIds = dto.attendeeMembershipIds;
+    await Promise.all([
+      sceneIds ? this.assertScenes(productionId, sceneIds, tx) : Promise.resolve(),
+      musicCueIds ? this.assertMusicCues(productionId, musicCueIds, tx) : Promise.resolve(),
+      attendeeMembershipIds ? this.assertMembershipIds(productionId, attendeeMembershipIds, tx) : Promise.resolve()
+    ]);
+    const targetAttendanceIds = attendeeMembershipIds ?? event.attendances.map((attendance) => attendance.membershipId);
+    const timeChanged =
+      range.startAt.getTime() !== event.startAt.getTime() || range.endAt.getTime() !== event.endAt.getTime();
+    const currentAttendanceIds = new Set(event.attendances.map((attendance) => attendance.membershipId));
+    const attendeesChanged = attendeeMembershipIds !== undefined &&
+      (attendeeMembershipIds.length !== currentAttendanceIds.size || attendeeMembershipIds.some((id) => !currentAttendanceIds.has(id)));
+    const checkConflicts = timeChanged || attendeesChanged;
+    const conflicts = checkConflicts ? await this.findConflicts(productionId, targetAttendanceIds, range, eventId, tx) : [];
+    if (checkConflicts) this.assertNoConflictsWithoutOverride(conflicts, dto.overrideReason, !confirmation);
+    return { event, eventType, editsTime, range, timeChanged, checkConflicts, conflicts };
+  }
+
   async updateEvent(productionId: string, eventId: string, dto: UpdateScheduleEventDto, user: RequestUser, confirmation?: ScheduleConfirmation) {
-    const plan = confirmation ? undefined : await this.prepareEventUpdate(productionId, eventId, dto, user);
     const { sceneIds, musicCueIds, attendeeMembershipIds } = dto;
-    const options = confirmation ? { timeout: 20000, isolationLevel: Prisma.TransactionIsolationLevel.Serializable } : { timeout: 20000 };
+    const isolationLevel = confirmation ? Prisma.TransactionIsolationLevel.Serializable : Prisma.TransactionIsolationLevel.ReadCommitted;
     const { updated, conflicts, timeChanged, reconfirmUserIds } = await this.prisma.$transaction(async (tx) => {
-      const { event, eventType, editsTime, range, timeChanged, checkConflicts, conflicts } = plan ??
+      await lockScheduleEvent(tx, productionId, eventId);
+      const { event, eventType, editsTime, range, timeChanged, checkConflicts, conflicts } =
         await this.prepareEventUpdate(productionId, eventId, dto, user, tx, confirmation);
       if (sceneIds) {
         await tx.eventScene.deleteMany({ where: { eventId } });
@@ -269,7 +351,7 @@ export class ScheduleService {
         .filter(({ status }) => RECONFIRM_STATUSES.includes(status))
         .map(({ membership }) => membership.user.id)) : undefined;
       return { updated, conflicts, timeChanged, reconfirmUserIds };
-    }, options).catch((error: unknown) => {
+    }, { timeout: 20000, isolationLevel }).catch((error: unknown) => {
       if (confirmation && error instanceof Prisma.PrismaClientKnownRequestError && (error.code === "P2034" || error.code === "P2002")) {
         throw this.changedSchedulePreview();
       }
@@ -278,37 +360,71 @@ export class ScheduleService {
     return this.withScheduleNotices(updated, user, "updated", dto.notifyMembers !== false, conflicts, dto.overrideReason, timeChanged, reconfirmUserIds);
   }
 
+  private async withScheduleNotices<T extends ScheduleEventForNotification>(
+    event: T,
+    user: RequestUser,
+    kind: "created" | "updated",
+    notifyMembers: boolean,
+    conflicts: ConflictItem[],
+    overrideReason?: string | null,
+    timeChanged = false,
+    reconfirmUserIds?: ReadonlySet<string>
+  ) {
+    const reason = overrideReason?.trim();
+    const notices = await Promise.allSettled([
+      notifyMembers
+        ? this.scheduleNotifications.createScheduleEventNotifications(event, user, kind, kind === "updated" || event.type === EventType.READING, undefined, timeChanged,
+            ...(reconfirmUserIds ? [reconfirmUserIds] as const : []))
+        : undefined,
+      conflicts.length && reason ? this.scheduleNotifications.handleForcedAttendances({
+        productionId: event.productionId,
+        eventId: event.id,
+        eventTitle: event.title,
+        actor: user,
+        attendances: event.attendances,
+        conflicts,
+        reason
+      }) : undefined
+    ]);
+    if (notices.some((notice) => notice.status === "rejected")) {
+      this.logger.warn(`일정 ${event.id}을 저장했지만 알림 준비를 완료하지 못했어요.`);
+      return { ...event, notificationWarning: true };
+    }
+    return event;
+  }
+
   async deleteEvent(productionId: string, eventId: string, force: boolean, dto: DeleteScheduleEventDto, user: RequestUser) {
     const cancelReason = dto?.reason?.trim();
     if (!cancelReason) {
       throw new BadRequestException("일정 취소 사유를 입력해 주세요");
     }
-    const event = await this.assertEvent(productionId, eventId);
-    await this.assertEditPermission(productionId, user, event.type);
-    const impact = {
-      attendances: event.attendances.length,
-      scenes: event.scenes.length,
-      musicCues: event.musicCues.length,
-      checklistItems: await this.prisma.checklistItem.count({ where: { eventId } }),
-      runSheets: await this.prisma.runSheet.count({ where: { eventId } }),
-      readingSessions: await this.prisma.readingSession.count({ where: { eventId } }),
-      guestLinks: await this.prisma.guestReadingAccess.count({ where: { eventId } })
-    };
-    if (!force && Object.values(impact).some((count) => count > 0)) {
-      throw new ConflictException({
-        message: "참석자, 장면, 큐, 체크리스트 또는 진행표가 연결된 일정이에요. 영향 내용을 확인한 뒤 삭제해 주세요.",
-        impact
-      });
-    }
-    if (force && (impact.runSheets > 0 || impact.readingSessions > 0)) {
-      throw new ConflictException({
-        message: "진행표 또는 리딩 세션이 연결된 일정은 먼저 진행표/세션을 정리해야 삭제할 수 있어요.",
-        impact
-      });
-    }
+    const { event, impact } = await this.prisma.$transaction(async (tx) => {
+      await lockScheduleEvent(tx, productionId, eventId);
+      const event = await this.assertEvent(productionId, eventId, tx);
+      await this.assertEditPermission(productionId, user, event.type, tx);
+      const impact = {
+        attendances: event.attendances.length,
+        scenes: event.scenes.length,
+        musicCues: event.musicCues.length,
+        checklistItems: await tx.checklistItem.count({ where: { eventId } }),
+        runSheets: await tx.runSheet.count({ where: { eventId } }),
+        readingSessions: await tx.readingSession.count({ where: { eventId } }),
+        guestLinks: await tx.guestReadingAccess.count({ where: { eventId } })
+      };
+      if (!force && Object.values(impact).some((count) => count > 0)) {
+        throw new ConflictException({
+          message: "참석자, 장면, 큐, 체크리스트 또는 진행표가 연결된 일정이에요. 영향 내용을 확인한 뒤 삭제해 주세요.",
+          impact
+        });
+      }
+      if (force && (impact.runSheets > 0 || impact.readingSessions > 0)) {
+        throw new ConflictException({
+          message: "진행표 또는 리딩 세션이 연결된 일정은 먼저 진행표/세션을 정리해야 삭제할 수 있어요.",
+          impact
+        });
+      }
 
-    await this.prisma.$transaction([
-      this.prisma.activityLog.create({
+      await tx.activityLog.create({
         data: {
           productionId,
           organizationId: event.production.organizationId,
@@ -340,14 +456,15 @@ export class ScheduleService {
           }),
           afterJson: toJson({ deletedId: event.id, canceledAt: new Date().toISOString() })
         }
-      }),
-      this.prisma.checklistItem.updateMany({ where: { eventId }, data: { eventId: null } }),
-      this.prisma.guestReadingAccess.deleteMany({ where: { eventId } }),
-      this.prisma.eventMusicCue.deleteMany({ where: { eventId } }),
-      this.prisma.eventScene.deleteMany({ where: { eventId } }),
-      this.prisma.attendance.deleteMany({ where: { eventId } }),
-      this.prisma.scheduleEvent.delete({ where: { id: eventId } })
-    ]);
+      });
+      await tx.checklistItem.updateMany({ where: { eventId }, data: { eventId: null } });
+      await tx.guestReadingAccess.deleteMany({ where: { eventId } });
+      await tx.eventMusicCue.deleteMany({ where: { eventId } });
+      await tx.eventScene.deleteMany({ where: { eventId } });
+      await tx.attendance.deleteMany({ where: { eventId } });
+      await tx.scheduleEvent.delete({ where: { id: eventId } });
+      return { event, impact };
+    }, { timeout: 20000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
     await this.scheduleNotifications.createScheduleEventNotifications(event, user, "canceled", true, cancelReason);
     return { deletedId: eventId, impact };
   }
@@ -375,32 +492,18 @@ export class ScheduleService {
   }
 
   async upsertAttendance(productionId: string, eventId: string, dto: UpsertAttendanceDto, user: RequestUser) {
-    const event = await this.assertEvent(productionId, eventId);
-    const ownMembership = await this.getUserMembership(productionId, user.id);
     const isSelfOnly = !dto.membershipId && !dto.membershipIds?.length && !dto.attendances?.length;
-    if (isSelfOnly) {
-      if (!ownMembership || !event.attendances.some((attendance) => attendance.membershipId === ownMembership.id)) {
-        throw new ForbiddenException("이 일정의 출석 대상자가 아니에요");
-      }
-      const status = dto.status ?? AttendanceStatus.ACCEPTED;
-      return this.prisma.attendance.upsert({
-        where: { eventId_membershipId: { eventId, membershipId: ownMembership.id } },
-        update: { status },
-        create: { eventId, membershipId: ownMembership.id, status },
-        include: this.attendanceInclude()
-      });
-    }
+    if (isSelfOnly) return this.respondToAttendance(productionId, eventId, dto, user);
 
-    await this.assertEditPermission(productionId, user, event.type);
     const entries = this.normalizeAttendanceEntries(dto);
-    await this.assertMembershipIds(productionId, entries.map((entry) => entry.membershipId));
-    const conflicts = await this.findConflicts(productionId, entries.map((entry) => entry.membershipId), {
-      startAt: event.startAt,
-      endAt: event.endAt
-    }, eventId);
-    this.assertNoConflictsWithoutOverride(conflicts, dto.overrideReason);
-
-    const results = await this.prisma.$transaction(async (tx) => {
+    const { event, results, conflicts } = await this.prisma.$transaction(async (tx) => {
+      await lockScheduleEvent(tx, productionId, eventId);
+      const event = await this.assertEvent(productionId, eventId, tx);
+      await this.assertEditPermission(productionId, user, event.type, tx);
+      const membershipIds = entries.map((entry) => entry.membershipId);
+      await this.assertMembershipIds(productionId, membershipIds, tx);
+      const conflicts = await this.findConflicts(productionId, membershipIds, { startAt: event.startAt, endAt: event.endAt }, eventId, tx);
+      this.assertNoConflictsWithoutOverride(conflicts, dto.overrideReason);
       const saved = [];
       for (const entry of entries) {
         const hasConflict = conflicts.some((conflict) => conflict.membershipId === entry.membershipId);
@@ -423,8 +526,8 @@ export class ScheduleService {
           })
         );
       }
-      return saved;
-    }, { timeout: 20000 });
+      return { event, results: saved, conflicts };
+    }, { timeout: 20000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
     await this.scheduleNotifications.handleForcedAttendances({
       productionId,
       eventId: event.id,
@@ -435,6 +538,35 @@ export class ScheduleService {
       reason: dto.overrideReason?.trim() || ""
     });
     return { count: results.length, attendances: results, conflicts };
+  }
+
+  private async respondToAttendance(productionId: string, eventId: string, dto: UpsertAttendanceDto, user: RequestUser) {
+    const { expectedStartAt, expectedEndAt } = dto;
+    if (Boolean(expectedStartAt) !== Boolean(expectedEndAt)) throw new BadRequestException("확인한 일정의 시작과 종료 시각을 함께 보내 주세요");
+
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        await lockScheduleEvent(tx, productionId, eventId);
+        const ownMembership = await this.getUserMembership(productionId, user.id, tx);
+        if (!ownMembership) throw new ForbiddenException("이 일정의 출석 대상자가 아니에요");
+        if (expectedStartAt && expectedEndAt) {
+          const { startAt, endAt } = await tx.scheduleEvent.findUniqueOrThrow({ where: { id: eventId }, select: { startAt: true, endAt: true } });
+          if (+startAt !== Date.parse(expectedStartAt) || +endAt !== Date.parse(expectedEndAt)) {
+            throw new ConflictException({ code: "ATTENDANCE_TIME_CHANGED", message: "일정 시간이 바뀌었어요. 변경된 시간을 확인한 뒤 다시 응답해 주세요." });
+          }
+        }
+        return tx.attendance.update({
+          where: { eventId_membershipId: { eventId, membershipId: ownMembership.id } },
+          data: { status: dto.status ?? AttendanceStatus.ACCEPTED },
+          include: this.attendanceInclude()
+        });
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
+        throw new ForbiddenException("이 일정의 출석 대상자가 아니에요");
+      }
+      throw error;
+    }
   }
 
   async suggest(productionId: string, user: RequestUser, query: { sceneIds?: string; musicCueIds?: string; startAt?: string; endAt?: string }) {
@@ -799,10 +931,16 @@ export class ScheduleService {
     return [...availabilityConflicts, ...eventConflicts];
   }
 
-  private async assertMembership(productionId: string, user: RequestUser, roles: ProductionRole[]) {
-    return assertProductionMembership(this.prisma, user, productionId, roles, {
+  private async assertMembership(productionId: string, user: RequestUser, roles: ProductionRole[], db: Prisma.TransactionClient = this.prisma) {
+    if (await isProductionAdmin(db, user, productionId)) return null;
+    const membership = await db.membership.findFirst({
+      where: { productionId, userId: user.id, roles: { some: { role: { in: roles } } } },
       include: { roles: true }
     });
+    if (!membership) {
+      throw new ForbiddenException("이 작업을 할 권한이 없어요");
+    }
+    return membership;
   }
 
   // 등록은 공연 멤버(게스트 제외) 누구나 — 수정·삭제는 아래 assertEditPermission 규칙 유지.
@@ -811,17 +949,17 @@ export class ScheduleService {
     await this.assertMembership(productionId, user, CREATE_ROLES);
   }
 
-  private async assertEditPermission(productionId: string, user: RequestUser, eventType: EventType) {
-    if (await isProductionAdmin(this.prisma, user, productionId)) return;
-    const membership = await this.assertMembership(productionId, user, EDIT_ROLES);
+  private async assertEditPermission(productionId: string, user: RequestUser, eventType: EventType, db: Prisma.TransactionClient = this.prisma) {
+    if (await isProductionAdmin(db, user, productionId)) return;
+    const membership = await this.assertMembership(productionId, user, EDIT_ROLES, db);
     const roles = membership?.roles.map((role) => role.role) ?? [];
     if (roles.some((role) => FULL_EDIT_ROLES.includes(role))) return;
     if (roles.includes(ProductionRole.MUSIC_DIRECTOR) && eventType === EventType.MUSIC_PRACTICE) return;
     throw new ForbiddenException("음악감독은 음악연습 일정만 편집할 수 있어요");
   }
 
-  private async getUserMembership(productionId: string, userId: string) {
-    return this.prisma.membership.findUnique({ where: { userId_productionId: { userId, productionId } } });
+  private async getUserMembership(productionId: string, userId: string, db: Prisma.TransactionClient) {
+    return db.membership.findUnique({ where: { userId_productionId: { userId, productionId } } });
   }
 
   private async assertEvent(productionId: string, eventId: string, db: Prisma.TransactionClient = this.prisma, activeOnly = false) {
@@ -835,28 +973,28 @@ export class ScheduleService {
     return event;
   }
 
-  private async assertScenes(productionId: string, sceneIds: string[]) {
+  private async assertScenes(productionId: string, sceneIds: string[], db: Prisma.TransactionClient = this.prisma) {
     const uniqueIds = [...new Set(sceneIds)];
     if (!uniqueIds.length) return;
-    const count = await this.prisma.scene.count({ where: { id: { in: uniqueIds }, act: { script: { productionId, deletedAt: null } } } });
+    const count = await db.scene.count({ where: { id: { in: uniqueIds }, act: { script: { productionId, deletedAt: null } } } });
     if (count !== uniqueIds.length) {
       throw new BadRequestException("이 공연에 속하지 않는 장면이 포함되어 있어요");
     }
   }
 
-  private async assertMusicCues(productionId: string, cueIds: string[]) {
+  private async assertMusicCues(productionId: string, cueIds: string[], db: Prisma.TransactionClient = this.prisma) {
     const uniqueIds = [...new Set(cueIds)];
     if (!uniqueIds.length) return;
-    const count = await this.prisma.musicCue.count({ where: { id: { in: uniqueIds }, productionId } });
+    const count = await db.musicCue.count({ where: { id: { in: uniqueIds }, productionId } });
     if (count !== uniqueIds.length) {
       throw new BadRequestException("이 공연에 속하지 않는 음악 큐가 포함되어 있어요");
     }
   }
 
-  private async assertMembershipIds(productionId: string, membershipIds: string[]) {
+  private async assertMembershipIds(productionId: string, membershipIds: string[], db: Prisma.TransactionClient = this.prisma) {
     const uniqueIds = [...new Set(membershipIds)];
     if (!uniqueIds.length) return;
-    const count = await this.prisma.membership.count({ where: { id: { in: uniqueIds }, productionId } });
+    const count = await db.membership.count({ where: { id: { in: uniqueIds }, productionId } });
     if (count !== uniqueIds.length) {
       throw new BadRequestException("이 공연에 속하지 않는 참석자가 포함되어 있어요");
     }
@@ -1006,118 +1144,5 @@ export class ScheduleService {
       production: { select: { id: true, title: true } },
       castAssignments: { include: { role: { select: { id: true, name: true } } } }
     } satisfies Prisma.MembershipInclude;
-  }
-
-  private async withScheduleNotices<T extends ScheduleEventForNotification>(
-    event: T,
-    user: RequestUser,
-    kind: "created" | "updated",
-    notifyMembers: boolean,
-    conflicts: ConflictItem[],
-    overrideReason?: string | null,
-    timeChanged = false,
-    reconfirmUserIds?: ReadonlySet<string>
-  ) {
-    const reason = overrideReason?.trim();
-    const notices = await Promise.allSettled([
-      notifyMembers
-        ? this.scheduleNotifications.createScheduleEventNotifications(event, user, kind, kind === "updated" || event.type === EventType.READING, undefined, timeChanged,
-            ...(reconfirmUserIds ? [reconfirmUserIds] as const : []))
-        : undefined,
-      conflicts.length && reason ? this.scheduleNotifications.handleForcedAttendances({
-        productionId: event.productionId,
-        eventId: event.id,
-        eventTitle: event.title,
-        actor: user,
-        attendances: event.attendances,
-        conflicts,
-        reason
-      }) : undefined
-    ]);
-    if (notices.some((notice) => notice.status === "rejected")) {
-      this.logger.warn(`일정 ${event.id}을 저장했지만 알림 준비를 완료하지 못했어요.`);
-      return { ...event, notificationWarning: true };
-    }
-    return event;
-  }
-
-  private async prepareEventUpdate(
-    productionId: string, eventId: string, dto: UpdateScheduleEventDto, user: RequestUser,
-    tx?: Prisma.TransactionClient, confirmation?: ScheduleConfirmation
-  ) {
-    const event = tx ? await this.assertEvent(productionId, eventId, tx, true) : await this.assertEvent(productionId, eventId);
-    const eventType = this.resolveEventType(dto.type, dto.eventType, event.type);
-    // Check the existing event too: changing its type must not grant edit access.
-    await this.assertEditPermission(productionId, user, event.type);
-    if (eventType !== event.type) await this.assertEditPermission(productionId, user, eventType);
-    if (confirmation && this.timeChangeVersion(event) !== confirmation.eventVersion) throw this.changedSchedulePreview();
-    const editsTime = Boolean(dto.startAt || dto.endAt);
-    const range =
-      editsTime
-        ? this.parseRange(dto.startAt ?? event.startAt.toISOString(), dto.endAt ?? event.endAt.toISOString())
-        : { startAt: event.startAt, endAt: event.endAt };
-    const sceneIds = dto.sceneIds;
-    const musicCueIds = dto.musicCueIds;
-    const attendeeMembershipIds = dto.attendeeMembershipIds;
-    await Promise.all([
-      sceneIds ? this.assertScenes(productionId, sceneIds) : Promise.resolve(),
-      musicCueIds ? this.assertMusicCues(productionId, musicCueIds) : Promise.resolve(),
-      attendeeMembershipIds ? this.assertMembershipIds(productionId, attendeeMembershipIds) : Promise.resolve()
-    ]);
-    const targetAttendanceIds = attendeeMembershipIds ?? event.attendances.map((attendance) => attendance.membershipId);
-    const timeChanged =
-      range.startAt.getTime() !== event.startAt.getTime() || range.endAt.getTime() !== event.endAt.getTime();
-    const currentAttendanceIds = new Set(event.attendances.map((attendance) => attendance.membershipId));
-    const attendeesChanged = attendeeMembershipIds !== undefined &&
-      (attendeeMembershipIds.length !== currentAttendanceIds.size || attendeeMembershipIds.some((id) => !currentAttendanceIds.has(id)));
-    const checkConflicts = timeChanged || attendeesChanged;
-    const conflicts = checkConflicts ? (tx
-      ? await this.findConflicts(productionId, targetAttendanceIds, range, eventId, tx)
-      : await this.findConflicts(productionId, targetAttendanceIds, range, eventId)) : [];
-    if (checkConflicts) this.assertNoConflictsWithoutOverride(conflicts, dto.overrideReason, !confirmation);
-    return { event, eventType, editsTime, range, timeChanged, checkConflicts, conflicts };
-  }
-
-  async wasAssistantTimeChangeSaved(auditId: string, eventId: string, user: RequestUser) {
-    return Boolean(await this.prisma.activityLog.findFirst({
-      where: { id: auditId, entityId: eventId, actorId: user.id, action: CONFIRMED_SCHEDULE_ACTION },
-      select: { id: true }
-    }));
-  }
-
-  private changedSchedulePreview() {
-    return new ConflictException({ code: "SCHEDULE_PREVIEW_CHANGED", message: "미리보기 이후 일정이나 참석 응답이 바뀌었어요. 최신 내용으로 다시 확인해 주세요." });
-  }
-
-  private timeChangeVersion(event: Awaited<ReturnType<ScheduleService["assertEvent"]>>) {
-    const attendance = event.attendances.map(({ id, status, membership }) => JSON.stringify([id, status, membership.user.name])).sort();
-    return createHash("sha256").update(JSON.stringify([
-      event.id, event.title, event.type, event.production.title, event.startAt, event.endAt, attendance
-    ])).digest("hex");
-  }
-
-  async previewTimeChange(productionId: string, eventId: string, startAt: string, endAt: string, user: RequestUser) {
-    const event = await this.assertEvent(productionId, eventId, this.prisma, true);
-    await this.assertEditPermission(productionId, user, event.type);
-    const before = { startAt: event.startAt, endAt: event.endAt };
-    // Preserve the stored duration when the operator only moves the start.
-    const newStart = this.parseOptionalDate(startAt, "startAt") ?? event.startAt;
-    const movedEnd = startAt && !endAt
-      ? new Date(+newStart + (+event.endAt - +event.startAt)).toISOString()
-      : event.endAt.toISOString();
-    const after = this.parseRange(newStart.toISOString(), endAt || movedEnd);
-    const timeChanged = +before.startAt !== +after.startAt || +before.endAt !== +after.endAt;
-    const attendanceIds = event.attendances.map((attendance) => attendance.membershipId);
-    const conflicts = timeChanged ? await this.findConflicts(productionId, attendanceIds, after, eventId) : [];
-    return {
-      event: { id: event.id, title: event.title, productionId, productionTitle: event.production.title, ...before },
-      before,
-      after,
-      timeChanged,
-      eventVersion: this.timeChangeVersion(event),
-      reconfirm: timeChanged ? event.attendances.filter(({ status }) => RECONFIRM_STATUSES.includes(status))
-        .map(({ id, membership, status }) => ({ id, name: membership.user.name, status })) : [],
-      conflicts: conflicts.map(({ userName, reason, startAt, endAt }) => ({ userName, reason, startAt, endAt }))
-    };
   }
 }

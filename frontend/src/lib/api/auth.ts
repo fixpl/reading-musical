@@ -1,5 +1,5 @@
 import { clearSwr } from "./swr";
-import { apiRequest, clearTokens, getAccessToken } from "./client";
+import { ApiError, apiRequest, clearTokens, getAccessToken } from "./client";
 import { assertCurrentSession, captureSession, isCurrentSession, subscribeSession } from "./session";
 
 export type PlatformRole = "SUPER_ADMIN" | "ORG_ADMIN" | "MEMBER";
@@ -47,16 +47,20 @@ export async function fetchCurrentUser(options: { fresh?: boolean } = {}) {
     cachedUser = user;
     cachedToken = getAccessToken();
     return cachedUser;
-  } catch {
-    if (isCurrentSession(session)) { cachedUser = null; cachedToken = null; }
-    return null;
+  } catch (error) {
+    if (!isCurrentSession(session)) return null;
+    cachedUser = null;
+    cachedToken = null;
+    // 인증이 끝난 경우(401)에만 비로그인으로 보고, 5xx·네트워크 오류는 호출부가 다시 시도할 수 있게 던진다.
+    if (error instanceof ApiError && error.status === 401) return null;
+    throw error;
   }
 }
 
 export async function logout() {
   const session = captureSession();
   try {
-    await apiRequest("/auth/logout", { method: "POST", session });
+    await apiRequest("/auth/refresh/logout", { method: "POST", session });
   } catch {
     // 세션이 이미 만료된 경우에도 로컬 정리는 진행한다.
   }

@@ -6,6 +6,7 @@ import {
   CheckProductionTitleQueryDto,
   CreateProductionDto,
   DuplicateProductionDto,
+  RestoreProductionDto,
   SetBackgroundVideoDto,
   UpdateProductionDto
 } from "./dto";
@@ -16,7 +17,7 @@ import { productionCapabilities } from "./production-capabilities";
 import { ProductionAccessService } from "./production-access.service";
 import { ProductionActivityLogService } from "./production-activity-log.service";
 import { ProductionNotificationsService } from "./production-notifications.service";
-import { assertDateRange, optionalText, PEOPLE_MANAGER_ROLES, requiredText, titleTakenException } from "./production-shared.util";
+import { assertDateRange, optionalText, PEOPLE_MANAGER_ROLES, PRODUCTION_TITLE_TAKEN_MESSAGE, requiredText, titleTakenException } from "./production-shared.util";
 
 /**
  * 공연 핵심 CRUD(생성/조회/수정/보관/삭제/복제)만 담당한다.
@@ -106,11 +107,7 @@ export class ProductionsService {
       throw new BadRequestException("새 공연은 먼저 DRAFT로 생성한 뒤 공개 준비 점검을 통과해야 해요");
     }
 
-    const titleExists = await this.prisma.production.findFirst({
-      where: { organizationId, title },
-      select: { id: true }
-    });
-    if (titleExists) {
+    if (await this.findActiveTitle(organizationId, title)) {
       throw titleTakenException();
     }
 
@@ -217,14 +214,8 @@ export class ProductionsService {
     const data: Prisma.ProductionUpdateInput = {};
     if (dto.title !== undefined) {
       const title = requiredText(dto.title, "공연 제목을 입력해 주세요");
-      if (title !== production.title) {
-        const titleExists = await this.prisma.production.findFirst({
-          where: { organizationId: production.organizationId, title, id: { not: productionId } },
-          select: { id: true }
-        });
-        if (titleExists) {
-          throw titleTakenException();
-        }
+      if (title !== production.title && await this.findActiveTitle(production.organizationId, title, productionId)) {
+        throw titleTakenException();
       }
       data.title = title;
     }
@@ -375,21 +366,34 @@ export class ProductionsService {
   }
 
   /** 삭제(휴지통)된 공연을 복구한다. */
-  async restore(productionId: string, user: RequestUser) {
+  async restore(productionId: string, user: RequestUser, dto: RestoreProductionDto = {}) {
     await this.access.getAccess(productionId, user);
     const production = await this.prisma.production.findUnique({ where: { id: productionId } });
     if (!production) {
       throw new NotFoundException("찾을 수 없어요");
     }
+    const title = production.deletedAt && dto.title !== undefined
+      ? requiredText(dto.title, "복구할 공연 이름을 입력해 주세요")
+      : production.title;
+    const conflictMessage = "같은 이름을 사용 중인 공연이 있어요. 복구할 이름을 바꿔 주세요.";
+    if (production.deletedAt && await this.findActiveTitle(production.organizationId, title, productionId)) {
+      throw titleTakenException(conflictMessage);
+    }
     const restored = await this.prisma.$transaction(async (tx) => {
       const result = await tx.production.update({
-        where: { id: productionId },
-        data: { deletedAt: null },
+        where: { id: productionId, deletedAt: production.deletedAt },
+        data: { deletedAt: null, ...(title !== production.title ? { title } : {}) },
         include: this.access.productionListInclude()
       });
       // 예전 삭제 데이터에 공개본이 남아 있어도 복구만으로 다시 게시하지 않는다.
       if (production.deletedAt) await this.clearShowcasePublication(tx, productionId);
       return result;
+    }).catch((error: unknown) => {
+      if (error instanceof Prisma.PrismaClientKnownRequestError) {
+        if (error.code === "P2002") throw titleTakenException(conflictMessage);
+        if (error.code === "P2025") throw new ConflictException("공연 상태가 바뀌었어요. 휴지통을 새로고침해 주세요.");
+      }
+      throw error;
     });
     await this.activityLog.log({
       productionId,
@@ -399,8 +403,8 @@ export class ProductionsService {
       entity: "Production",
       entityId: productionId,
       reason: "공연 복구",
-      beforeJson: { deletedAt: production.deletedAt },
-      afterJson: { deletedAt: null }
+      beforeJson: { deletedAt: production.deletedAt, title: production.title },
+      afterJson: { deletedAt: null, title: restored.title }
     });
     return restored;
   }
@@ -438,11 +442,7 @@ export class ProductionsService {
     }
 
     const title = requiredText(dto.title, "복제할 공연 제목을 입력해 주세요");
-    const titleExists = await this.prisma.production.findFirst({
-      where: { organizationId: source.organizationId, title },
-      select: { id: true }
-    });
-    if (titleExists) {
+    if (await this.findActiveTitle(source.organizationId, title)) {
       throw titleTakenException();
     }
     const slug = optionalText(dto.slug);
@@ -505,21 +505,22 @@ export class ProductionsService {
     await this.assertCanCreateProduction(user);
     const organizationId = await this.resolveOrganizationId(query.organizationId, user);
     const title = requiredText(query.title, "공연 제목을 입력해 주세요");
-    const exists = await this.prisma.production.findFirst({
-      where: {
-        organizationId,
-        title,
-        ...(query.excludeProductionId ? { id: { not: query.excludeProductionId } } : {})
-      },
-      select: { id: true }
-    });
+    const exists = await this.findActiveTitle(organizationId, title, query.excludeProductionId);
     return {
       available: !exists,
       organizationId,
       title,
       reason: exists ? "TITLE_TAKEN" : null,
-      message: exists ? "같은 공연명이 있어요. 날짜·지역을 붙여 주세요" : "사용할 수 있는 공연 제목이에요"
+      message: exists ? PRODUCTION_TITLE_TAKEN_MESSAGE : "사용할 수 있는 공연 제목이에요"
     };
+  }
+
+  /** 삭제되지 않은 공연 중 같은 이름이 있는지 본다. 삭제(휴지통)된 공연의 이름은 막지 않는다. */
+  private findActiveTitle(organizationId: string, title: string, excludeId?: string) {
+    return this.prisma.production.findFirst({
+      where: { organizationId, title, deletedAt: null, ...(excludeId ? { id: { not: excludeId } } : {}) },
+      select: { id: true }
+    });
   }
 
   private async resolveOrganizationId(requestedOrganizationId: string | undefined, user: RequestUser) {

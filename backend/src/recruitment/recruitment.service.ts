@@ -91,7 +91,10 @@ export class RecruitmentService {
     return this.ready(async () => {
       await this.activeCaller(this.prisma, user);
       const { limit, offset } = this.page(query);
-      const where = { userId: user.id, round: { production: ACTIVE_PRODUCTION } } satisfies Prisma.RecruitmentApplicationWhereInput;
+      const where = {
+        userId: user.id,
+        OR: [{ round: { production: ACTIVE_PRODUCTION } }, { status: "CANCELLED" }]
+      } satisfies Prisma.RecruitmentApplicationWhereInput;
       const [rows, total] = await Promise.all([
         this.prisma.recruitmentApplication.findMany({ where, include: APPLICATION_INCLUDE, orderBy: [{ updatedAt: "desc" }, { id: "desc" }], skip: offset, take: limit }),
         this.prisma.recruitmentApplication.count({ where })

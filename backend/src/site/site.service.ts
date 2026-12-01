@@ -1,15 +1,35 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
-import { Prisma } from "@prisma/client";
+import { Prisma, type LegalDocument } from "@prisma/client";
+import { createHash } from "node:crypto";
 import { PrismaService } from "../prisma/prisma.service";
 import { registrationCatalog } from "./registration-catalog";
 import { assertMarketingSelection, assertPublishable, LEGAL_KINDS, publicSiteInfo, requireCurrentDocument, SITE_SETTING_KEY } from "./site-policy";
-import type { FaqCategoryDto, FaqQuestionDto, InquiryConsentDto, MarketingConsentDto, RegistrationConsentDto, SaveLegalDocumentDto, SaveSiteSettingsDto } from "./site.dto";
+import type { CorrectLegalDocumentDto, FaqCategoryDto, FaqQuestionDto, InquiryConsentDto, MarketingConsentDto, RegistrationConsentDto, SaveLegalDocumentDto, SaveSiteSettingsDto } from "./site.dto";
 
 type Db = Prisma.TransactionClient;
 const documentSummary = { id: true, kind: true, version: true, title: true, effectiveAt: true, publishedAt: true, purpose: true, items: true, retention: true, refusal: true } satisfies Prisma.LegalDocumentSelect;
 const consentUser = { id: true, email: true, marketingPrivacy: true, marketingEmail: true, marketingRevision: true, marketingUpdatedAt: true } satisfies Prisma.UserSelect;
 const changed = () => new ConflictException("다른 작업에서 내용이 변경되었습니다. 새로고침 후 다시 저장해 주세요.");
 const isConflict = (error: unknown) => error instanceof Prisma.PrismaClientKnownRequestError && ["P2002", "P2034"].includes(error.code);
+const effectiveDocumentOrder = [{ effectiveAt: "desc" }, { version: "desc" }] satisfies Prisma.LegalDocumentOrderByWithRelationInput[];
+const effectiveDocumentWhere = (kind: string): Prisma.LegalDocumentWhereInput => ({
+  kind, publishedAt: { not: null }, effectiveAt: { lte: new Date() }
+});
+const documentContent = (doc: Pick<SaveLegalDocumentDto, "title" | "body" | "purpose" | "items" | "retention" | "refusal">) => ({
+  title: doc.title.trim(),
+  body: doc.body.trim(),
+  purpose: doc.purpose.trim(),
+  items: doc.items.trim(),
+  retention: doc.retention.trim(),
+  refusal: doc.refusal.trim()
+});
+function editRevision(doc: LegalDocument) {
+  const { id, version, effectiveAt, publishedAt, title, body, purpose, items, retention, refusal } = doc;
+  return createHash("sha256")
+    .update(JSON.stringify([id, version, effectiveAt, publishedAt, title, body, purpose, items, retention, refusal]))
+    .digest("hex");
+}
+const adminPolicy = (doc: LegalDocument) => ({ ...doc, revision: editRevision(doc) });
 
 @Injectable()
 export class SiteService {
@@ -83,35 +103,86 @@ export class SiteService {
   async adminDocuments(kind: string) {
     this.policyClient();
     if (!(LEGAL_KINDS as readonly string[]).includes(kind)) throw new BadRequestException("문서 종류를 확인해 주세요.");
-    const [latest, history] = await Promise.all([
+    const [latest, current, history] = await Promise.all([
       this.prisma.legalDocument.findFirst({ where: { kind }, orderBy: { version: "desc" } }),
-      this.prisma.legalDocument.findMany({ where: { kind }, orderBy: { version: "desc" }, take: 100, select: documentSummary })
+      this.prisma.legalDocument.findFirst({ where: effectiveDocumentWhere(kind), orderBy: effectiveDocumentOrder }),
+      this.prisma.legalDocument.findMany({ where: { kind, publishedAt: { not: null } }, orderBy: effectiveDocumentOrder, take: 100, select: documentSummary })
     ]);
-    return { latest, history };
+    return { latest: latest ? adminPolicy(latest) : null, current: current ? adminPolicy(current) : null, history };
   }
 
   async adminDocument(id: string) {
     this.policyClient();
     const document = await this.prisma.legalDocument.findUnique({ where: { id } });
     if (!document) throw new NotFoundException("문서를 찾을 수 없습니다.");
-    return document;
+    return adminPolicy(document);
   }
 
   async saveDocument(dto: SaveLegalDocumentDto, actorId: string) {
     this.policyClient();
     if (dto.publish) assertPublishable(dto);
-    try {
-      return await this.prisma.$transaction(async (tx) => {
-        const last = await tx.legalDocument.findFirst({ where: { kind: dto.kind }, orderBy: { version: "desc" }, select: { version: true } });
-        if ((last?.version ?? 0) !== dto.expectedVersion) throw changed();
-        const document = await tx.legalDocument.create({ data: {
-          kind: dto.kind, version: (last?.version ?? 0) + 1, title: dto.title.trim(), body: dto.body.trim(), purpose: dto.purpose.trim(), items: dto.items.trim(), retention: dto.retention.trim(), refusal: dto.refusal.trim(),
-          effectiveAt: new Date(dto.effectiveAt), publishedAt: dto.publish ? new Date() : null, createdById: actorId
-        } });
-        await this.audit(tx, actorId, dto.publish ? "site.policy.publish" : "site.policy.draft", "LegalDocument", document.id);
-        return document;
+    return this.editDocument(async (tx) => {
+      const last = await tx.legalDocument.findFirst({ where: { kind: dto.kind }, orderBy: { version: "desc" } });
+      if ((last?.version ?? 0) !== dto.expectedVersion ||
+        (dto.expectedRevision !== undefined && (!last || editRevision(last) !== dto.expectedRevision))) throw changed();
+      const content = documentContent(dto);
+      if (dto.publish) {
+        const lastPublished = last?.publishedAt ? last : await tx.legalDocument.findFirst({
+          where: { kind: dto.kind, publishedAt: { not: null } }, orderBy: { version: "desc" }
+        });
+        if (lastPublished && JSON.stringify(content) === JSON.stringify(documentContent(lastPublished))) {
+          throw new BadRequestException("이미 공개한 내용과 같아요. 내용을 변경한 뒤 새 버전을 공개해 주세요.");
+        }
+      }
+      const data = { ...content, effectiveAt: new Date(dto.effectiveAt), publishedAt: dto.publish ? new Date() : null };
+      // Older clients did not send an edit revision and continue saving separate versions.
+      const document = last && !last.publishedAt && dto.expectedRevision !== undefined
+        ? await tx.legalDocument.update({
+          where: { id: last.id, publishedAt: null },
+          data
+        })
+        : await tx.legalDocument.create({
+          data: { ...data, kind: dto.kind, version: dto.expectedVersion + 1, createdById: actorId }
+        });
+      await this.audit(tx, actorId, dto.publish ? "site.policy.publish" : "site.policy.draft", "LegalDocument", document.id);
+      return adminPolicy(document);
+    });
+  }
+
+  async correctDocument(id: string, dto: CorrectLegalDocumentDto, actorId: string) {
+    this.policyClient();
+    return this.editDocument(async (tx) => {
+      const target = await tx.legalDocument.findUnique({ where: { id } });
+      if (!target) throw new NotFoundException("문서를 찾을 수 없습니다.");
+      const current = await tx.legalDocument.findFirst({ where: effectiveDocumentWhere(target.kind), orderBy: effectiveDocumentOrder });
+      if (current?.id !== id || editRevision(current) !== dto.expectedRevision) throw changed();
+      const before = { title: current.title, body: current.body };
+      const after = { title: dto.title.trim(), body: dto.body.trim() };
+      if (before.title === after.title && before.body === after.body) return adminPolicy(current);
+      assertPublishable({ ...current, ...after });
+      const numbers = (value: string) => JSON.stringify(value.match(/\p{Number}+/gu) ?? []);
+      if (numbers(before.title) !== numbers(after.title) || numbers(before.body) !== numbers(after.body)) {
+        throw new BadRequestException("기간 등 숫자가 달라지면 새 버전으로 공개해 주세요.");
+      }
+      const document = await tx.legalDocument.update({
+        where: { id },
+        data: after
       });
-    } catch (error) { if (isConflict(error)) throw changed(); throw error; }
+      await tx.activityLog.create({ data: {
+        actorId, action: "site.policy.correct", entity: "LegalDocument", entityId: id,
+        reason: dto.reason.trim(), beforeJson: before, afterJson: after
+      } });
+      return adminPolicy(document);
+    });
+  }
+
+  private async editDocument<T>(operation: (tx: Db) => Promise<T>) {
+    try {
+      return await this.prisma.$transaction(operation, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    } catch (error) {
+      if (isConflict(error) || (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025")) throw changed();
+      throw error;
+    }
   }
 
   async registrationConsents(dto: RegistrationConsentDto, phone: string | undefined, db: Db) {

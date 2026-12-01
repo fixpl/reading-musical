@@ -13,7 +13,7 @@ export const WORKSPACE_MENU: WorkspaceMenuItem[] = [
 ];
 export const WORKSPACE_SUPPORT_MENU: WorkspaceMenuItem[] = [
   { title: "수신 동의 관리", url: "/app/privacy", icon: "shield" },
-  { title: "운영팀 문의", url: "/support", icon: "message" },
+  { title: "고객센터 문의", url: "/support", icon: "message" },
   { title: "자주 묻는 질문", url: "/faq", icon: "book" }
 ];
 
@@ -39,7 +39,7 @@ export function productionNavigation(pid: string | null, access: ProductionAcces
   const manage: WorkspaceMenuItem[] = [
     ...(access.canEditChecklist ? [{ title: "준비 체크리스트", url: `${base}/checklist`, icon: "checks" as const }] : []),
     ...(access.canEditPlanning ? [{ title: "기획 메모", url: `${base}/manage/planning`, icon: "notebook" as const }] : []),
-    ...(access.canEditCasting ? [{ title: "캐스팅", url: `${base}/manage/casting`, icon: "mic" as const }] : []),
+    ...(access.canEditCasting ? [{ title: "배역 배정", url: `${base}/manage/casting`, icon: "mic" as const }] : []),
     ...(access.canViewMembers ? [{ title: "멤버", url: `${base}/manage/members`, icon: "userCog" as const }] : []),
     ...(access.canManageRecruitment ? [{ title: "배우·스태프 모집", url: `${base}/manage/recruitment`, icon: "users" as const }] : []),
     ...(access.canEditProduction ? [{ title: "공연 설정", url: `${base}/manage/settings`, icon: "settings" as const }] : [])

@@ -222,7 +222,7 @@ export class BoardService {
       }
       recipients.delete(user.id);
       if (!recipients.size) return;
-      const active = await this.prisma.user.findMany({ where: { id: { in: [...recipients] }, status: "ACTIVE" }, select: { id: true } });
+      const active = await this.teamReaders(post.productionId, [...recipients]);
       await this.notifications.createNotifications(active.map((target) => ({
         userId: target.id, productionId: post.productionId, type: "board.comment_created",
         payload: { postId: post.id, postTitle: post.title, authorName: user.name, snippet: body.trim().slice(0, 80), mine: target.id === post.authorId }
@@ -232,18 +232,26 @@ export class BoardService {
     }
   }
 
+  private teamReaders(productionId: string, candidates?: string[]) {
+    return this.prisma.user.findMany({
+      where: {
+        status: "ACTIVE",
+        ...(candidates ? { id: { in: candidates } } : {}),
+        OR: [
+          { memberships: { some: { productionId } } },
+          { platformRole: PlatformRole.SUPER_ADMIN },
+          { platformRole: PlatformRole.ORG_ADMIN, organization: { productions: { some: { id: productionId } } } }
+        ]
+      },
+      select: { id: true }
+    });
+  }
+
   private async publish(post: BoardPost, formerlyShared = false) {
     try {
       let userIds = [post.authorId];
       if (post.visibility === "TEAM" || formerlyShared) {
-        const production = await this.prisma.production.findUnique({ where: { id: post.productionId }, select: { organizationId: true } });
-        const users = await this.prisma.user.findMany({
-          where: { status: "ACTIVE", OR: [
-            { memberships: { some: { productionId: post.productionId } } },
-            { platformRole: PlatformRole.SUPER_ADMIN },
-            ...(production ? [{ platformRole: PlatformRole.ORG_ADMIN, organizationId: production.organizationId }] : [])
-          ] }, select: { id: true }
-        });
+        const users = await this.teamReaders(post.productionId);
         userIds = users.map((user) => user.id);
       }
       this.gateway.emitBoardChanged(userIds, post.productionId, post.id);

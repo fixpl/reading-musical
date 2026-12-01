@@ -39,7 +39,7 @@ test('무대감독의 멤버 조회와 직무 설정은 역할·캐스팅·공�
 
 test('각 기능의 capability만 해당 메뉴를 열고 URL은 현재 공연에 한정된다', () => {
   const navigation = productionNavigation('new-show', access({ canEditProduction: true, canManageMembers: true, canViewMembers: true, canEditCasting: true, canEditPlanning: true, canEditChecklist: true, canManageRecruitment: true }), false);
-  assert.deepEqual(labels(navigation.manage), ['준비 체크리스트', '기획 메모', '캐스팅', '멤버', '배우·스태프 모집', '공연 설정']);
+  assert.deepEqual(labels(navigation.manage), ['준비 체크리스트', '기획 메모', '배역 배정', '멤버', '배우·스태프 모집', '공연 설정']);
   for (const item of [...navigation.production, ...navigation.manage, ...navigation.mobile]) assert.ok(item.url.startsWith('/app/p/new-show'));
   assert.equal(workspaceTitle('/app/p/new-show/manage/recruitment', 'new-show', navigation.production, navigation.manage), '배우·스태프 모집');
 });

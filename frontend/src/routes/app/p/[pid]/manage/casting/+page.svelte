@@ -9,6 +9,8 @@
   import { Label } from "$lib/components/ui/label";
   import { Skeleton } from "$lib/components/ui/skeleton";
   import { ErrorPanel } from "$lib/components/ui/error-panel";
+  import { ForbiddenPanel } from "$lib/components/ui/forbidden-panel";
+  import { LoadingBlock } from "$lib/components/ui/loading-block";
   import { ConfirmDialog, type ConfirmAsk } from "$lib/components/ui/confirm-dialog";
   import { EmptyState } from "$lib/components/ui/empty-state";
   import { PageHeader } from "$lib/components/ui/page-header";
@@ -58,13 +60,10 @@
   let mergeTargetId = $state("");
   let merging = $state(false);
 
-  // 이름이 같거나 다른 배역의 앞글자로 시작하는(약칭 의심) 배역이 있으면 중복 후보로 본다.
+  // 이름이 완전히 같은 배역이 둘 이상이면 중복 후보로 본다. 앞글자만 같은 배역(예: 엄마·엄마 친구)은 서로 다른 배역일 수 있어 제외한다.
   const looksDuplicated = $derived.by(() => {
     const names = roles.map((role) => role.name.trim());
-    return roles.some((role) => {
-      const name = role.name.trim();
-      return names.filter((other) => other === name).length > 1 || names.some((other) => other !== name && other.startsWith(name));
-    });
+    return names.some((name) => names.filter((other) => other === name).length > 1);
   });
 
   const actorMembers = $derived(
@@ -100,7 +99,7 @@
       newRoleName = "";
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "배역을 추가하지 못했어요");
+      toast.error(error instanceof Error ? error.message : "배역을 추가하지 못했어요. 잠시 뒤 다시 시도해 주세요.");
     } finally {
       saving = false;
     }
@@ -109,7 +108,7 @@
   async function requestRemoveRole(role: Role) {
     if (!access.canEditCasting || saving) return;
     const { confirmed } = await confirmation.ask({
-      title: `“${role.name}” 배역을 삭제할까요?`,
+      title: `‘${role.name}’ 배역을 삭제할까요?`,
       description: "이 배역과 연결된 배우 배정을 삭제해요. 삭제한 배역은 되돌릴 수 없어요.",
       confirmLabel: "배역 삭제",
       destructive: true
@@ -122,10 +121,10 @@
     saving = true;
     try {
       await apiRequest(`/productions/${pid}/roles/${role.id}`, { method: "DELETE" });
-      toast.success(`${role.name} 배역을 삭제했어요`);
+      toast.success(`${role.name} 배역을 삭제했어요.`);
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "삭제하지 못했어요");
+      toast.error(error instanceof Error ? error.message : "배역을 삭제하지 못했어요. 잠시 뒤 다시 시도해 주세요.");
     } finally {
       saving = false;
     }
@@ -146,11 +145,11 @@
         method: "POST",
         body: JSON.stringify({ targetRoleId: mergeTargetId })
       });
-      toast.success(`${mergeSource.name} → ${target?.name ?? "대상"} 배역으로 합쳤어요`);
+      toast.success(`${mergeSource.name} → ${target?.name ?? "대상"} 배역으로 합쳤어요.`);
       mergeSource = null;
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "합치지 못했어요");
+      toast.error(error instanceof Error ? error.message : "배역을 합치지 못했어요. 잠시 뒤 다시 시도해 주세요.");
     } finally {
       merging = false;
     }
@@ -159,7 +158,7 @@
   async function assignSelectedTo(role: Role) {
     if (!access.canEditCasting || saving || !selectedMembershipId) return;
     if (role.assignments.some((a) => a.membership.id === selectedMembershipId)) {
-      toast.info("이미 이 배역에 배정된 배우예요");
+      toast.info("이미 이 배역에 배정된 배우예요.");
       return;
     }
     saving = true;
@@ -172,7 +171,7 @@
       selectedMembershipId = null;
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "배정하지 못했어요");
+      toast.error(error instanceof Error ? error.message : "배정하지 못했어요. 잠시 뒤 다시 시도해 주세요.");
     } finally {
       saving = false;
     }
@@ -182,7 +181,7 @@
     if (!access.canEditCasting || saving) return;
     const { confirmed } = await confirmation.ask({
       title: "배역 배정을 해제할까요?",
-      description: `${assignment.membership.user.name}님의 “${role.name}” 배역 배정을 해제해요. 공연 멤버로는 남아 있어요.`,
+      description: `${assignment.membership.user.name}님의 ‘${role.name}’ 배역 배정을 해제해요. 공연 멤버로는 남아 있어요.`,
       confirmLabel: "배정 해제",
       destructive: true
     });
@@ -193,7 +192,7 @@
       toast.success(`${assignment.membership.user.name}님의 ${role.name} 배역 배정을 해제했어요.`);
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "해제하지 못했어요");
+      toast.error(error instanceof Error ? error.message : "배정을 해제하지 못했어요. 잠시 뒤 다시 시도해 주세요.");
     } finally {
       saving = false;
     }
@@ -204,11 +203,16 @@
     searchTimer = setTimeout(searchCandidates, 350);
   }
 
+  // 늦게 도착한 이전 검색 결과가 최신 검색어의 결과를 덮어쓰지 않도록 요청 순서를 센다.
+  let searchSeq = 0;
+
   async function searchCandidates() {
     if (!access.canManageMembers) return;
+    const seq = ++searchSeq;
     const q = query.trim();
     if (q.length < 2) {
       candidates = [];
+      searching = false;
       return;
     }
     const id = pid;
@@ -217,15 +221,15 @@
     try {
       const params = new URLSearchParams({ productionId: id, q, profileType: "ACTOR", take: "8" });
       const result = await apiRequest<{ users: Candidate[] } | Candidate[]>(`/users/search?${params.toString()}`);
-      if (id !== pid) return;
+      if (id !== pid || seq !== searchSeq) return;
       const list = Array.isArray(result) ? result : (result.users ?? []);
       const memberIds = new Set(members.map((m) => m.user.id));
       candidates = list.filter((c) => !memberIds.has(c.id));
     } catch (error) {
-      if (id !== pid) return;
-      searchError = error instanceof Error ? error.message : "검색하지 못했어요";
+      if (id !== pid || seq !== searchSeq) return;
+      searchError = error instanceof Error ? error.message : "검색하지 못했어요. 잠시 뒤 다시 시도해 주세요.";
     } finally {
-      if (id === pid) searching = false;
+      if (id === pid && seq === searchSeq) searching = false;
     }
   }
 
@@ -245,7 +249,7 @@
       const added = members.find((m) => m.user.id === candidate.id);
       if (added) selectedMembershipId = added.id;
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "추가하지 못했어요");
+      toast.error(error instanceof Error ? error.message : "배우를 추가하지 못했어요. 잠시 뒤 다시 시도해 주세요.");
     } finally {
       saving = false;
     }
@@ -265,6 +269,7 @@
     query = "";
     candidates = [];
     searching = false;
+    searchSeq += 1;
     mergeSource = null;
     mergeTargetId = "";
     if (searchTimer) clearTimeout(searchTimer);
@@ -278,7 +283,7 @@
         if (error instanceof ApiError && error.status === 403) {
           forbidden = true;
         } else {
-          loadError = error instanceof Error ? error.message : "캐스팅 정보를 불러오지 못했어요";
+          loadError = error instanceof Error ? error.message : "배역 정보를 불러오지 못했어요.";
         }
       } finally {
         if (id === pid) loading = false;
@@ -291,21 +296,16 @@
 </script>
 
 <svelte:head>
-  <title>캐스팅 — 아트브릿지</title>
+  <title>배역 배정 — 아트브릿지</title>
 </svelte:head>
 
 <ConfirmDialog bind:this={confirmation} />
 
 <div class="mx-auto w-full max-w-5xl">
-  <PageHeader title={access.canEditCasting ? "배역 배정" : "배역"} description={access.canEditCasting ? "배우를 고른 뒤 배역 카드에서 배정해요. 한 배역에 여러 배우를 배정할 수도 있어요." : "공연의 배역과 배정된 배우를 확인해요. 배역 변경은 기획·연출 담당자가 진행해요."}>
-    {#snippet actions()}
-      {#if access.canViewMembers}<Button href={`/app/p/${pid}/manage/members`} variant="outline" size="touch">멤버·스태프 관리</Button>{/if}
-      <Button href={`/app/p/${pid}/schedule`} variant="outline" size="touch">공연 일정</Button>
-    {/snippet}
-  </PageHeader>
+  <PageHeader title={access.canEditCasting ? "배역 배정" : "배역"} description={access.canEditCasting ? undefined : "배역 변경은 기획·연출 담당자가 해요."} />
 
   {#if forbidden}
-    <ErrorPanel class="mt-2" title="이 화면을 관리할 권한이 없어요" message="캐스팅은 제작진만 편집할 수 있어요." />
+    <ForbiddenPanel class="mt-2" />
   {:else if !loading && access.canEditCasting && looksDuplicated}
     <div class="border-border/60 bg-muted/40 text-muted-foreground mt-1 flex items-start gap-2 rounded-xl border px-4 py-2.5 text-sm">
       <GitMergeIcon class="text-foreground mt-0.5 size-4 shrink-0" />
@@ -314,7 +314,7 @@
   {/if}
 
   {#if loading}
-    <Skeleton class="mt-2 h-[460px] w-full rounded-2xl" />
+    <LoadingBlock class="mt-2" lines={6} />
   {:else if loadError}
     <ErrorPanel class="mt-2" title="배역 정보를 불러오지 못했어요" message={loadError} onRetry={() => (retryKey += 1)} />
   {:else if !forbidden}
@@ -323,7 +323,6 @@
       <!-- 배우 풀 -->
       <div class="bg-card h-fit rounded-2xl p-4">
         <p class="font-semibold">배역 없는 배우 <span class="text-muted-foreground/70 text-sm">{poolActors.length}</span></p>
-        <p class="text-muted-foreground mt-0.5 text-xs">배우를 고른 뒤 배역 카드의 배정 버튼을 눌러 주세요.</p>
 
         <div class="mt-3 grid gap-1.5">
           {#each poolActors as member (member.id)}
@@ -335,7 +334,7 @@
               aria-pressed={picked}
               onclick={() => (selectedMembershipId = picked ? null : member.id)}
             >
-              <span class="bg-primary/15 text-primary flex size-7 shrink-0 items-center justify-center rounded-full text-[11px] font-bold">
+              <span class="bg-primary/15 text-primary flex size-7 shrink-0 items-center justify-center rounded-full text-2xs font-bold">
                 {member.user.name.slice(0, 2)}
               </span>
               <span class="flex-1 truncate text-sm font-medium">{member.user.name}</span>
@@ -430,7 +429,7 @@
                 <Badge variant="secondary" class="gap-1 py-1 ps-2.5 pe-1">
                   {assignment.membership.user.name}
                   {#if assignment.kind && assignment.kind !== "MAIN"}
-                    <span class="text-muted-foreground text-[10px]">({CAST_ASSIGNMENT_KIND_LABELS[assignment.kind] ?? assignment.kind})</span>
+                    <span class="text-muted-foreground text-2xs">({CAST_ASSIGNMENT_KIND_LABELS[assignment.kind] ?? assignment.kind})</span>
                   {/if}
                   {#if access.canEditCasting}<button type="button" class="hover:bg-background/80 flex size-11 items-center justify-center rounded-full" aria-label={`${assignment.membership.user.name} · ${role.name} 배정 해제`} disabled={saving} onclick={() => unassign(role, assignment)}>
                     <XIcon class="size-3" />
@@ -476,9 +475,9 @@
 <Dialog.Root open={mergeSource !== null} onOpenChange={(open) => !open && (mergeSource = null)}>
   <Dialog.Content class="sm:max-w-md">
     <Dialog.Header>
-      <Dialog.Title>“{mergeSource?.name}” 배역 합치기</Dialog.Title>
+      <Dialog.Title>‘{mergeSource?.name}’ 배역 합치기</Dialog.Title>
       <Dialog.Description>
-        배우 배정·등장 장면·대본 화자·큐 인물을 선택한 배역으로 옮겨요. 합친 뒤 “{mergeSource?.name}” 배역은 사라져요.
+        배우 배정·등장 장면·대본 화자·큐 인물을 선택한 배역으로 옮겨요. 합친 뒤 ‘{mergeSource?.name}’ 배역은 사라져요.
       </Dialog.Description>
     </Dialog.Header>
     <div class="grid gap-2">
@@ -497,7 +496,7 @@
     <Dialog.Footer class="gap-2">
       <Button type="button" size="touch" variant="ghost" onclick={() => (mergeSource = null)} disabled={merging}>취소</Button>
       <Button type="button" size="touch" disabled={merging || !mergeTargetId} onclick={confirmMerge}>
-        {merging ? "합치는 중..." : "합치기"}
+        {merging ? "합치는 중…" : "합치기"}
       </Button>
     </Dialog.Footer>
   </Dialog.Content>

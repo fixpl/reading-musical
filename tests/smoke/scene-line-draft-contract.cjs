@@ -13,13 +13,13 @@ const dirty = source.statements.find(node => ts.isVariableStatement(node) && nod
 const hasSpeaker = source.statements.find(node => ts.isVariableStatement(node) && node.declarationList.declarations.some(declaration => declaration.name.getText(source) === 'hasSpeaker'));
 assert.ok(load && dirty);
 const compiled = ts.transpileModule(`
-  let lines = initialLines, drafts = initialDrafts, roles = [], loading = false;
+  let lines = initialLines, drafts = initialDrafts, roles = [], loading = false, loadError = '';
   let pid = 'show', scriptId = 'script', sceneId = 'scene';
   let loadVersion = 0, conflicts = {}, newText = '', deleteOpen = false, deleteTarget = null;
   ${hasSpeaker.getText(source)}
   ${dirty.getText(source)}
   ${load.getText(source)}
-  return { load, switchScene: value => { sceneId = value; }, markConflict: id => { conflicts[id] = true; }, state: () => ({ lines, drafts, loading, conflicts }) };
+  return { load, switchScene: value => { sceneId = value; }, markConflict: id => { conflicts[id] = true; }, state: () => ({ lines, drafts, loading, conflicts, loadError }) };
 `, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
 const create = new Function('apiRequest', 'initialLines', 'initialDrafts', 'toast', compiled);
 const line = (id, text, updatedAt = 'old-version') => ({ id, type: 'DIALOGUE', text, order: 1, updatedAt, character: null });
@@ -96,7 +96,10 @@ test('a failed reload keeps the existing draft and clears the loading state', as
   await editor.load(true);
   assert.equal(editor.state().drafts.a.text, '초안');
   assert.equal(editor.state().loading, false);
-  assert.equal(errors, 1);
+  // 불러오기 실패는 토스트 대신 화면의 오류 패널(loadError)로 한 번 알리고, 거짓 빈 상태를 만들지 않는다.
+  assert.equal(editor.state().loadError, 'offline');
+  assert.equal(editor.state().lines.length, 1);
+  assert.equal(errors, 0);
 });
 
 // 실제 workspace의 이동 가드와 unsaved 식을 실행한다. 대사 편집 초안도 포함되어야 한다.
@@ -124,47 +127,47 @@ test('navigation remains blocked while a line save is pending even after its dra
   assert.deepEqual(guard(false, true, { confirm: assert.fail }), { allowed: false, lineDirty: false, resetKey: 0 });
 });
 
-// 등록 API 성공 뒤 구성 반영만 실패한 재시도는 같은 scriptId를 사용해야 한다.
+// 한 번의 등록 API가 대본과 공연 구간을 저장한다. 응답을 잃으면 같은 요청을 반복한다.
 const registerScript = fs.readFileSync(path.join(__dirname, '../../frontend/src/lib/components/app/script-register.svelte'), 'utf8').match(/<script[^>]*>([\s\S]*?)<\/script>/)[1];
 const registerSource = ts.createSourceFile('register.ts', registerScript, ts.ScriptTarget.ES2022, true);
 const registerFn = name => registerSource.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name);
 const registerCode = ts.transpileModule(`
-  let draft = { acts: [{ title: '1막', scenes: [{ title: '1장' }] }] }, busy = false, working = false;
-  let applied = null, error = '', title = '대본', step = 'review', result = null;
-  const pid = 'show';
+  let draft = { acts: [{ title: '1막', scenes: [{ title: '1장' }] }] }, busy = false, working = false, disposed = false;
+  let applied = null, pending = null, conflicted = false, error = '', title = '대본', step = 'review', result = null;
+  const pid = 'show', revision = 3, viewSession = 'account-a';
   ${registerFn('register').getText(registerSource)}
   return { register, state: () => ({ applied, error, step, result, working }) };
 `, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
-const createRegister = new Function('apiRequest', 'onPreview', 'onCompose', 'pruned', registerCode);
-test('retrying a failed composition reuses the applied script without another creation request', async () => {
-  let applies = 0, compositions = 0;
-  const previewIds = [];
-  const register = createRegister(async () => { applies += 1; return { scriptId: 'saved-script', scenes: 1, newRoles: 2, cues: 3 }; },
-    async ({ scriptId }) => { previewIds.push(scriptId); return { scriptId }; },
-    async () => ++compositions === 2, value => value);
+const createRegister = new Function('apiRequest', 'onRegistered', 'pruned', 'isCurrentSession', 'crypto', 'ApiError', registerCode);
+const registration = { scriptId: 'saved-script', scenes: 1, newRoles: 2, cues: 3, ids: ['act','scene'] };
+test('retrying after a lost response sends the same body, revision and owner', async () => {
+  const requests = [], refreshed = [];
+  const register = createRegister(async (path, options) => { requests.push({ path, ...options }); if (requests.length === 1) throw new Error('offline'); return registration; },
+    async id => { refreshed.push(id); }, value => value, () => true, { randomUUID: () => 'registration-id' }, Error);
   await register.register();
   assert.equal(register.state().step, 'review');
-  assert.equal(register.state().applied.scriptId, 'saved-script');
   await register.register();
-  assert.equal(applies, 1);
-  assert.deepEqual(previewIds, ['saved-script', 'saved-script']);
+  assert.deepEqual(requests[0], requests[1]);
+  assert.equal(requests[0].session, 'account-a');
+  assert.equal(JSON.parse(requests[0].body).compositionRevision, 3);
+  assert.deepEqual(refreshed, ['scene']);
   assert.equal(register.state().step, 'done');
   assert.deepEqual(register.state().result, { scenes: 1, roles: 2, cues: 3 });
 });
-test('retrying a failed preview also reuses the script already saved by apply', async () => {
-  let applies = 0, previews = 0;
-  const register = createRegister(async () => { applies += 1; return { scriptId: 'saved-script', scenes: 1, newRoles: 0, cues: 0 }; },
-    async () => { if (++previews === 1) throw new Error('offline'); return {}; }, async () => true, value => value);
+test('a successful save does not write again after refresh fails', async () => {
+  let writes = 0;
+  const register = createRegister(async () => { writes++; return registration; },
+    async () => { throw new Error('offline'); }, value => value, () => true, { randomUUID: () => 'registration-id' }, Error);
   await register.register();
   await register.register();
-  assert.equal(applies, 1);
+  assert.equal(writes, 1);
   assert.equal(register.state().step, 'done');
 });
 test('destroying script registration immediately aborts analysis and releases both timers', () => {
   const onDestroy = registerSource.statements.find(node => ts.isExpressionStatement(node) && ts.isCallExpression(node.expression) && node.expression.expression.getText(registerSource) === 'onDestroy');
   const cleanupCode = ts.transpileModule(`
     const controller = new AbortController();
-    let timer = 17, limit = 23;
+    let timer = 17, limit = 23, disposed = false;
     ${registerFn('clearAnalysisTimers').getText(registerSource)}
     ${onDestroy.getText(registerSource)}
     return controller;

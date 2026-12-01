@@ -58,7 +58,7 @@
 </script>
 
 <div class="grid min-w-0 gap-2" data-registration-email-verification>
-  <Label for="email">이메일 <span class="text-destructive">*</span></Label>
+  <Label for="email">이메일 <span class="text-xs font-normal text-muted-foreground">(필수)</span></Label>
   <div class="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
     <Input id="email" bind:ref={emailInput} class="min-h-11" type="email" autocomplete="email" value={email} oninput={changeEmail} required maxlength={254} readonly={verified} disabled={disabled || verificationState.stopped} aria-describedby="registration-email-help" placeholder="name@example.com" />
     {#if verified}
@@ -85,9 +85,7 @@
     </div>
   {/if}
   {#if verified}
-    <p role="status" class="text-sm font-medium text-emerald-700 dark:text-emerald-400">이메일을 확인했어요. 10분 안에 가입을 마쳐 주세요.</p>
-  {:else if verificationState.phase === "code"}
-    <p role="status" class="text-xs leading-6 text-muted-foreground">인증번호를 요청했어요. 메일을 확인해 주세요.</p>
+    <p role="status" class="text-sm font-medium text-success">이메일을 확인했어요. 10분 안에 가입을 마쳐 주세요.</p>
   {/if}
   {#if verificationState.error}<p role="alert" class="text-sm leading-6 text-destructive">{verificationState.error}</p>{/if}
 </div>

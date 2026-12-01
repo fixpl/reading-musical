@@ -42,7 +42,7 @@
   <div class="grid gap-6">
     <div>
       <h1 class="text-2xl font-semibold tracking-tight">비밀번호 찾기</h1>
-      <p class="text-muted-foreground mt-3 text-sm leading-7">가입한 이메일로 비밀번호 재설정 링크를 보내드려요.</p>
+      <p class="text-muted-foreground mt-3 text-sm leading-7">가입한 이메일로 비밀번호 재설정 링크를 보내 드려요.</p>
     </div>
 
     {#if result}
@@ -66,7 +66,7 @@
           <p role="alert" class="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm leading-6 text-destructive">{errorMessage}</p>
         {/if}
         <Button type="submit" class="min-h-12 w-full" disabled={submitting}>
-          {submitting ? "보내는 중..." : "재설정 메일 보내기"}
+          {submitting ? "보내는 중…" : "재설정 메일 보내기"}
         </Button>
       </form>
       <p class="text-muted-foreground text-center text-sm">

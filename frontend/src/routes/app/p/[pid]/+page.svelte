@@ -9,13 +9,13 @@
   import { ErrorPanel } from "$lib/components/ui/error-panel";
   import { LoadingBlock } from "$lib/components/ui/loading-block";
   import { apiRequest } from "$lib/api/client";
+  import { shouldReloadAttendance, submitScheduleAttendance } from "$lib/api/schedule-attendance";
   import { fetchCurrentUser } from "$lib/api/auth";
   import { getProductionAccess, type ProductionAccess } from "$lib/api/production-access";
   import { getMyProduction, isProductionStaff, type MyProduction } from "$lib/api/productions";
   import { hasScriptMaterial, type CompositionBoard } from "$lib/domain/composition";
   import { nextScriptTask } from "$lib/domain/operations-dashboard";
   import { groupCalendarDays } from "$lib/domain/schedule-calendar";
-  import { formatTimelineTime } from "$lib/domain/performance-timeline";
   import {
     EVENT_TYPE_LABELS,
     PHASE_LABELS,
@@ -107,7 +107,7 @@
     if (!sectionErrors.schedule && !nextEvent && canPlanSchedule) {
       return { label: "다음 일정 잡기", href: `/app/p/${pid}/schedule?create=1` };
     }
-    return { label: resume ? "이어서 연습" : "연습 화면 열기", href: resumeLink };
+    return { label: resume ? "이어서 연습" : "개인 연습", href: resumeLink };
   });
 
   let loadRevision = 0;
@@ -181,15 +181,17 @@
 
   async function respond(status: AttendanceStatus) {
     if (!nextEvent || responding || myAttendanceStatus === status) return;
-    const productionId = pid, eventId = nextEvent.id;
+    const productionId = pid, event = nextEvent;
     responding = true;
     try {
-      await apiRequest(`/productions/${productionId}/events/${eventId}/attendance`, { method: "POST", body: JSON.stringify({ status }) });
-      if (productionId !== pid || nextEvent?.id !== eventId) return;
+      await submitScheduleAttendance(productionId, event, status);
+      if (productionId !== pid || nextEvent?.id !== event.id) return;
       myAttendanceStatus = status;
       toast.success(`${RESPONSES.find((response) => response.status === status)?.label}으로 응답했어요.`);
     } catch (error) {
-      if (productionId === pid) toast.error(error instanceof Error ? error.message : "참석 여부를 저장하지 못했어요.");
+      if (productionId !== pid) return;
+      toast.error(error instanceof Error ? error.message : "참석 응답을 저장하지 못했어요.");
+      if (shouldReloadAttendance(error)) await loadPage();
     } finally { if (productionId === pid) responding = false; }
   }
 
@@ -265,14 +267,14 @@
     <PageHeader title={production.title} description={[myRole ? `내 역할 · ${myRole}` : null, detail?.venue, periodText].filter(Boolean).join(" · ")}>
       {#snippet actions()}
         {#if canManage}
-          <Button href={resumeLink} variant="outline" class="min-h-11">개인 연습</Button>
+          <Button href={resumeLink} variant="outline" class="min-h-11">{resume ? "이어서 연습" : "개인 연습"}</Button>
           <Button href={`/app/p/${pid}/cuesheet`} variant="outline" class="min-h-11">큐시트 보기</Button>
         {:else if isStaff}
           <Button href={`/app/p/${pid}/cuesheet`} class="min-h-11">큐시트 보기</Button>
           <Button href={resumeLink} variant="outline" class="min-h-11">{resume ? "이어서 연습" : "개인 연습"}</Button>
           <Button href={`/app/p/${pid}/script`} variant="outline" class="min-h-11">대본 읽기</Button>
         {:else}
-          <Button href={resumeLink} class="min-h-11">{resume ? `이어서 연습 · ${formatTimelineTime(resume.positionMs)}` : "개인 연습 시작"}</Button>
+          <Button href={resumeLink} class="min-h-11">{resume ? "이어서 연습" : "개인 연습"}</Button>
           <Button href={`/app/p/${pid}/script`} variant="outline" class="min-h-11">대본 읽기</Button>
         {/if}
       {/snippet}
@@ -288,11 +290,9 @@
           <h2 id="rehearsal-prep" class="text-lg font-semibold">다음 연습 준비</h2>
           <Button href={nextTask.href} class="min-h-11">{nextTask.label}</Button>
         </div>
-        <dl class="grid grid-cols-2 gap-x-5 gap-y-1 px-4 py-2 sm:px-5 {access?.canEditCasting ? 'sm:grid-cols-4' : 'sm:grid-cols-3'}">
+        <dl class="grid grid-cols-2 gap-x-5 gap-y-1 px-4 py-2 sm:px-5 sm:grid-cols-2">
           <div class="min-w-0"><dt class="text-muted-foreground pt-2 text-xs">대본·장면</dt><dd><a href={compositionLink} class="inline-flex min-h-11 items-center text-sm font-medium underline-offset-4 hover:underline">{!scriptPreparation ? "등록 상태 확인" : scriptPreparation.hasMaterial ? "등록한 장면 보기" : scriptPreparation.hasLinkedScene ? "장면 내용 없음" : scriptPreparation.hasRegisteredScript ? "대본 등록됨 · 장면 구성 전" : "등록 전"}</a></dd></div>
-          <div class="min-w-0"><dt class="text-muted-foreground pt-2 text-xs">공연팀</dt><dd><a href={membersLink} class="inline-flex min-h-11 items-center text-sm font-medium underline-offset-4 hover:underline">{sectionErrors.people ? "공연팀 확인" : people.length ? `${people.length}명 참여 중` : "아직 배정된 멤버 없음"}</a></dd></div>
           {#if access?.canEditCasting}<div class="min-w-0"><dt class="text-muted-foreground pt-2 text-xs">배역</dt><dd><a href={castingLink} class="inline-flex min-h-11 items-center text-sm font-medium underline-offset-4 hover:underline">{!roleIds || sectionErrors.people ? "배역 확인" : roleIds.length ? `${roleIds.length - unassignedRoles}/${roleIds.length}개 배정` : "등록된 배역 없음"}</a></dd></div>{/if}
-          <div class="min-w-0"><dt class="text-muted-foreground pt-2 text-xs">다음 일정</dt><dd><a href={nextEventLink} class="inline-flex min-h-11 items-center text-sm font-medium underline-offset-4 hover:underline">{sectionErrors.schedule ? "일정 확인" : nextEvent ? formatDateTime(nextEvent.startAt) : "예정된 일정 없음"}</a></dd></div>
         </dl>
       </section>
     {/if}
@@ -300,7 +300,7 @@
     <div class="grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
       <div class="min-w-0 space-y-5">
         <section class="min-w-0" aria-labelledby="next-production-event">
-          <div class="mb-3 flex flex-wrap items-center justify-between gap-2"><h2 id="next-production-event" class="text-lg font-semibold">{canManage ? "다음 공연 일정" : "다음 내 일정"}</h2><Button href={`/app/p/${pid}/schedule`} variant="ghost" class="min-h-11">일정 모두 보기</Button></div>
+          <div class="mb-2 flex flex-wrap items-center justify-between gap-2"><h2 id="next-production-event" class="text-lg font-semibold">{canManage ? "다음 공연 일정" : "다음 내 일정"}</h2><Button href={`/app/p/${pid}/schedule`} variant="ghost" class="min-h-11">일정 모두 보기</Button></div>
           {#if sectionErrors.schedule}
             <ErrorPanel class="[&_button]:min-h-11" message={sectionErrors.schedule} onRetry={() => void loadPage()} />
           {:else if nextEvent}
@@ -317,9 +317,7 @@
               <div class="flex flex-wrap gap-2 border-t pt-3"><Button href={nextEventLink} variant="outline" class="min-h-11">일정 자세히 보기</Button><Button href={`/app/p/${pid}/board?channel=REHEARSAL`} variant="ghost" class="min-h-11">준비 사항 나누기</Button></div>
             </article>
           {:else}
-            <EmptyState title="예정된 일정이 없어요" description={canPlanSchedule ? "다음 리딩이나 연습 일정을 등록해 공연팀에 알려 주세요." : "새 일정이 잡히면 여기에서 확인할 수 있어요."}>
-              {#snippet action()}<Button href={`/app/p/${pid}/schedule${canPlanSchedule ? "?create=1" : ""}`} variant="outline" class="min-h-11">{canPlanSchedule ? "일정 추가" : "공연 일정 열기"}</Button>{/snippet}
-            </EmptyState>
+            <p class="text-muted-foreground flex flex-wrap items-center gap-x-2 text-sm leading-6">{canPlanSchedule ? "예정된 일정이 없어요." : "예정된 일정이 없어요. 새 일정이 잡히면 여기에서 확인할 수 있어요."}{#if canPlanSchedule}<a href={`/app/p/${pid}/schedule?create=1`} class="text-foreground inline-flex min-h-11 items-center font-medium underline underline-offset-4">일정 추가</a>{/if}</p>
           {/if}
         </section>
 
@@ -328,9 +326,7 @@
           {#if sectionErrors.board}
             <ErrorPanel class="[&_button]:min-h-11" message={sectionErrors.board} onRetry={() => void loadPage()} />
           {:else if !posts.length}
-            <EmptyState title="아직 올라온 소식이 없어요" description="일정과 준비 사항, 연습 중 나온 의견을 팀 게시판에 남겨요.">
-              {#snippet action()}<Button href={`/app/p/${pid}/board`} variant="outline" class="min-h-11">팀 게시판 열기</Button>{/snippet}
-            </EmptyState>
+            <p class="text-muted-foreground flex flex-wrap items-center gap-x-2 text-sm leading-6">아직 올라온 소식이 없어요.<a href={`/app/p/${pid}/board`} class="text-foreground inline-flex min-h-11 items-center font-medium underline underline-offset-4">팀 게시판 열기</a></p>
           {:else}
             <ul class="divide-y rounded-2xl border bg-card">
               {#each posts as post (post.id)}<li><a href={`/app/p/${pid}/board/${post.id}`} class="hover:bg-accent/40 flex min-h-11 items-start gap-3 p-4 sm:p-5"><Badge variant={post.category === "NOTICE" ? "secondary" : "outline"} class="mt-0.5 shrink-0">{CATEGORY_LABELS[post.category]}</Badge><div class="min-w-0"><p class="break-words text-sm font-medium">{post.title}</p><p class="text-muted-foreground mt-1 text-xs">{post.author.name} · {formatRelative(post.createdAt)}{#if post._count.comments > 0} · 답글 {post._count.comments}{/if}</p></div></a></li>{/each}
@@ -350,15 +346,11 @@
         {/if}
         <section class="rounded-2xl border bg-card p-5" aria-labelledby="production-people"><div class="flex items-center justify-between gap-2"><h2 id="production-people" class="font-semibold">공연팀{#if !sectionErrors.people} {people.length}명{/if}</h2><Button href={`/app/p/${pid}/people`} variant="ghost" class="min-h-11">모두 보기</Button></div>
           {#if sectionErrors.people}<ErrorPanel class="[&_button]:min-h-11" message={sectionErrors.people} onRetry={() => void loadPage()} />
-          {:else if !people.length}<p class="text-muted-foreground mt-3 text-sm">아직 배정된 공연팀이 없어요.</p>
+          {:else if !people.length}<p class="text-muted-foreground mt-3 text-sm">아직 배정된 멤버가 없어요.</p>
           {:else}<ul class="mt-2 space-y-3">{#each people.slice(0, 6) as person (person.id)}<li class="flex items-center gap-3"><span class="bg-muted text-foreground flex size-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold" aria-hidden="true">{person.user.name.slice(0, 2)}</span><span class="min-w-0 flex-1 break-words text-sm font-medium">{person.user.name}</span><Badge variant="outline" class="shrink-0 text-xs">{PRODUCTION_ROLE_LABELS[person.primaryRole] ?? person.primaryRole}</Badge></li>{/each}</ul>{/if}
         </section>
         {#if canManage || isStaff}<Button href={`/app/p/${pid}/checklist`} variant="outline" class="min-h-11 w-full">준비 체크리스트</Button>{/if}
       </aside>
     </div>
-
-    {#if canManage}
-      <details class="rounded-2xl border bg-card px-5 py-3"><summary class="flex min-h-11 cursor-pointer items-center font-semibold">공연 준비 도구</summary><nav aria-label="공연 준비 도구" class="grid grid-cols-2 gap-2 border-t pt-4 sm:grid-cols-3"><Button href={compositionLink} variant="outline" class="min-h-11">대본·자료 준비</Button><Button href={`${compositionLink}?tab=videos`} variant="outline" class="min-h-11">영상 연결</Button>{#if access?.canManageMembers}<Button href={membersLink} variant="outline" class="min-h-11">멤버 관리·초대</Button>{/if}</nav></details>
-    {/if}
   {/if}
 </PageContainer>

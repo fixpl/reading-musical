@@ -33,12 +33,17 @@
 	--warning: oklch(0.555 0.163 48.998);
 	--border: oklch(0.92 0.004 286.32);
 	--input: oklch(0.92 0.004 286.32);
+	--overlay: oklch(0 0 0 / 40%);
 	--ring: var(--primary);
 	--chart-1: oklch(0.666 0.179 58.318);
 	--chart-2: oklch(0.546 0.245 262.881);
 	--chart-3: oklch(0.541 0.281 293.009);
 	--chart-4: oklch(0.6 0.118 184.704);
 	--chart-5: oklch(0.586 0.253 17.585);
+	/* 추가 큐 트랙도 기본 5색과 겹치지 않게 라이트·다크 값을 따로 둔다. */
+	--cue-track-6: oklch(0.48 0.135 129);
+	--cue-track-7: oklch(0.5 0.12 222);
+	--cue-track-8: oklch(0.5 0.19 332);
 	--sidebar: oklch(0.967 0.001 286.375);
 	--sidebar-foreground: oklch(0.141 0.005 285.823);
 	--sidebar-primary: var(--primary);
@@ -70,12 +75,16 @@
 	--warning: oklch(0.828 0.189 84.429);
 	--border: oklch(1 0 0 / 10%);
 	--input: oklch(1 0 0 / 15%);
+	--overlay: oklch(0 0 0 / 40%);
 	--ring: oklch(0.769 0.188 70.08 / 60%);
 	--chart-1: oklch(0.769 0.188 70.08);
 	--chart-2: oklch(0.623 0.214 259.815);
 	--chart-3: oklch(0.606 0.25 292.717);
 	--chart-4: oklch(0.704 0.14 182.503);
 	--chart-5: oklch(0.645 0.246 16.439);
+	--cue-track-6: oklch(0.78 0.17 129);
+	--cue-track-7: oklch(0.78 0.105 222);
+	--cue-track-8: oklch(0.77 0.145 332);
 	--sidebar: oklch(0.164 0.005 285.824);
 	--sidebar-foreground: oklch(0.985 0 0);
 	--sidebar-primary: oklch(0.769 0.188 70.08);
@@ -112,6 +121,7 @@
 	--color-warning: var(--warning);
 	--color-border: var(--border);
 	--color-input: var(--input);
+	--color-overlay: var(--overlay);
 	--color-ring: var(--ring);
 	--color-chart-1: var(--chart-1);
 	--color-chart-2: var(--chart-2);
@@ -131,6 +141,9 @@
 		-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 	--font-mono:
 		ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+	/* 글자 크기 단계: 2xs(11) · xs(12) · sm(14) · base(16). 11px보다 작은 글자는 쓰지 않는다. */
+	--text-2xs: 0.6875rem;
+	--text-2xs--line-height: 1rem;
 }
 
 @layer base {
@@ -177,24 +190,19 @@
 
 /* 페이지 이동은 전환 효과 없이 바로 바뀐다(화면이 흔들리거나 새로고침처럼 보이지 않도록). */
 
-/* ── 스크롤하면 나타나는 요소: 지원하는 브라우저는 CSS만으로(자바스크립트 없이 부드럽게) ── */
-@supports (animation-timeline: view()) {
-	.sd-reveal {
-		animation: sd-in linear both;
-		animation-timeline: view();
-		animation-range: entry 4% entry 38%;
-	}
-	@keyframes sd-in { from { opacity: 0; transform: translateY(22px); } to { opacity: 1; transform: none; } }
-	@media (prefers-reduced-motion: reduce) { .sd-reveal { animation: none; } }
-}
-
 /* 터치 기기에서는 공통 버튼의 조작 면적을 확보한다. 타임라인 클립의 크기는 바꾸지 않는다. */
 @media (pointer: coarse) {
 	[data-slot="button"],
 	[data-slot="sidebar-menu-button"],
 	[data-slot="select-trigger"],
-	input[data-slot="input"] { min-height: 2.75rem; }
+	input[data-slot="input"],
+	[data-slot="tabs-trigger"],
+	[data-slot="select-item"],
+	[data-slot="dropdown-menu-item"] { min-height: 2.75rem; }
 	[data-slot="button"][data-size^="icon"] { min-width: 2.75rem; }
+	/* 스위치는 모양을 키우지 않고 눌리는 면적만 44px로 넓힌다. */
+	[data-slot="switch"] { position: relative; }
+	[data-slot="switch"]::after { content: ""; position: absolute; inset: -0.625rem -0.25rem; }
 }
 
 .skip-link {

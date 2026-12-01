@@ -19,9 +19,14 @@ describe("inquiry UI wiring (not a live mail or DB test)", () => {
     for (const source of [api, lookup]) { expect(source).not.toMatch(/(?:localStorage|sessionStorage)\s*\.\s*(?:setItem|getItem|removeItem)\s*\(/); expect(source).not.toContain("?accessToken="); }
     expect(lookup).toContain('inquiryLookup<ApplicantInquiry>("detail", { accessToken })');
   });
-  it("shows the receipt number with a direct path to applicant lookup", () => {
+  it("offers the receipt number for manual storage and keeps it out of the lookup link", () => {
     const form = read("lib/components/landing/InquiryForm.svelte");
-    expect(form).toContain('receipt = await apiRequest'); expect(form).toContain('/inquiries/lookup?id=${encodeURIComponent(receipt.id)}');
+    expect(form).toContain('receipt = await apiRequest');
+    expect(form).toContain('writeText(receipt.id)');
+    expect(form).toContain('href="/inquiries/lookup"');
+    expect(form).not.toContain('/inquiries/lookup?id=');
+    expect(lookup).not.toContain('searchParams.get("id")');
+    expect(lookup).toContain('href="/support"');
     expect(form).toContain('sourcePage: $page.url.pathname');
   });
   it("passes the six-digit verification pattern to Svelte as a single string", () => {
@@ -35,7 +40,7 @@ describe("inquiry UI wiring (not a live mail or DB test)", () => {
   it("provides both new and existing production connection paths", () => {
     expect(detail).toContain('existing ? "link" : "convert"');
     expect(detail).toContain('inquiry.production.deletedAt');
-    expect(production).toContain('/admin/inquiries?productionId=${production.id}');
+    expect(read("lib/components/admin/production-card.svelte")).toContain('/admin/inquiries?productionId=${production.id}');
   });
   it("inspects related people and data before the existing reversible action", () => {
     expect(production).toContain('/deletion-impact`'); expect(production).toContain('participantsConfirmed');

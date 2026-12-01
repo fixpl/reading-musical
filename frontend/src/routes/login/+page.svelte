@@ -1,7 +1,7 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { page } from "$app/stores";
-  import { safeLoginReturn } from "$lib/domain/login-return";
+  import { accountLink, safeLoginReturn } from "$lib/domain/login-return";
   import { onMount } from "svelte";
   import { Eye, EyeOff } from "@lucide/svelte";
   import { Button } from "$lib/components/ui/button";
@@ -18,14 +18,13 @@
   let invalidCredentials = $state(false);
   let mounted = $state(false);
   let submitting = $state(false);
-  let inviteToken = $state("");
-  let returnTo = $state<string | null>(null);
+
+  const accountParams = $derived(new URLSearchParams($page.url.search));
+  const inviteToken = $derived(accountParams.get("invite") ?? "");
+  const returnTo = $derived(safeLoginReturn(accountParams.get("next")));
 
   onMount(() => {
-    const params = new URLSearchParams(window.location.search);
-    inviteToken = params.get("invite") ?? "";
-    returnTo = safeLoginReturn(params.get("next"));
-    email = params.get("email") ?? email;
+    email = accountParams.get("email") ?? email;
     mounted = true;
   });
 
@@ -107,9 +106,7 @@
       아직 계정이 없나요?
       <a
         class="text-foreground inline-flex min-h-11 items-center font-medium underline underline-offset-4"
-        href={inviteToken
-          ? `/register?invite=${encodeURIComponent(inviteToken)}&email=${encodeURIComponent(email)}`
-          : "/register"}
+        href={accountLink("/register", inviteToken, email || accountParams.get("email") || "", returnTo)}
       >
         회원가입
       </a>

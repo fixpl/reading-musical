@@ -137,42 +137,41 @@
 </script>
 
 <form onsubmit={save} oninput={() => validation = null} novalidate class="min-w-0 space-y-6" aria-busy={busy}>
-  <p class="text-sm leading-6 text-muted-foreground">모집 이름과 모집 자리 이름·인원은 필수예요. 나머지는 정해진 내용부터 적어 주세요.</p>
   <fieldset disabled={busy} class="min-w-0 space-y-5 disabled:opacity-75">
     <div class="grid gap-2">
-      <label for={`${uid}-title`} class="text-sm font-medium">모집 이름 <span class="text-xs text-muted-foreground">필수</span></label>
+      <label for={`${uid}-title`} class="text-sm font-medium">모집 이름 <span class="text-xs text-muted-foreground">(필수)</span></label>
       <Input id={`${uid}-title`} name="title" bind:value={form.title} maxlength={120} required aria-invalid={invalid("title")} aria-describedby={description("title")} placeholder="예: 봄 정기공연 배우·스태프 모집" class="min-h-11" />
     </div>
     <div class="grid gap-2">
-      <label for={`${uid}-summary`} class="text-sm font-medium">한 줄 소개 <span class="text-xs text-muted-foreground">선택</span></label>
+      <label for={`${uid}-summary`} class="text-sm font-medium">한 줄 소개 <span class="text-xs text-muted-foreground">(선택)</span></label>
       <Input id={`${uid}-summary`} name="summary" bind:value={form.summary} maxlength={200} aria-invalid={invalid("summary")} aria-describedby={description("summary")} placeholder="공연과 함께할 사람에게 전할 짧은 소개" class="min-h-11" />
     </div>
     <div class="grid gap-2">
-      <label for={`${uid}-description`} class="text-sm font-medium">모집 소개 <span class="text-xs text-muted-foreground">선택</span></label>
+      <label for={`${uid}-description`} class="text-sm font-medium">모집 소개 <span class="text-xs text-muted-foreground">(선택)</span></label>
       <Textarea id={`${uid}-description`} name="description" bind:value={form.description} maxlength={5000} rows={6} aria-invalid={invalid("description")} aria-describedby={description("description")} placeholder="어떤 공연인지, 어떤 사람과 함께하고 싶은지 알려 주세요." />
     </div>
     <div class="grid gap-4 sm:grid-cols-2">
       <div class="grid gap-2">
-        <label for={`${uid}-region`} class="text-sm font-medium">활동 지역 <span class="text-xs text-muted-foreground">선택</span></label>
+        <label for={`${uid}-region`} class="text-sm font-medium">활동 지역 <span class="text-xs text-muted-foreground">(선택)</span></label>
         <Input id={`${uid}-region`} name="region" bind:value={form.region} maxlength={120} aria-invalid={invalid("region")} aria-describedby={description("region")} placeholder="예: 서울 마포구" class="min-h-11" />
       </div>
       <div class="grid gap-2">
-        <label for={`${uid}-deadline`} class="text-sm font-medium">지원 마감 시각 <span class="text-xs text-muted-foreground">선택</span></label>
+        <label for={`${uid}-deadline`} class="text-sm font-medium">지원 마감 시각 <span class="text-xs text-muted-foreground">(선택)</span></label>
         <Input id={`${uid}-deadline`} name="deadlineLocal" type="datetime-local" step={60} bind:value={form.deadlineLocal} aria-invalid={invalid("deadlineLocal")} aria-describedby={description("deadlineLocal", `${uid}-deadline-help`)} class="min-h-11" />
-        <p id={`${uid}-deadline-help`} class="text-xs leading-5 text-muted-foreground">현재 기기의 현지 시각으로 입력해요. 비워두면 직접 접수를 마감할 때까지 지원받아요.</p>
+        <p id={`${uid}-deadline-help`} class="text-xs leading-5 text-muted-foreground">현재 기기의 현지 시각으로 입력해요. 비워 두면 직접 접수를 마감할 때까지 지원받아요.</p>
       </div>
       <div class="grid gap-2">
-        <label for={`${uid}-activity-start`} class="text-sm font-medium">활동 시작일 <span class="text-xs text-muted-foreground">선택</span></label>
+        <label for={`${uid}-activity-start`} class="text-sm font-medium">활동 시작일 <span class="text-xs text-muted-foreground">(선택)</span></label>
         <Input id={`${uid}-activity-start`} name="activityStartDate" type="date" bind:value={form.activityStartDate} aria-invalid={invalid("activityStartDate")} aria-describedby={description("activityStartDate", `${uid}-activity-help`)} class="min-h-11" />
       </div>
       <div class="grid gap-2">
-        <label for={`${uid}-activity-end`} class="text-sm font-medium">활동 종료일 <span class="text-xs text-muted-foreground">선택</span></label>
+        <label for={`${uid}-activity-end`} class="text-sm font-medium">활동 종료일 <span class="text-xs text-muted-foreground">(선택)</span></label>
         <Input id={`${uid}-activity-end`} name="activityEndDate" type="date" min={form.activityStartDate || undefined} bind:value={form.activityEndDate} aria-invalid={invalid("activityEndDate")} aria-describedby={description("activityEndDate", `${uid}-activity-help`)} class="min-h-11" />
       </div>
     </div>
-    <p id={`${uid}-activity-help`} class="text-xs leading-5 text-muted-foreground">연습부터 공연까지 함께하는 기간이에요. 미정인 날짜는 비워둘 수 있어요.</p>
+    <p id={`${uid}-activity-help`} class="text-xs leading-5 text-muted-foreground">연습부터 공연까지 함께하는 기간이에요. 미정인 날짜는 비워 둘 수 있어요.</p>
     <div class="grid gap-2">
-      <label for={`${uid}-conditions`} class="text-sm font-medium">참여 조건 <span class="text-xs text-muted-foreground">선택</span></label>
+      <label for={`${uid}-conditions`} class="text-sm font-medium">참여 조건 <span class="text-xs text-muted-foreground">(선택)</span></label>
       <Textarea id={`${uid}-conditions`} name="conditions" bind:value={form.conditions} maxlength={2000} rows={4} aria-invalid={invalid("conditions")} aria-describedby={description("conditions")} placeholder="연습 요일, 필요한 경험, 보수·참가비 등 지원 전에 알아야 할 내용을 적어 주세요." />
     </div>
 
@@ -190,18 +189,18 @@
           </div>
           <div class="grid min-w-0 gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1fr)]">
             <div class="grid min-w-0 gap-2">
-              <label for={`${uid}-position-role-${position.key}`} class="text-sm font-medium">참여 구분 <span class="text-xs text-muted-foreground">필수</span></label>
+              <label for={`${uid}-position-role-${position.key}`} class="text-sm font-medium">참여 구분 <span class="text-xs text-muted-foreground">(필수)</span></label>
               <Select.Root type="single" name={`position-role-${position.key}`} bind:value={position.role} disabled={busy} required>
                 <Select.Trigger id={`${uid}-position-role-${position.key}`} class="min-h-11 w-full" aria-invalid={invalid(`position-role-${position.key}`)} aria-describedby={description(`position-role-${position.key}`, `${uid}-positions-help`)}>{RECRUITMENT_ROLE_LABELS[position.role]}</Select.Trigger>
                 <Select.Content>{#each roles as role (role)}<Select.Item value={role} label={RECRUITMENT_ROLE_LABELS[role]} />{/each}</Select.Content>
               </Select.Root>
             </div>
             <div class="grid min-w-0 gap-2">
-              <label for={`${uid}-position-label-${position.key}`} class="text-sm font-medium">자리 이름 <span class="text-xs text-muted-foreground">필수</span></label>
+              <label for={`${uid}-position-label-${position.key}`} class="text-sm font-medium">자리 이름 <span class="text-xs text-muted-foreground">(필수)</span></label>
               <Input id={`${uid}-position-label-${position.key}`} name={`position-label-${position.key}`} bind:value={position.label} maxlength={100} required aria-invalid={invalid(`position-label-${position.key}`)} aria-describedby={description(`position-label-${position.key}`)} placeholder={position.role === "ACTOR" ? "예: 앙상블 배우" : "예: 조명 스태프"} class="min-h-11" />
             </div>
             <div class="grid min-w-0 gap-2">
-              <label for={`${uid}-position-capacity-${position.key}`} class="text-sm font-medium">모집 인원 <span class="text-xs text-muted-foreground">필수</span></label>
+              <label for={`${uid}-position-capacity-${position.key}`} class="text-sm font-medium">모집 인원 <span class="text-xs text-muted-foreground">(필수)</span></label>
               <div class="flex items-center gap-2">
                 <Input id={`${uid}-position-capacity-${position.key}`} name={`position-capacity-${position.key}`} type="number" min={1} max={1000} step={1} bind:value={position.capacity} required aria-invalid={invalid(`position-capacity-${position.key}`)} aria-describedby={description(`position-capacity-${position.key}`)} class="min-h-11" /><span class="shrink-0 text-sm">명</span>
               </div>
@@ -209,7 +208,6 @@
           </div>
         </div>
       {/each}
-      <p class="text-xs text-muted-foreground">모집 자리는 최소 1개, 최대 20개까지 등록할 수 있어요.</p>
     </section>
   </fieldset>
   {#if validation}<p id={`${uid}-validation`} role="alert" class="text-sm leading-6 text-destructive">{validation.message}</p>{/if}

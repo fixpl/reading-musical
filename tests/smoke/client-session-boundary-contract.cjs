@@ -9,12 +9,13 @@ const token = (owner, serial = 1) => `header.${Buffer.from(JSON.stringify({ sub:
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const deferred = () => { let resolve; const promise = new Promise((done) => { resolve = done; }); return { promise, resolve }; };
 
-function setup(fetcher = async () => json({})) {
-  const values = new Map(), modules = new Map(), windowEvents = new Map(), documentEvents = new Map();
+function setup(fetcher = async () => json({}), { values = new Map(), locks, fetchCsrf = false, env = {}, location } = {}) {
+  const modules = new Map(), windowEvents = new Map(), documentEvents = new Map();
   const localStorage = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, String(value)), removeItem: (key) => values.delete(key) };
   const events = (handlers) => ({ addEventListener: (name, callback) => handlers.set(name, callback), removeEventListener: (name) => handlers.delete(name) });
-  const document = { cookie: '', ...events(documentEvents) }, window = events(windowEvents);
-  const globals = { localStorage, document, window, Headers, Response, AbortController, DOMException, atob, FormData, ReadableStream, TextDecoder, URL, fetch: (...args) => fetcher(...args) };
+  const document = { cookie: '', ...events(documentEvents) }, window = { ...events(windowEvents), location };
+  const fetch = (url, options) => !fetchCsrf && url.endsWith('/auth/refresh/csrf') ? Promise.resolve(json({ csrfToken: 'synthetic-csrf' })) : fetcher(url, options);
+  const globals = { localStorage, document, window, navigator: { locks }, Headers, Response, AbortController, DOMException, atob, FormData, ReadableStream, TextDecoder, URL, fetch };
   function evaluate(source, require, extra = {}) {
     const module = { exports: {} };
     const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -23,7 +24,7 @@ function setup(fetcher = async () => json({})) {
     return module.exports;
   }
   function load(name) {
-    if (name === '$env/dynamic/public') return { env: {} };
+    if (name === '$env/dynamic/public') return { env };
     const file = name.replace(/^\.\//, '');
     if (modules.has(file)) return modules.get(file);
     const result = evaluate(fs.readFileSync(path.join(apiDir, `${file}.ts`), 'utf8'), load);
@@ -35,6 +36,20 @@ function setup(fetcher = async () => json({})) {
     setAccount: (owner, serial = 1) => client.saveTokens({ accessToken: token(owner, serial) }),
     externalAccount: (owner, serial = 1) => localStorage.setItem(session.ACCESS_TOKEN_KEY, token(owner, serial)) };
 }
+
+test('local collaboration sockets and API requests use the same loopback hostname on both entry URLs', () => {
+  for (const [host, configured] of [['localhost', '127.0.0.1'], ['127.0.0.1', 'localhost']]) {
+    const env = { PUBLIC_APP_ENV: 'development', PUBLIC_API_BASE_URL: 'http://' + configured + ':3019/api/v1', PUBLIC_WS_URL: 'http://' + configured + ':3019/ws' };
+    const location = new URL('http://' + host + ':5179');
+    const { client } = setup(undefined, { env, location });
+    assert.equal(client.getApiBaseUrl(), 'http://' + host + ':3019/api/v1');
+    assert.equal(client.getWsBaseUrl(), 'http://' + host + ':3019/ws');
+    env.PUBLIC_WS_URL = 'https://external.example/ws';
+    assert.equal(client.getWsBaseUrl(), env.PUBLIC_WS_URL);
+    env.PUBLIC_APP_ENV = 'production';
+    assert.equal(client.getApiBaseUrl(), env.PUBLIC_API_BASE_URL);
+  }
+});
 
 test('a rejected login is submitted once and leaves the existing session untouched', async () => {
   const calls = [];
@@ -72,7 +87,7 @@ test('late refresh failure cannot clear a newer login and logout cannot revoke t
   const started = deferred(), refresh = deferred(), logout = deferred();
   const app = setup(async (url) => {
     if (url.endsWith('/auth/refresh')) { started.resolve(); return refresh.promise; }
-    if (url.endsWith('/auth/logout')) return logout.promise;
+    if (url.endsWith('/auth/refresh/logout')) return logout.promise;
     return json({}, 401);
   });
   app.setAccount('actor-a');
@@ -125,6 +140,49 @@ test('parallel 401 requests share one refresh while a same-owner refresh preserv
   assert.equal(app.session.isCurrentSession(before), true);
   assert.equal(app.session.isCurrentSession(before, true), false);
   assert.equal(before.signal.aborted, false);
+});
+
+test('two tabs use the API origin CSRF exchange and rotate the shared refresh cookie once', async () => {
+  const values = new Map();
+  let queue = Promise.resolve();
+  let lockRequests = 0;
+  const locks = { request(name, _options, task) {
+    assert.equal(name, 'reading-musical.auth-refresh');
+    lockRequests += 1;
+    const pending = queue.then(task);
+    queue = pending.catch(() => {});
+    return pending;
+  } };
+  const enteredRefresh = deferred(), reply = deferred();
+  let csrfRequests = 0, refreshes = 0;
+  const fetcher = async (url, init) => {
+    if (url.endsWith('/auth/refresh/csrf')) {
+      csrfRequests += 1;
+      assert.equal(init.credentials, 'include');
+      assert.equal(init.cache, 'no-store');
+      assert.equal(new Headers(init.headers).get('x-reading-musical-csrf-request'), '1');
+      return json({ csrfToken: 'api-host-csrf' });
+    }
+    if (url.endsWith('/auth/refresh')) {
+      refreshes += 1;
+      assert.equal(new Headers(init.headers).get('x-reading-musical-csrf'), 'api-host-csrf');
+      assert.equal(init.body, undefined);
+      enteredRefresh.resolve();
+      return reply.promise;
+    }
+    return json({ ok: true }, new Headers(init.headers).get('authorization') === `Bearer ${token('actor-a', 2)}` ? 200 : 401);
+  };
+  const firstTab = setup(fetcher, { values, locks, fetchCsrf: true });
+  const secondTab = setup(fetcher, { values, locks, fetchCsrf: true });
+  firstTab.setAccount('actor-a');
+  const requests = [firstTab.client.apiRequest('/one'), secondTab.client.apiRequest('/two')];
+  await enteredRefresh.promise;
+  assert.equal(lockRequests, 2);
+  reply.resolve(json({ tokens: { accessToken: token('actor-a', 2), refreshToken: 'synthetic' } }));
+  await Promise.all(requests);
+  assert.equal(refreshes, 1);
+  assert.equal(csrfRequests, 1);
+  assert.equal(secondTab.client.getAccessToken(), token('actor-a', 2));
 });
 
 test('a stale HttpOnly refresh cookie cannot replace the current owner with another account', async () => {
@@ -206,6 +264,19 @@ test('a stream cannot deliver another buffered event after its callback changes 
   const events = [];
   await assert.rejects(app.client.streamNdjson('/stream', {}, (event) => { events.push(event.type); app.setAccount('actor-b'); }), { name: 'AbortError' });
   assert.deepEqual(events, ['first']);
+});
+
+test('a stream handler exception propagates and stream errors carry the response code', async () => {
+  const app = setup(async () => new Response('{"type":"first"}\nnot-json\n{"type":"last"}', { status: 200 }));
+  app.setAccount('actor-a');
+  await assert.rejects(app.client.streamNdjson('/stream', {}, () => { throw new Error('handler failed'); }), { message: 'handler failed' });
+  const tail = [];
+  await app.client.streamNdjson('/stream', {}, (event) => tail.push(event.type));
+  assert.deepEqual(tail, ['first', 'last']);
+  await assert.rejects(setup(async () => new Response('{"type":"last"}', { status: 200 })).client.streamNdjson('/stream', {}, () => { throw new Error('last line failed'); }), { message: 'last line failed' });
+  const failing = setup(async () => json({ message: '막혔어요', code: 'SYNTHETIC_CODE' }, 409));
+  failing.setAccount('actor-a');
+  await assert.rejects(failing.client.streamNdjson('/stream', {}, () => {}), (error) => error.status === 409 && error.code === 'SYNTHETIC_CODE' && error.message === '막혔어요');
 });
 
 function rehearsal(app) {

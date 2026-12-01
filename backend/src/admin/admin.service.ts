@@ -41,6 +41,8 @@ const DEFAULT_SETTINGS: Array<{
   { key: "maintenance.notice", value: "", valueType: AdminSettingValueType.STRING, description: "전체 운영 공지" }
 ];
 
+const MAX_NUMBER_SETTING = 1_000_000;
+
 const MEMBER_LIST_SELECT = {
   id: true,
   organizationId: true,
@@ -413,7 +415,7 @@ export class AdminService {
     };
   }
 
-  async createUserAvailability(userId: string, dto: { title?: string; startAt: string; endAt: string; reason?: string }) {
+  async createUserAvailability(userId: string, dto: { title?: string; startAt: string; endAt: string; reason?: string }, actor: RequestUser) {
     const startAt = new Date(dto.startAt);
     const endAt = new Date(dto.endAt);
     if (!(startAt < endAt)) {
@@ -421,26 +423,41 @@ export class AdminService {
     }
     const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { id: true } });
     if (!user) throw new NotFoundException("회원을 찾을 수 없어요");
-    return this.prisma.availability.create({
+    const created = await this.prisma.availability.create({
       data: { userId, title: dto.title?.trim() || "운영자 등록 일정", startAt, endAt, isAvailable: false, reason: dto.reason?.trim() || null }
     });
+    await this.log({
+      actorId: actor.id, action: "admin.availability.create", entity: "Availability", entityId: created.id, reason: "운영자 일정 등록",
+      after: { userId, title: created.title, startAt: created.startAt, endAt: created.endAt }
+    });
+    return created;
   }
 
-  async deleteUserAvailability(userId: string, availabilityId: string) {
+  async deleteUserAvailability(userId: string, availabilityId: string, actor: RequestUser) {
     const availability = await this.prisma.availability.findFirst({ where: { id: availabilityId, userId } });
     if (!availability) throw new NotFoundException("불가 시간을 찾을 수 없어요");
     await this.prisma.availability.delete({ where: { id: availabilityId } });
+    await this.log({
+      actorId: actor.id, action: "admin.availability.delete", entity: "Availability", entityId: availabilityId, reason: "운영자 일정 삭제",
+      before: { userId, title: availability.title, startAt: availability.startAt, endAt: availability.endAt }
+    });
     return { deletedId: availabilityId };
   }
 
   // 운영자가 회원 대신 출석 상태를 바꾼다 — forced로 기록해 본인 응답과 구분한다.
   async setAttendanceStatus(attendanceId: string, status: AttendanceStatus, actor: RequestUser) {
-    const attendance = await this.prisma.attendance.findUnique({ where: { id: attendanceId }, select: { id: true } });
+    const attendance = await this.prisma.attendance.findUnique({ where: { id: attendanceId }, select: { id: true, membershipId: true, eventId: true, status: true } });
     if (!attendance) throw new NotFoundException("출석 정보를 찾을 수 없어요");
-    return this.prisma.attendance.update({
+    const updated = await this.prisma.attendance.update({
       where: { id: attendanceId },
       data: { status, forced: true, forcedReason: `운영자(${actor.name}) 변경` }
     });
+    await this.log({
+      actorId: actor.id, action: "admin.attendance.set", entity: "Attendance", entityId: attendanceId, reason: "운영자 출석 변경",
+      before: { membershipId: attendance.membershipId, eventId: attendance.eventId, status: attendance.status },
+      after: { membershipId: attendance.membershipId, eventId: attendance.eventId, status }
+    });
+    return updated;
   }
 
   async listUsers(query: AdminListQueryDto = {}) {
@@ -512,7 +529,6 @@ export class AdminService {
   }
 
   async changeOrgMemberStatus(userId: string, dto: ChangeUserStatusDto, actor: RequestUser) {
-    await this.assertOrgMemberAccess(userId, actor);
     return this.changeUserStatusInternal(userId, dto, actor, "org.user.status");
   }
 
@@ -522,35 +538,45 @@ export class AdminService {
       throw new BadRequestException("본인 계정은 차단하거나 비활성화할 수 없어요");
     }
 
-    const before = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: this.userAuditSelect()
-    });
-    if (!before) {
-      throw new NotFoundException("회원을 찾을 수 없어요");
-    }
+    return this.prisma.$transaction(async (tx) => {
+      // Keep authorization, the previous status and the audit entry consistent with this change.
+      await tx.$queryRaw`SELECT id FROM users WHERE id IN (${actor.id}, ${userId}) ORDER BY id FOR UPDATE`;
+      if (actor.platformRole !== "SUPER_ADMIN") await this.assertOrgMemberAccess(userId, actor, tx);
 
-    const after = await this.prisma.user.update({
-      where: { id: userId },
-      data:
-        dto.status === UserStatus.ACTIVE
-          ? { status: dto.status, failedLoginCount: 0, lockedUntil: null }
-          : { status: dto.status },
-      select: this.userAuditSelect()
-    });
+      const before = await tx.user.findUnique({
+        where: { id: userId },
+        select: this.userAuditSelect()
+      });
+      if (!before) {
+        throw new NotFoundException("회원을 찾을 수 없어요");
+      }
+      if (actor.platformRole !== "SUPER_ADMIN") {
+        if (before.status === UserStatus.BLOCKED) throw new ForbiddenException("플랫폼 운영자가 차단한 회원이에요");
+        if (dto.status === UserStatus.BLOCKED) throw new ForbiddenException("회원 차단은 플랫폼 운영자만 할 수 있어요");
+      }
 
-    await this.log({
-      actorId: actor.id,
-      action,
-      entity: "User",
-      entityId: userId,
-      organizationId: after.organizationId ?? undefined,
-      reason: dto.reason,
-      before,
-      after
-    });
+      const after = await tx.user.update({
+        where: { id: userId },
+        data:
+          dto.status === UserStatus.ACTIVE
+            ? { status: dto.status, failedLoginCount: 0, lockedUntil: null }
+            : { status: dto.status },
+        select: this.userAuditSelect()
+      });
 
-    return after;
+      await this.log({
+        actorId: actor.id,
+        action,
+        entity: "User",
+        entityId: userId,
+        organizationId: after.organizationId ?? undefined,
+        reason: dto.reason,
+        before,
+        after
+      }, tx);
+
+      return after;
+    });
   }
 
   async updateUserProfile(userId: string, dto: UpdateUserProfileDto, actor: RequestUser) {
@@ -577,7 +603,7 @@ export class AdminService {
         address: dto.address === undefined ? undefined : dto.address.trim() || null,
         gender: dto.gender,
         profileType: dto.profileType,
-        profileDetails: dto.profileDetails === undefined ? undefined : (dto.profileDetails as Prisma.InputJsonValue)
+        profileDetails: dto.profileDetails === undefined ? undefined : this.mergeProfileDetails(dto.profileDetails, before.profileDetails)
       },
       select: profileSelect
     });
@@ -775,6 +801,7 @@ export class AdminService {
       return Number.isNaN(parsed.getTime()) ? undefined : parsed;
     };
     const from = date(query.from), to = date(query.to, true);
+    if (from && to && from > to) throw new BadRequestException("기간의 시작이 끝보다 늦어요");
     // 이름·이메일로도 찾을 수 있게 검색어와 맞는 회원 id를 먼저 구한다.
     const actorIds = q ? (await this.prisma.user.findMany({ where: { OR: [{ name: { contains: q, mode: "insensitive" } }, { email: { contains: q, mode: "insensitive" } }] }, select: { id: true }, take: 50 })).map((user) => user.id) : [];
     const where: Prisma.ActivityLogWhereInput = {
@@ -815,7 +842,12 @@ export class AdminService {
     }
 
     const organizationId = await this.getActorOrganizationId(user);
-    return this.listActivityLogs({ ...query, organizationId });
+    const logs = await this.listActivityLogs({ ...query, organizationId });
+    // 단체 관리자에게는 변경 전후 값(개인정보 포함)과 실행자 이메일을 내리지 않는다.
+    return logs.map(({ beforeJson: _before, afterJson: _after, actor, ...log }) => ({
+      ...log,
+      actor: actor ? { id: actor.id, name: actor.name } : null
+    }));
   }
 
   async listChecklistTemplates() {
@@ -914,6 +946,12 @@ export class AdminService {
 
   async updateSetting(key: string, dto: UpdateSystemSettingDto, user: RequestUser) {
     this.requireReason(dto.reason, "시스템 설정 변경 사유를 입력해 주세요");
+    if (key === "site.public") {
+      throw new BadRequestException("사이트 공개 설정은 사이트 편집 화면에서 바꿔 주세요");
+    }
+    if (!DEFAULT_SETTINGS.some((setting) => setting.key === key)) {
+      throw new BadRequestException("알 수 없는 설정 키예요");
+    }
     const before = await this.prisma.systemSetting.findUnique({ where: { key } });
     const valueType = dto.valueType ?? before?.valueType ?? AdminSettingValueType.JSON;
     const value = this.normalizeSettingValue(dto.value, valueType);
@@ -972,8 +1010,8 @@ export class AdminService {
     reason?: string | null;
     before?: unknown;
     after?: unknown;
-  }) {
-    return this.prisma.activityLog.create({
+  }, db: Pick<Prisma.TransactionClient, "activityLog"> = this.prisma) {
+    return db.activityLog.create({
       data: {
         actorId: input.actorId,
         action: input.action,
@@ -1018,8 +1056,8 @@ export class AdminService {
     return (this.config.get<string>("APP_PUBLIC_URL") || "http://localhost:5173").replace(/\/+$/, "");
   }
 
-  private async getActorOrganizationId(actor: RequestUser) {
-    const dbUser = await this.prisma.user.findUnique({
+  private async getActorOrganizationId(actor: RequestUser, db: Pick<Prisma.TransactionClient, "user"> = this.prisma) {
+    const dbUser = await db.user.findUnique({
       where: { id: actor.id },
       select: { organizationId: true }
     });
@@ -1029,14 +1067,14 @@ export class AdminService {
     return dbUser.organizationId;
   }
 
-  private async assertOrgMemberAccess(userId: string, actor: RequestUser) {
+  private async assertOrgMemberAccess(userId: string, actor: RequestUser, db: Pick<Prisma.TransactionClient, "user"> = this.prisma) {
     if (actor.platformRole === "SUPER_ADMIN") {
       return;
     }
 
     const [organizationId, target] = await Promise.all([
-      this.getActorOrganizationId(actor),
-      this.prisma.user.findUnique({
+      this.getActorOrganizationId(actor, db),
+      db.user.findUnique({
         where: { id: userId },
         select: { organizationId: true, platformRole: true }
       })
@@ -1078,11 +1116,18 @@ export class AdminService {
       : undefined;
   }
 
+  // 회원이 직접 저장한 settings(테마·언어)는 운영자 수정으로 지우지 않는다. body의 settings는 무시한다.
+  private mergeProfileDetails(next: Record<string, unknown>, current: unknown): Prisma.InputJsonValue {
+    const { settings: _ignored, ...rest } = next;
+    const settings = current && typeof current === "object" && !Array.isArray(current) ? (current as Record<string, unknown>).settings : undefined;
+    return (settings === undefined ? rest : { ...rest, settings }) as Prisma.InputJsonValue;
+  }
+
   private normalizeSettingValue(value: unknown, valueType: AdminSettingValueType): Prisma.InputJsonValue {
     if (valueType === AdminSettingValueType.NUMBER) {
       const numberValue = typeof value === "number" ? value : Number(value);
-      if (!Number.isFinite(numberValue)) {
-        throw new BadRequestException("숫자 설정값을 입력해 주세요");
+      if (!Number.isFinite(numberValue) || numberValue < 0 || numberValue > MAX_NUMBER_SETTING) {
+        throw new BadRequestException(`설정값은 0 이상 ${MAX_NUMBER_SETTING.toLocaleString("ko-KR")} 이하의 숫자로 입력해 주세요`);
       }
       return numberValue;
     }

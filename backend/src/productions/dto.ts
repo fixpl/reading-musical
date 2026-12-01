@@ -1,4 +1,4 @@
-import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { ApiProperty, ApiPropertyOptional, PickType } from "@nestjs/swagger";
 import { Phase, ProductionRole, StaffDiscipline, Visibility } from "@prisma/client";
 import { Type } from "class-transformer";
 import {
@@ -157,7 +157,6 @@ export class UpdateProductionDto {
   @MinLength(1)
   @MaxLength(120)
   title?: string;
-
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
@@ -210,6 +209,8 @@ export class UpdateProductionDto {
   @Type(() => PositionRequirementDto)
   positionRequirements?: PositionRequirementDto[];
 }
+
+export class RestoreProductionDto extends PickType(UpdateProductionDto, ["title"] as const) {}
 
 export class DuplicateProductionDto {
   @ApiProperty()

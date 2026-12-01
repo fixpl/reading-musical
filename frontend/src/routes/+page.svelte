@@ -4,7 +4,6 @@
   import type { PageData } from "./$types";
   let { data }: { data: PageData } = $props();
   const siteName = $derived(data.site?.info.siteName || "아트브릿지");
-  import BrandMark from "$lib/components/ui/brand-mark.svelte";
   import { Button } from "$lib/components/ui/button";
   import MyProductionsBoard from "$lib/components/landing/MyProductionsBoard.svelte";
   import InquiryForm from "$lib/components/landing/InquiryForm.svelte";
@@ -30,7 +29,7 @@
   const roles = [
     { name: "배우", action: "대본 읽기와 개인 연습", text: "내 배역의 대사를 찾고, 반주·영상과 함께 장면을 반복해요. 다음 연습 일정에 참석 여부를 남겨요." },
     { name: "스태프", action: "담당 큐와 앞뒤 흐름 확인", text: "큐시트에서 조명·음향·영상 큐를 확인해요. 연습 중 바꿔야 할 지점은 같은 시점의 메모로 나눠요." },
-    { name: "연출·제작진", action: "공연 자료와 참여자 준비", text: "공연별 대본·반주·영상을 정리하고, 참여자를 배정하거나 초대해요. 일정 응답과 공유 메모를 함께 확인해요." }
+    { name: "연출·제작진", action: "공연 자료와 멤버 준비", text: "공연별 대본·반주·영상을 정리하고, 멤버를 배정하거나 초대해요. 일정 응답과 공유 메모를 함께 확인해요." }
   ];
 
 </script>
@@ -46,29 +45,22 @@
   <InstallGate onSkip={() => showGate = false} onLearn={showIntroduction} />
 {:else}
 <div class="bg-background text-foreground min-h-dvh">
-  <a href="#main-content" class="bg-background focus:ring-ring sr-only rounded-lg p-3 focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:ring-2">본문으로 바로가기</a>
-  <header class="bg-background/95 sticky top-0 z-30 border-b">
-    <div class="mx-auto flex max-w-6xl items-center justify-between gap-3 px-5 py-3 sm:px-8">
-      <a href="/" class="flex min-h-11 shrink-0 items-center gap-2.5 font-semibold tracking-tight" aria-label="아트브릿지 홈"><BrandMark size={30} /><span>{siteName}</span></a>
-      <nav class="text-muted-foreground hidden items-center gap-6 text-sm md:flex" aria-label="서비스 소개"><a class="inline-flex min-h-11 items-center hover:text-foreground" href="/performances" data-sveltekit-preload-data="off">공연 소식</a><a class="inline-flex min-h-11 items-center hover:text-foreground" href="#inside">사용 예시</a><a class="inline-flex min-h-11 items-center hover:text-foreground" href="#join">참여 방법</a></nav>
-      <div class="flex items-center gap-1 sm:gap-2"><Button href="/login" variant="ghost" class="min-h-11 px-3">로그인</Button><Button href="/register" class="min-h-11 px-3 sm:px-4">회원가입</Button></div>
-    </div>
-  </header>
-  <main id="main-content" tabindex="-1">
+  <main id="main-content" tabindex="-1" class="scroll-mt-28">
     <section class="mx-auto grid max-w-6xl items-center gap-8 px-5 py-10 sm:px-8 sm:py-14 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-14 lg:py-16" aria-labelledby="hero-title">
       <div>
         <h1 id="hero-title" class="max-w-xl break-keep text-[clamp(2rem,4vw,3.25rem)] font-semibold leading-[1.25] tracking-[-0.04em] text-balance">공연 준비부터 리허설까지</h1>
         <p class="text-muted-foreground mt-5 max-w-lg break-keep text-base leading-7">기획자는 대본·배역·일정을 준비하고, 배우와 스태프는 같은 자료로 연습해요.</p>
         <div class="mt-6 flex flex-wrap gap-2.5">
           <Button href="/app" class="min-h-12 px-4 sm:px-6">내 공연 열기</Button>
-          <Button href="/inquiries/new" variant="outline" class="min-h-12 px-4 sm:px-6">기관·단체 공연 신청</Button>
+          {#if data.site?.ready.inquiry}<Button href="/inquiries/new" variant="outline" class="min-h-12 px-4 sm:px-6">기관·단체 공연 신청</Button>{/if}
         </div>
-        {#if data.site?.ready.inquiry === false}<p class="text-muted-foreground mt-3 text-sm">현재 기관·단체 공연 신청을 준비 중이에요.</p>{/if}
+        {#if data.site?.ready.inquiry === false}<p class="text-muted-foreground mt-3 text-sm">현재 기관·단체 공연 신청을 준비 중이에요.</p>
+        {:else if !data.site}<p class="text-muted-foreground mt-3 text-sm">지금은 기관·단체 공연 신청 가능 여부를 확인할 수 없어요.</p>{/if}
       </div>
       <MyProductionsBoard />
     </section>
 
-    <section id="inside" class="scroll-mt-24 border-y bg-muted/20" aria-labelledby="inside-title">
+    <section id="inside" class="scroll-mt-28 border-y bg-muted/20" aria-labelledby="inside-title">
       <div class="mx-auto max-w-6xl px-5 py-10 sm:px-8 sm:py-14">
         <h2 id="inside-title" class="mb-6 text-2xl font-semibold tracking-tight sm:text-3xl">공연 자료 사용 예시</h2>
         <HeroDemo />
@@ -94,7 +86,7 @@
       </dl>
     </section>
 
-    <section id="join" class="scroll-mt-24 border-y bg-muted/20" aria-labelledby="join-title">
+    <section id="join" class="scroll-mt-28 border-y bg-muted/20" aria-labelledby="join-title">
       <div class="mx-auto grid max-w-6xl gap-7 px-5 py-12 sm:px-8 sm:py-16 lg:grid-cols-[minmax(0,4fr)_minmax(0,7fr)] lg:gap-16">
         <div><h2 id="join-title" class="text-2xl font-semibold tracking-tight sm:text-3xl">공연 참여는 이렇게 이어져요.</h2><p class="text-muted-foreground mt-4 max-w-sm text-sm leading-7">아트브릿지는 리딩뮤지컬 공연을 직접 운영해요. 운영팀이 공연을 준비하고, 참여자에게 역할과 자료를 연결해요.</p><Button href="/register" variant="outline" class="mt-5 min-h-11">회원가입</Button></div>
         <ol class="grid gap-6">
@@ -109,7 +101,7 @@
 
     <section id="faq" class="mx-auto max-w-3xl scroll-mt-24 px-5 py-12 sm:px-8 sm:py-16" aria-labelledby="faq-title"><h2 id="faq-title" class="text-2xl font-semibold tracking-tight">자주 묻는 질문</h2><div class="mt-6"><FaqBrowser categories={data.faq} errorMessage={data.faqError} /></div></section>
 
-    <section id="inquiry" class="scroll-mt-24 border-t bg-muted/20" aria-labelledby="inquiry-title"><div class="mx-auto grid max-w-6xl gap-8 px-5 py-12 sm:px-8 sm:py-16 lg:grid-cols-[0.8fr_1.2fr] lg:gap-16"><div><h2 id="inquiry-title" class="text-2xl font-semibold tracking-tight sm:text-3xl">기관·단체 공연을 준비하고 있나요?</h2><p class="text-muted-foreground mt-4 max-w-sm text-sm leading-7">공연 의뢰나 운영에 관한 궁금한 점을 남겨 주세요. 담당자가 내용을 확인한 뒤 연락드려요.</p><p class="text-muted-foreground mt-5 text-sm leading-7">이미 참여 중인 공연의 대본과 일정은 <a href="/app" class="text-foreground inline-flex min-h-11 items-center font-medium underline underline-offset-4">내 공연</a>에서 확인해 주세요.</p></div><div class="bg-card rounded-xl border p-5 sm:p-7"><InquiryForm /></div></div></section>
+    <section id="inquiry" class="scroll-mt-24 border-t bg-muted/20" aria-labelledby="inquiry-title"><div class="mx-auto grid max-w-6xl gap-8 px-5 py-12 sm:px-8 sm:py-16 lg:grid-cols-[0.8fr_1.2fr] lg:gap-16"><div><h2 id="inquiry-title" class="text-2xl font-semibold tracking-tight sm:text-3xl">기관·단체 공연을 준비하고 있나요?</h2><p class="text-muted-foreground mt-4 max-w-sm text-sm leading-7">신청 내용을 남겨 주세요. 담당자가 확인한 뒤 연락드려요.</p><p class="text-muted-foreground mt-5 text-sm leading-7">이미 참여 중인 공연의 대본과 일정은 <a href="/app" class="text-foreground inline-flex min-h-11 items-center font-medium underline underline-offset-4">내 공연</a>에서 확인해 주세요.</p></div><div class="bg-card rounded-xl border p-5 sm:p-7"><InquiryForm /></div></div></section>
   </main>
 </div>
 {/if}

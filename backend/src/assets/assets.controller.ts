@@ -52,8 +52,8 @@ export class AssetObjectsController {
     @Query("signature") signature: string | undefined,
     @Req() request: Request
   ) {
-    await this.assetsService.assertMockObjectAccess(assetId, "upload", { action, expires, signature });
-    return this.assetsService.storeMockObject(assetId, await this.readRequestBody(request));
+    const maxBytes = await this.assetsService.assertMockObjectAccess(assetId, "upload", { action, expires, signature });
+    return this.assetsService.storeMockObject(assetId, await this.readRequestBody(request, maxBytes));
   }
 
   @Get(":assetId/mock-object")
@@ -89,7 +89,8 @@ export class AssetObjectsController {
     stream.pipe(response);
   }
 
-  private async readRequestBody(request: Request) {
+  private async readRequestBody(request: Request, maxBytes: number) {
+    this.assetsService.assertUploadSize(Number(request.headers["content-length"] ?? 0), maxBytes);
     const parsedBody = (request as Request & { body?: unknown }).body;
     if (Buffer.isBuffer(parsedBody)) {
       return parsedBody;
@@ -102,9 +103,13 @@ export class AssetObjectsController {
     }
 
     const chunks: Buffer[] = [];
-    for await (const chunk of request) {
-      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    let length = 0;
+    for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      length += bytes.length;
+      this.assetsService.assertUploadSize(length, maxBytes);
+      chunks.push(bytes);
     }
-    return Buffer.concat(chunks);
+    return Buffer.concat(chunks, length);
   }
 }

@@ -1,6 +1,6 @@
 import "reflect-metadata";
 import { BadRequestException, ConflictException, ForbiddenException } from "@nestjs/common";
-import { AttendanceStatus, EventType, ProductionRole } from "@prisma/client";
+import { AttendanceStatus, EventType, Prisma, ProductionRole } from "@prisma/client";
 import { plainToInstance } from "class-transformer";
 import { validate } from "class-validator";
 import { PRODUCTION_ROLES_KEY } from "../common/decorators/production-roles.decorator";
@@ -23,8 +23,10 @@ function fixture() {
     }], scenes: [], musicCues: []
   };
   const tx = {
-    attendance: { upsert: jest.fn().mockResolvedValue(event.attendances[0]), updateMany: jest.fn(), deleteMany: jest.fn() },
-    scheduleEvent: { update: jest.fn().mockResolvedValue(event) }
+    $queryRaw: jest.fn().mockResolvedValue([{ id: event.id }]),
+    membership: { findUnique: jest.fn().mockResolvedValue({ id: "member" }) },
+    attendance: { upsert: jest.fn().mockResolvedValue(event.attendances[0]), update: jest.fn().mockResolvedValue(event.attendances[0]), updateMany: jest.fn(), deleteMany: jest.fn() },
+    scheduleEvent: { update: jest.fn().mockResolvedValue(event), findUniqueOrThrow: jest.fn().mockResolvedValue(event) }
   };
   const prisma = {
     $transaction: jest.fn(async (callback: (client: typeof tx) => unknown) => callback(tx)),
@@ -38,8 +40,8 @@ function fixture() {
   jest.spyOn(internal, "assertEditPermission").mockResolvedValue(undefined);
   jest.spyOn(internal, "assertMembershipIds").mockResolvedValue(undefined);
   const conflicts = jest.spyOn(internal, "findConflicts").mockResolvedValue([]);
-  const notify = jest.spyOn(scheduleNotifications, "createScheduleEventNotifications").mockResolvedValue({ notifications: 0, emailDeliveries: 0 });
-  jest.spyOn(scheduleNotifications, "handleForcedAttendances").mockResolvedValue({ logs: 0, notifications: 0, emailDeliveries: 0 });
+  const notify = jest.spyOn(scheduleNotifications, "createScheduleEventNotifications").mockResolvedValue(undefined as never);
+  jest.spyOn(scheduleNotifications, "handleForcedAttendances").mockResolvedValue(undefined as never);
   return { service, internal, actor, event, prisma, tx, conflicts, notify, scheduleNotifications };
 }
 
@@ -67,7 +69,8 @@ describe("schedule cycle 3 regressions", () => {
     await service.updateEvent("production", "event", { startAt: "2026-10-23T09:30:00Z" }, actor as never);
     expect(conflicts).toHaveBeenCalledWith("production", ["member"], {
       startAt: new Date("2026-10-23T09:30:00Z"), endAt: event.endAt
-    }, "event");
+    }, "event", tx);
+    expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.attendance.updateMany.mock.invocationCallOrder[0]);
     expect(tx.attendance.updateMany).toHaveBeenCalledWith({
       where: { eventId: "event", status: { in: [AttendanceStatus.ACCEPTED, AttendanceStatus.TENTATIVE] } },
       data: { status: AttendanceStatus.INVITED }
@@ -84,11 +87,13 @@ describe("schedule cycle 3 regressions", () => {
   });
 
   it("still rejects conflicts when the attendee list changes", async () => {
-    const { service, actor, conflicts, prisma } = fixture();
+    const { service, actor, conflicts, tx } = fixture();
     conflicts.mockResolvedValue([{ membershipId: "new-member" }]);
     await expect(service.updateEvent("production", "event", { attendeeMembershipIds: ["new-member"] }, actor as never))
       .rejects.toThrow(ConflictException);
-    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(tx.attendance.deleteMany).not.toHaveBeenCalled();
+    expect(tx.attendance.upsert).not.toHaveBeenCalled();
+    expect(tx.scheduleEvent.update).not.toHaveBeenCalled();
   });
 
   it("asks for a new response in notifications and mail only when time changed", () => {
@@ -125,6 +130,29 @@ describe("schedule cycle 3 regressions", () => {
     const write = tx.attendance.upsert.mock.calls[0][0];
     expect(write.update.status).toBeUndefined();
     expect(write.create.status).toBe(AttendanceStatus.INVITED);
+  });
+
+  it("rejects a self response to an outdated time before changing attendance", async () => {
+    const { service, actor, event, tx } = fixture();
+    await expect(service.upsertAttendance("production", "event", {
+      status: AttendanceStatus.DECLINED, expectedStartAt: event.startAt.toISOString(), expectedEndAt: "2026-10-23T11:30:00Z"
+    }, actor as never)).rejects.toMatchObject({ response: { code: "ATTENDANCE_TIME_CHANGED" } });
+    expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.scheduleEvent.findUniqueOrThrow.mock.invocationCallOrder[0]);
+    expect(tx.attendance.update).not.toHaveBeenCalled();
+    expect(tx.attendance.upsert).not.toHaveBeenCalled();
+  });
+
+  it("updates an existing self attendance and never recreates a removed attendance", async () => {
+    const { service, actor, event, tx } = fixture();
+    const dto = { status: AttendanceStatus.ACCEPTED, expectedStartAt: event.startAt.toISOString(), expectedEndAt: event.endAt.toISOString() };
+    await expect(service.upsertAttendance("production", "event", dto, actor as never)).resolves.toMatchObject({ id: "attendance" });
+    expect(tx.attendance.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { eventId_membershipId: { eventId: "event", membershipId: "member" } }, data: { status: AttendanceStatus.ACCEPTED }
+    }));
+
+    tx.attendance.update.mockRejectedValueOnce(new Prisma.PrismaClientKnownRequestError("row removed", { code: "P2025", clientVersion: "test" }));
+    await expect(service.upsertAttendance("production", "event", dto, actor as never)).rejects.toThrow(ForbiddenException);
+    expect(tx.attendance.upsert).not.toHaveBeenCalled();
   });
 
   it("folds Korean and emoji ICS content within 75 UTF-8 octets without splitting characters", () => {

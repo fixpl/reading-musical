@@ -4,12 +4,14 @@ import { Prisma } from "@prisma/client";
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { PrismaService } from "../prisma/prisma.service";
 import { APPLICANT_STATUS_LABELS } from "./inquiry-domain";
+import { inquiryRetentionCutoff } from "./inquiry-retention";
 import { mailReadiness } from "../mail/mail-dispatch-policy";
 import type { ApplicantMessageDto, RequestInquiryAccessDto, VerifyInquiryAccessDto } from "./inquiry-access.dto";
 
 type Tx = Prisma.TransactionClient;
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 const badCode = () => new UnauthorizedException("인증번호가 올바르지 않거나 만료되었습니다. 새 인증번호를 요청해 주세요.");
+const lookupIdentity = { email: true, lookupReceiptPrivate: true, createdAt: true } satisfies Prisma.InquirySelect;
 
 @Injectable()
 export class InquiryAccessService {
@@ -24,9 +26,13 @@ export class InquiryAccessService {
     if (!mailReadiness(this.config).ready) throw new ServiceUnavailableException("현재 이메일 인증을 이용할 수 없습니다. 잠시 후 다시 시도해 주세요.");
     const fallbackId = randomUUID();
     const result = await this.prisma.$transaction(async (tx) => {
-      const inquiry = await tx.inquiry.findFirst({ where: { id: dto.inquiryId, email: { equals: dto.email, mode: "insensitive" } }, select: { id: true, email: true } });
+      const inquiry = await tx.inquiry.findFirst({
+        where: { id: dto.inquiryId, email: { equals: dto.email, mode: "insensitive" }, lookupReceiptPrivate: true, createdAt: { gt: inquiryRetentionCutoff() } },
+        select: { id: true, email: true }
+      });
       if (!inquiry) return fallbackId;
-      await tx.$queryRaw`SELECT id FROM inquiries WHERE id = ${inquiry.id} FOR UPDATE`;
+      const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM inquiries WHERE id = ${inquiry.id} AND created_at > ${inquiryRetentionCutoff()} FOR UPDATE`;
+      if (!locked.length) return fallbackId;
       const now = new Date();
       const latest = await tx.inquiryAccess.findFirst({ where: { inquiryId: inquiry.id, email: inquiry.email }, orderBy: { createdAt: "desc" } });
       // Return an indistinguishable fresh opaque ID on throttled requests too;
@@ -43,7 +49,7 @@ export class InquiryAccessService {
       return id;
     });
     // No application existence, recipient identity or code is returned.
-    return { challengeId: result, message: "입력한 신청 정보가 일치하면 등록 이메일로 인증번호를 안내합니다.", retryAfterSeconds: 60 };
+    return { challengeId: result, message: "온라인 조회가 가능한 접수번호와 이메일이 일치하면 인증번호를 보내드려요.", retryAfterSeconds: 60 };
   }
 
   async verify(dto: VerifyInquiryAccessDto) {
@@ -51,8 +57,8 @@ export class InquiryAccessService {
     const sessionExpiresAt = new Date(Date.now() + 30 * 60000);
     const ok = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM inquiry_accesses WHERE id = ${dto.challengeId} FOR UPDATE`;
-      const grant = await tx.inquiryAccess.findUnique({ where: { id: dto.challengeId }, include: { inquiry: { select: { email: true } } } });
-      if (!grant || grant.consumedAt || grant.expiresAt.getTime() <= Date.now() || grant.attempts >= 5 || grant.email !== grant.inquiry.email) return false;
+      const grant = await tx.inquiryAccess.findUnique({ where: { id: dto.challengeId }, include: { inquiry: { select: lookupIdentity } } });
+      if (!grant?.inquiry.lookupReceiptPrivate || grant.inquiry.createdAt <= inquiryRetentionCutoff() || grant.consumedAt || grant.expiresAt.getTime() <= Date.now() || grant.attempts >= 5 || grant.email !== grant.inquiry.email) return false;
       const expected = Buffer.from(grant.codeHash, "hex"); const actual = Buffer.from(this.codeHash(grant.id, dto.code), "hex");
       const valid = expected.length === actual.length && timingSafeEqual(expected, actual);
       // Wrong attempts commit before the outer method reports failure.
@@ -65,13 +71,13 @@ export class InquiryAccessService {
 
   private async grant(token: string, db: Tx = this.prisma) {
     if (!/^[a-f0-9]{64}$/.test(token)) throw badCode();
-    const grant = await db.inquiryAccess.findUnique({ where: { sessionHash: sha(token) }, include: { inquiry: { select: { email: true } } } });
-    if (!grant || !grant.sessionExpiresAt || grant.sessionExpiresAt.getTime() <= Date.now() || grant.email !== grant.inquiry.email) throw new UnauthorizedException("조회 시간이 만료되었습니다. 이메일 인증을 다시 진행해 주세요.");
+    const grant = await db.inquiryAccess.findUnique({ where: { sessionHash: sha(token) }, include: { inquiry: { select: lookupIdentity } } });
+    if (!grant?.inquiry.lookupReceiptPrivate || grant.inquiry.createdAt <= inquiryRetentionCutoff() || !grant.sessionExpiresAt || grant.sessionExpiresAt.getTime() <= Date.now() || grant.email !== grant.inquiry.email) throw new UnauthorizedException("조회 세션을 사용할 수 없어요. 신청 정보를 다시 확인해 주세요.");
     return grant;
   }
   async read(token: string) {
     const grant = await this.grant(token);
-    const inquiry = await this.prisma.inquiry.findUniqueOrThrow({ where: { id: grant.inquiryId }, select: {
+    const inquiry = await this.prisma.inquiry.findUniqueOrThrow({ where: { id: grant.inquiryId, createdAt: { gt: inquiryRetentionCutoff() } }, select: {
       id: true, orgName: true, contactName: true, email: true, phone: true, preferredTiming: true, audience: true, message: true,
       status: true, createdAt: true, updatedAt: true,
       messages: { where: { public: true }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 100, select: { id: true, authorKind: true, body: true, createdAt: true } }
@@ -82,7 +88,7 @@ export class InquiryAccessService {
     await this.prisma.$transaction(async (tx) => {
       const grant = await this.grant(dto.accessToken, tx);
       await tx.$queryRaw`SELECT id FROM inquiries WHERE id = ${grant.inquiryId} FOR UPDATE`;
-      const inquiry = await tx.inquiry.findUniqueOrThrow({ where: { id: grant.inquiryId }, select: { status: true } });
+      const inquiry = await tx.inquiry.findUniqueOrThrow({ where: { id: grant.inquiryId, createdAt: { gt: inquiryRetentionCutoff() } }, select: { status: true } });
       if (inquiry.status === "CLOSED") throw new BadRequestException("종료된 상담입니다. 새 공연 신청을 접수해 주세요.");
       await tx.inquiryMessage.create({ data: { inquiryId: grant.inquiryId, authorKind: "APPLICANT", body: dto.body.trim(), public: true } });
       await tx.inquiry.update({ where: { id: grant.inquiryId }, data: { revision: { increment: 1 }, status: inquiry.status === "CONVERTED" ? "CONVERTED" : "IN_REVIEW" } });

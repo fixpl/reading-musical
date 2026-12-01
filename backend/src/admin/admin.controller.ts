@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, Query, Res, UseGuards, Delete } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Header, HttpCode, Param, Patch, Post, Put, Query, Res, UseGuards } from "@nestjs/common";
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import type { Response } from "express";
 import { PlatformRoles } from "../common/decorators/platform-roles.decorator";
@@ -8,6 +8,10 @@ import { RolesGuard } from "../common/guards/roles.guard";
 import { RateLimitGuard } from "../common/guards/rate-limit.guard";
 import { RateLimit } from "../common/decorators/rate-limit.decorator";
 import type { RequestUser } from "../common/types/request-user";
+import { LlmConfigDto, LlmConfigRevisionDto } from "../ai/llm-config.dto";
+import { LlmConfigService } from "../ai/llm-config.service";
+import { PromptRevisionDto, SavePromptDto } from "../ai/prompt-config.dto";
+import { PromptConfigService } from "../ai/prompt-config.service";
 import { AdminOpsService } from "./admin-ops.service";
 import { AdminService } from "./admin.service";
 import { AssistantScheduleService } from "./assistant-schedule.service";
@@ -19,6 +23,7 @@ import {
   CreateChecklistTemplateDto,
   CreateOrganizationDto,
   ProductionAssistantDto,
+  AssistantContextDto,
   ProfileRequestDto,
   SetUserPasswordDto,
   UpdateChecklistTemplateDto,
@@ -37,13 +42,27 @@ export class AdminController {
     private readonly adminService: AdminService,
     private readonly ops: AdminOpsService,
     private readonly assistant: ProductionAssistantService,
-    private readonly assistantSchedule: AssistantScheduleService
+    private readonly assistantSchedule: AssistantScheduleService,
+    private readonly llmConfig: LlmConfigService,
+    private readonly prompts: PromptConfigService
   ) {}
 
   // 공연별 준비 현황(참여자·대본·영상·큐·일정)과 확인이 필요한 일.
   @Get("overview")
   overview() {
     return this.ops.overview();
+  }
+
+  @Get("production-assistant/briefing")
+  @Header("Cache-Control", "no-store")
+  assistantBriefing(@Query() context: AssistantContextDto, @CurrentUser() user: RequestUser) {
+    return this.assistant.briefing(context, user);
+  }
+
+  @Get("production-assistant/capabilities")
+  @Header("Cache-Control", "no-store")
+  assistantCapabilities() {
+    return this.assistant.capabilities();
   }
 
   @Post("production-assistant")
@@ -58,7 +77,7 @@ export class AdminController {
     const abort = () => controller.abort();
     res.once("close", abort);
     try {
-      return await this.assistant.ask(dto.question.trim(), user, controller.signal, dto.eventId, dto.previousRequest?.trim());
+      return await this.assistant.ask(dto.question.trim(), user, controller.signal, dto.eventId, dto.previousRequest?.trim(), dto.context, dto.history);
     } finally {
       res.off("close", abort);
     }
@@ -73,6 +92,54 @@ export class AdminController {
   @Get("system-health")
   systemHealth(@Query("refresh") refresh?: string) {
     return this.ops.health(refresh === "1");
+  }
+
+  @Get("ai-connection")
+  @Header("Cache-Control", "no-store")
+  aiConnection() {
+    return this.llmConfig.describe();
+  }
+
+  @Put("ai-connection")
+  @Header("Cache-Control", "no-store")
+  saveAiConnection(@Body() dto: LlmConfigDto, @CurrentUser() user: RequestUser) {
+    return this.llmConfig.save(dto, user.id);
+  }
+
+  @Post("ai-connection/test")
+  @Header("Cache-Control", "no-store")
+  @HttpCode(200)
+  @UseGuards(RateLimitGuard)
+  @RateLimit({ name: "admin.ai-connection.test", defaultLimit: 5, defaultWindowMs: 60_000, keyMode: "user-or-ip" })
+  testAiConnection(@Body() dto: LlmConfigDto) {
+    return this.llmConfig.test(dto);
+  }
+
+  @Post("ai-connection/restore")
+  @Header("Cache-Control", "no-store")
+  @HttpCode(200)
+  restoreAiConnection(@Body() dto: LlmConfigRevisionDto) {
+    return this.llmConfig.restoreEnvironment(dto.revision);
+  }
+
+  // 대본 분석·영상 연결·큐시트 대조에 쓰는 AI 작업 지침을 보고 고친다. 연결(모델) 설정과는 따로 저장한다.
+  @Get("ai-prompts")
+  @Header("Cache-Control", "no-store")
+  aiPrompts() {
+    return this.prompts.snapshot();
+  }
+
+  @Put("ai-prompts/:key")
+  @Header("Cache-Control", "no-store")
+  saveAiPrompt(@Param("key") key: string, @Body() dto: SavePromptDto, @CurrentUser() user: RequestUser) {
+    return this.prompts.save(key, dto.revision, dto.content, user.id);
+  }
+
+  @Post("ai-prompts/:key/reset")
+  @Header("Cache-Control", "no-store")
+  @HttpCode(200)
+  resetAiPrompt(@Param("key") key: string, @Body() dto: PromptRevisionDto, @CurrentUser() user: RequestUser) {
+    return this.prompts.reset(key, dto.revision, user.id);
   }
 
   @Get()
@@ -125,13 +192,13 @@ export class AdminController {
   }
 
   @Post("users/:userId/availabilities")
-  createUserAvailability(@Param("userId") userId: string, @Body() dto: AdminAvailabilityDto) {
-    return this.adminService.createUserAvailability(userId, dto);
+  createUserAvailability(@Param("userId") userId: string, @Body() dto: AdminAvailabilityDto, @CurrentUser() user: RequestUser) {
+    return this.adminService.createUserAvailability(userId, dto, user);
   }
 
   @Delete("users/:userId/availabilities/:availabilityId")
-  deleteUserAvailability(@Param("userId") userId: string, @Param("availabilityId") availabilityId: string) {
-    return this.adminService.deleteUserAvailability(userId, availabilityId);
+  deleteUserAvailability(@Param("userId") userId: string, @Param("availabilityId") availabilityId: string, @CurrentUser() user: RequestUser) {
+    return this.adminService.deleteUserAvailability(userId, availabilityId, user);
   }
 
   @Patch("attendances/:attendanceId")

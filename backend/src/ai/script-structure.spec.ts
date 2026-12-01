@@ -121,8 +121,15 @@ describe("막/장 hierarchy and text cleanup", () => {
       ["1막", ["제1장 새벽의 우체국", "제2장 낮의 마을"]], ["2막", ["제1장 비 오는 밤"]], ["커튼콜", ["커튼콜"]]
     ]);
     expect(out.characters).toEqual(draft.characters);
-    // 제목 줄은 장면 이름으로 이미 쓰이므로 줄로 남지 않는다.
-    expect(out.acts[0].scenes[0].lines.map((x) => x.text)).toEqual(["엄마　안녕하세요."]);
+    expect(out.acts[0].scenes[0].lines.map((x) => [x.kind, x.text])).toEqual([
+      ["메모", "1막"], ["메모", "제1장 새벽의 우체국"], ["지문", "엄마　안녕하세요."]
+    ]);
+    expect(out.acts.flatMap(act => act.scenes.flatMap(scene => scene.lines.map(line => line.sourceLine)))).toEqual(src.map(line => line.id));
+  });
+
+  test("detects Markdown headings and explicit numbered scenes", () => {
+    expect(detectHeadings(scriptSource("# 1막 ###\n## 장면 1: 현관\n배우: 어서 오세요.\n## 넘버 2 — 아침").lines)
+      .map(({ kind, title }) => [kind, title])).toEqual([["act", "1막"], ["scene", "장면 1: 현관"], ["scene", "넘버 2 — 아침"]]);
   });
 
   test("normalizes group speakers and stage brackets", () => {

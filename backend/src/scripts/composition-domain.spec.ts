@@ -83,3 +83,31 @@ describe("composition DTO boundaries", () => {
     expect(validateSync(plainToInstance(WriteCompositionMediaDto, { expectedRevision: 0, assetId: "f74b6d48-047a-4bcb-97f5-eef4d844765e", slot: "HTML", page: 0, volume: 2 })).length).toBeGreaterThan(0);
   });
 });
+
+describe("performance-script headings (오프닝·I장·넘버)", () => {
+  const script = [
+    "오프닝", "찬란한 기억", "[ 무대 암전 ]", "해설자　오늘, 한 가족의 식탁을 들여다봅니다.",
+    "넘버 1   Lippen schweigen", "독일어 중창",
+    "I장", "각자의 섬", "넘버 3   Being Alive", "Somebody hold me too close",
+    "연출 메모", "넘버 9 — 배우 지시", "엄마 — 정점은 두 번이다."
+  ].join("\n");
+
+  it("labels text before the first heading as front matter instead of a chapter", () => {
+    const { sections } = parseCompositionText(`리딩 음악 공연\n작품 제목\n${script}`);
+    expect(sections[0]).toMatchObject({ title: "표지·머리말", kind: "SECTION" });
+    expect(sections[0].scriptText).toContain("작품 제목");
+    expect(sections).toHaveLength(6);
+  });
+
+  it("builds acts, song scenes and one memo section instead of a single block", () => {
+    const { sections, warnings } = parseCompositionText(script);
+    expect(sections.map((section) => [section.title, section.kind])).toEqual([
+      ["오프닝 찬란한 기억", "ACT"], ["넘버 1 Lippen schweigen", "SCENE"],
+      ["I장 각자의 섬", "CHAPTER"], ["넘버 3 Being Alive", "SCENE"], ["연출 메모", "SECTION"]
+    ]);
+    expect(sections[1].parentKey).toBe(sections[0].key);
+    expect(sections[3].parentKey).toBe(sections[2].key);
+    expect(sections[4].scriptText).toContain("넘버 9 — 배우 지시");
+    expect(warnings.join(" ")).not.toContain("제목을 찾지 못해");
+  });
+});

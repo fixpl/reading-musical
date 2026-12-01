@@ -29,7 +29,7 @@ export type SignedObjectRequest = {
 export function getApiBaseUrl() {
   const configuredUrl = env.PUBLIC_API_BASE_URL?.trim();
   if (configuredUrl) {
-    return configuredUrl.replace(/\/+$/, "");
+    return developmentEndpoint(configuredUrl).replace(/\/+$/, "");
   }
   if (requiresExplicitPublicApiHost()) {
     throw new Error("PUBLIC_API_BASE_URL is required for production or staging frontend deployments.");
@@ -40,7 +40,7 @@ export function getApiBaseUrl() {
 export function getWsBaseUrl() {
   const wsUrl = env.PUBLIC_WS_URL?.trim();
   if (wsUrl) {
-    return normalizeWsUrl(wsUrl);
+    return normalizeWsUrl(developmentEndpoint(wsUrl));
   }
   if (requiresExplicitPublicApiHost()) {
     throw new Error("PUBLIC_WS_URL is required for production or staging frontend deployments.");
@@ -88,6 +88,12 @@ type ErrorPayload = {
   code?: unknown;
 };
 
+function toApiError(response: Response, payload: unknown) {
+  const code =
+    typeof payload === "object" && payload && "code" in payload ? String((payload as ErrorPayload).code) : undefined;
+  return new ApiError(extractErrorMessage(payload), response.status, code, payload);
+}
+
 function extractErrorMessage(payload: unknown) {
   if (!(typeof payload === "object" && payload && "message" in payload)) {
     return "요청을 처리하지 못했어요";
@@ -122,6 +128,18 @@ function requiresExplicitPublicApiHost() {
   return STRICT_PUBLIC_APP_ENVS.has((env.PUBLIC_APP_ENV || "").trim().toLowerCase());
 }
 
+// Keep cookie-based REST requests and collaboration sockets on the browser's local hostname.
+function developmentEndpoint(configured: string) {
+  if (env.PUBLIC_APP_ENV !== "development" || typeof window === "undefined" || !URL.canParse(configured)) return configured;
+  const host = window.location.hostname;
+  const endpoint = new URL(configured);
+  if ((host === "localhost" || host === "127.0.0.1") && (endpoint.hostname === "localhost" || endpoint.hostname === "127.0.0.1")) {
+    endpoint.hostname = host;
+    return endpoint.toString();
+  }
+  return configured;
+}
+
 function normalizeWsUrl(value: string) {
   const trimmed = value.replace(/\/+$/, "");
   if (typeof window === "undefined") {
@@ -143,20 +161,8 @@ async function parseResponsePayload(response: Response) {
   return contentType.includes("application/json") ? response.json() : response.text();
 }
 
-function readCookie(name: string) {
-  if (typeof document === "undefined") {
-    return null;
-  }
-  const prefix = `${name}=`;
-  const cookie = document.cookie
-    .split(";")
-    .map((part) => part.trim())
-    .find((part) => part.startsWith(prefix));
-  return cookie ? decodeURIComponent(cookie.slice(prefix.length)) : null;
-}
-
-// 병렬 401이 같은 refresh token을 동시에 쓰면 서버가 재사용(탈취)으로 판단해 세션을 폐기한다.
-// 갱신은 반드시 한 번만 날아가도록 single-flight로 묶는다.
+// 같은 탭의 병렬 401은 한 요청을 공유하고, 다른 탭과는 origin의 Web Lock으로 직렬화한다.
+// 회전 전 refresh token을 동시에 사용하면 서버가 재사용으로 판단해 세션을 폐기한다.
 let refreshInFlight: { session: ClientSession; promise: Promise<boolean> } | null = null;
 
 function refreshAccessToken(session: ClientSession) {
@@ -166,16 +172,36 @@ function refreshAccessToken(session: ClientSession) {
   if (!isCurrentSession(session, true)) return Promise.resolve(true);
   if (refreshInFlight && isCurrentSession(refreshInFlight.session, true)) return refreshInFlight.promise;
   const entry = { session, promise: Promise.resolve(false) };
-  entry.promise = doRefreshAccessToken(session).finally(() => { if (refreshInFlight === entry) refreshInFlight = null; });
+  const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+  const refresh = () => doRefreshAccessToken(session);
+  const pending = locks ? Promise.resolve(locks.request("reading-musical.auth-refresh", { signal: session.signal }, refresh)) : refresh();
+  entry.promise = pending.finally(() => { if (refreshInFlight === entry) refreshInFlight = null; });
   refreshInFlight = entry;
   return entry.promise;
 }
 
 async function doRefreshAccessToken(session: ClientSession) {
+  assertCurrentSession(session);
+  if (!isCurrentSession(session, true)) return true;
   const refreshToken = typeof localStorage === "undefined" ? null : getRefreshToken();
-  const csrfToken = refreshToken ? null : readCookie("reading_musical_csrf");
   const headers: HeadersInit = refreshToken ? { "content-type": "application/json" } : {};
-  if (csrfToken) {
+  if (!refreshToken) {
+    const response = await fetch(buildApiUrl("/auth/refresh/csrf"), {
+      credentials: "include",
+      headers: { "x-reading-musical-csrf-request": "1" },
+      signal: session.signal,
+      cache: "no-store"
+    });
+    assertCurrentSession(session);
+    if (!isCurrentSession(session, true)) return true;
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 403) clearTokens(session, true);
+      return false;
+    }
+    const { csrfToken } = (await parseResponsePayload(response)) as { csrfToken?: string };
+    assertCurrentSession(session);
+    if (!isCurrentSession(session, true)) return true;
+    if (typeof csrfToken !== "string" || !csrfToken) return false;
     headers["x-reading-musical-csrf"] = csrfToken;
   }
   const response = await fetch(buildApiUrl("/auth/refresh"), {
@@ -191,7 +217,7 @@ async function doRefreshAccessToken(session: ClientSession) {
   if (!isCurrentSession(session, true)) return true;
 
   if (!response.ok) {
-    clearTokens(session, true);
+    if (response.status === 401 || response.status === 403) clearTokens(session, true);
     return false;
   }
 
@@ -243,10 +269,7 @@ export async function apiRequest<T>(path: string, options: ApiRequestInit = {}):
     assertCurrentSession(session);
 
     if (!response.ok) {
-      const message = extractErrorMessage(payload);
-      const code =
-        typeof payload === "object" && payload && "code" in payload ? String((payload as ErrorPayload).code) : undefined;
-      throw new ApiError(message, response.status, code, payload);
+      throw toApiError(response, payload);
     }
     return payload as T;
   } finally { request.dispose(); }
@@ -270,15 +293,21 @@ export async function uploadForm<T>(path: string, form: FormData): Promise<T> {
   const payload = await parseResponsePayload(response);
   assertCurrentSession(session);
   if (!response.ok) {
-    const message = extractErrorMessage(payload);
-    const code =
-      typeof payload === "object" && payload && "code" in payload ? String((payload as ErrorPayload).code) : undefined;
-    throw new ApiError(message, response.status, code, payload);
+    throw toApiError(response, payload);
   }
   return payload as T;
 }
 
 export type StreamEvent = { type: string; [key: string]: unknown };
+
+// 해석할 수 없는 줄(불완전한 줄)은 무시하고, onEvent 핸들러의 예외는 삼키지 않는다.
+function parseStreamLine(line: string): StreamEvent | null {
+  try {
+    return JSON.parse(line) as StreamEvent;
+  } catch {
+    return null;
+  }
+}
 
 // NDJSON 스트림 POST. 줄마다 JSON 이벤트를 onEvent로 넘긴다. 401이면 한 번 갱신 후 재시도.
 export async function streamNdjson(
@@ -312,7 +341,7 @@ export async function streamNdjson(
     if (!response.ok || !response.body) {
       const payload = await parseResponsePayload(response);
       assertCurrentSession(session);
-      throw new ApiError(extractErrorMessage(payload), response.status, undefined, payload);
+      throw toApiError(response, payload);
     }
 
     const reader = response.body.getReader();
@@ -327,11 +356,8 @@ export async function streamNdjson(
         const line = buffer.slice(0, newline).trim();
         buffer = buffer.slice(newline + 1);
         if (line) {
-          try {
-            onEvent(JSON.parse(line) as StreamEvent);
-          } catch {
-            // 불완전한 줄은 무시한다.
-          }
+          const event = parseStreamLine(line);
+          if (event) onEvent(event);
         }
         newline = buffer.indexOf("\n");
       }
@@ -345,11 +371,8 @@ export async function streamNdjson(
     flush(decoder.decode());
     if (buffer.trim()) {
       assertCurrentSession(session);
-      try {
-        onEvent(JSON.parse(buffer.trim()) as StreamEvent);
-      } catch {
-        // 불완전한 마지막 줄은 무시한다.
-      }
+      const event = parseStreamLine(buffer.trim());
+      if (event) onEvent(event);
     }
   } finally { request.dispose(); }
 }

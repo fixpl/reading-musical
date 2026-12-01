@@ -10,6 +10,8 @@
   import { Skeleton } from "$lib/components/ui/skeleton";
   import { ConfirmDialog, type ConfirmAsk } from "$lib/components/ui/confirm-dialog";
   import { ErrorPanel } from "$lib/components/ui/error-panel";
+  import { ForbiddenPanel } from "$lib/components/ui/forbidden-panel";
+  import { LoadingBlock } from "$lib/components/ui/loading-block";
   import { EmptyState } from "$lib/components/ui/empty-state";
   import { PageHeader } from "$lib/components/ui/page-header";
   import { apiRequest, ApiError } from "$lib/api/client";
@@ -104,13 +106,13 @@
   }
   async function revokeInvite(invite: PendingInvite) {
     if (!access.canManageMembers) return;
-    const { confirmed } = await confirmation.ask({ title: "초대를 취소할까요?", description: `${invite.email}에 보낸 초대 링크를 더 이상 쓸 수 없어요.`, confirmLabel: "초대 취소", destructive: true });
+    const { confirmed } = await confirmation.ask({ title: "초대를 취소할까요?", description: `${invite.email}에 보낸 초대 링크를 더 이상 쓸 수 없어요.`, confirmLabel: "링크 사용 중지", destructive: true });
     if (!confirmed) return;
     try {
       await apiRequest(`/productions/${pid}/invitations/${invite.id}`, { method: "DELETE" });
       toast.success("초대를 취소했어요.");
       await loadInvites();
-    } catch (error) { toast.error(error instanceof Error ? error.message : "초대를 취소하지 못했어요"); }
+    } catch (error) { toast.error(error instanceof Error ? error.message : "초대를 취소하지 못했어요. 잠시 뒤 다시 시도해 주세요."); }
   }
   async function copyLink(url: string) {
     try { await navigator.clipboard.writeText(url); toast.success("초대 링크를 복사했어요."); }
@@ -131,7 +133,7 @@
       toast.success("초대 링크를 만들었어요.");
       await loadInvites();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "초대하지 못했어요");
+      toast.error(error instanceof Error ? error.message : "초대하지 못했어요. 잠시 뒤 다시 시도해 주세요.");
     } finally {
       inviting = false;
     }
@@ -200,7 +202,7 @@
       pool = append ? [...pool, ...fresh.filter((c) => !pool.some((p) => p.id === c.id))] : fresh;
     } catch (error) {
       if (!current()) return;
-      poolError = error instanceof Error ? error.message : "회원을 불러오지 못했어요";
+      poolError = error instanceof Error ? error.message : "회원을 불러오지 못했어요.";
     } finally {
       if (current()) {
         poolRequest = null;
@@ -249,7 +251,7 @@
       await loadMembers();
       await loadPool();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "추가하지 못했어요");
+      toast.error(error instanceof Error ? error.message : "멤버를 추가하지 못했어요. 잠시 뒤 다시 시도해 주세요.");
     } finally {
       saving = false;
     }
@@ -296,12 +298,14 @@
       return;
     }
     saving = true;
+    let rolesSaved = false;
     try {
       if (access.canManageMembers) {
         await apiRequest(`/productions/${pid}/members/${editTarget.id}`, {
           method: "PATCH",
           body: JSON.stringify({ roles: editRoles, primaryRole: editPrimary })
         });
+        rolesSaved = true;
       }
       if (access.canManageStaffAssignments && editRoles.includes("STAFF")) {
         await apiRequest(`/productions/${pid}/members/${editTarget.id}/staff-assignments`, {
@@ -309,11 +313,13 @@
           body: JSON.stringify({ assignments })
         });
       }
-      toast.success("저장했어요");
+      toast.success("저장했어요.");
       editTarget = null;
       await loadMembers();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "저장하지 못했어요");
+      toast.error(error instanceof Error ? error.message : "저장하지 못했어요. 잠시 뒤 다시 시도해 주세요.");
+      // 역할은 이미 바뀌었는데 직무 저장만 실패한 경우에도 목록은 최신으로 맞춘다.
+      if (rolesSaved) await loadMembers().catch(() => undefined);
     } finally {
       saving = false;
     }
@@ -336,11 +342,11 @@
     saving = true;
     try {
       await apiRequest(`/productions/${pid}/members/${target.id}`, { method: "DELETE" });
-      toast.success("멤버를 내보냈어요");
+      toast.success("멤버를 내보냈어요.");
       editTarget = null;
       await loadMembers();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "내보내지 못했어요");
+      toast.error(error instanceof Error ? error.message : "멤버를 내보내지 못했어요. 잠시 뒤 다시 시도해 주세요.");
     } finally {
       saving = false;
     }
@@ -386,7 +392,7 @@
         if (error instanceof ApiError && error.status === 403) {
           forbidden = true;
         } else {
-          loadError = error instanceof Error ? error.message : "멤버를 불러오지 못했어요";
+          loadError = error instanceof Error ? error.message : "멤버를 불러오지 못했어요.";
         }
       } finally {
         if (id === pid) loading = false;
@@ -397,27 +403,22 @@
 </script>
 
 <svelte:head>
-  <title>멤버 관리 — 아트브릿지</title>
+  <title>멤버 — 아트브릿지</title>
 </svelte:head>
 
 <ConfirmDialog bind:this={confirmation} />
 
 <div class="mx-auto w-full max-w-5xl">
-  <PageHeader title="멤버 관리" description={access.canManageMembers ? "배우·스태프를 추가하고 공연에서 맡을 역할을 정해요." : access.canManageStaffAssignments ? "공연 멤버와 역할을 확인해요. 스태프를 누르면 담당 직무를 정할 수 있어요." : "공연 멤버와 배정된 역할을 확인해요."}>
+  <PageHeader title="멤버" description={access.canManageMembers ? undefined : access.canManageStaffAssignments ? "스태프를 누르면 담당 직무를 정할 수 있어요." : undefined}>
     {#snippet actions()}
       {#if access.canManageMembers && !loading && !loadError}<Button href="#add-production-members" size="touch"><PlusIcon />멤버 추가</Button>{/if}
-      {#if access.canEditCasting}<Button href={`/app/p/${pid}/manage/casting`} variant="outline" size="touch">배역 배정</Button>{/if}
-      <Button href={`/app/p/${pid}/schedule`} variant="outline" size="touch">공연 일정</Button>
     {/snippet}
   </PageHeader>
 
   {#if loading}
-    <Skeleton class="mt-2 h-[460px] w-full rounded-2xl" />
+    <LoadingBlock class="mt-2" lines={6} />
   {:else if forbidden}
-    <section class="bg-card mt-2 rounded-2xl border p-8 text-center" role="alert">
-      <h2 class="font-semibold">이 화면을 관리할 권한이 없어요</h2>
-      <p class="text-muted-foreground mt-2 text-sm">멤버 관리는 제작진만 할 수 있어요.</p>
-    </section>
+    <ForbiddenPanel class="mt-2" />
   {:else if loadError}
     <ErrorPanel class="mt-2" title="멤버를 불러오지 못했어요" message={loadError} onRetry={() => (retryKey += 1)} />
   {:else}
@@ -526,13 +527,13 @@
                     class="flex size-4 shrink-0 items-center justify-center rounded border
                       {picked ? 'border-primary bg-primary text-primary-foreground' : 'border-border'}"
                   >
-                    {#if picked}<span class="text-[10px] leading-none">✓</span>{/if}
+                    {#if picked}<span class="text-2xs leading-none">✓</span>{/if}
                   </span>
                   <span class="min-w-0 flex-1">
                     <span class="block truncate text-sm font-medium">{candidate.name}</span>
                     <span class="text-muted-foreground block truncate text-xs">{candidate.email}</span>
                   </span>
-                  <Badge variant="outline" class="shrink-0 text-[11px]">
+                  <Badge variant="outline" class="shrink-0 text-2xs">
                     {PROFILE_TYPE_LABELS[candidate.profileType] ?? candidate.profileType}
                   </Badge>
                 </button>
@@ -569,7 +570,7 @@
                   <span class="min-w-0 flex-1"><span class="block truncate font-medium">{invite.email}</span>
                     <span class="text-muted-foreground text-xs">{PRODUCTION_ROLE_LABELS[invite.role] ?? invite.role} · {new Date(invite.expiresAt).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}까지</span></span>
                   <Button size="touch" variant="outline" onclick={() => copyLink(invite.inviteUrl)}>링크 복사</Button>
-                  <Button size="touch" variant="ghost" class="text-destructive" onclick={() => revokeInvite(invite)}>취소</Button>
+                  <Button size="touch" variant="ghost" class="text-destructive" aria-label={`${invite.email} 초대 취소`} onclick={() => revokeInvite(invite)}>초대 취소</Button>
                 </div>
               {/each}
             </div>
@@ -673,7 +674,7 @@
         <div class="flex gap-2">
           <Button type="button" size="touch" variant="ghost" onclick={() => (editTarget = null)}>취소</Button>
           <Button type="button" size="touch" onclick={saveEdit} disabled={saving || editRoles.length === 0}>
-            {saving ? "저장 중..." : "저장"}
+            {saving ? "저장 중…" : "저장"}
           </Button>
         </div>
       </Dialog.Footer>

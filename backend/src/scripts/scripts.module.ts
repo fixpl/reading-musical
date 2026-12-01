@@ -30,6 +30,7 @@ import { SectionSyncService } from "./section-sync.service";
     RehearsalService,
     SectionSyncService,
     RolesGuard
-  ]
+  ],
+  exports: [CompositionService]
 })
 export class ScriptsModule {}

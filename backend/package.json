@@ -13,6 +13,7 @@
     "mail:worker:prod": "node dist/src/mail/mail.worker.js",
     "support:purge": "npm run build && node dist/src/site/support-retention.worker.js",
     "support:purge:prod": "node dist/src/site/support-retention.worker.js",
+    "inquiry:purge:prod": "node dist/src/inquiries/inquiry-retention.worker.js",
     "registration:purge": "npm run build && node dist/src/auth/registration-email-retention.worker.js",
     "registration:purge:prod": "node dist/src/auth/registration-email-retention.worker.js",
     "attendance:reminders": "npm run build && node dist/src/schedule/attendance-reminder.worker.js",
@@ -26,7 +27,9 @@
     "prisma:status": "prisma migrate status",
     "prisma:migrate": "prisma migrate dev",
     "prisma:seed": "tsx prisma/seed.ts",
-    "test": "jest --passWithNoTests"
+    "test": "jest --passWithNoTests",
+    "assistant:worker": "npm run build && node dist/src/admin/assistant-conversations.worker.js",
+    "assistant:worker:prod": "node dist/src/admin/assistant-conversations.worker.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1147.0",
@@ -47,7 +50,7 @@
     "class-validator": "^0.14.2",
     "helmet": "^8.3.0",
     "mammoth": "^1.12.0",
-    "nodemailer": "^9.0.1",
+    "nodemailer": "^10.6.2",
     "openai": "^6.46.0",
     "pdf-parse": "^2.4.5",
     "pg": "^8.22.0",
@@ -71,6 +74,11 @@
     "ts-node": "^10.9.2",
     "tsx": "^4.20.0",
     "typescript": "^5.8.0"
+  },
+  "overrides": {
+    "@prisma/config": {
+      "effect": "3.22.1"
+    }
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

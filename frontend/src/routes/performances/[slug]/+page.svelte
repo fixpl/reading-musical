@@ -1,7 +1,6 @@
 <script lang="ts">
   import { ArrowLeft, CalendarDays, MapPin, ExternalLink, Play } from "@lucide/svelte";
   import { Button } from "$lib/components/ui/button";
-  import PublicHeader from "$lib/components/showcase/PublicHeader.svelte";
   import ShowcaseImage from "$lib/components/showcase/ShowcaseImage.svelte";
   import { performancePeriod, performanceStatus, safeHttpsLink } from "$lib/api/showcase";
   import type { PageData } from "./$types";
@@ -20,8 +19,7 @@
   <meta property="og:description" content={performance.synopsis || "공연 소개와 관람 안내를 확인해 보세요."} />
 </svelte:head>
 
-<PublicHeader {siteName} />
-<main id="main-content" tabindex="-1" class="mx-auto max-w-6xl px-5 pb-14 pt-6 sm:px-8 sm:pb-20">
+<main id="main-content" tabindex="-1" class="mx-auto max-w-6xl scroll-mt-28 px-5 pb-14 pt-6 sm:px-8 sm:pb-20">
   <a href="/performances" data-sveltekit-preload-data="off" class="text-muted-foreground hover:text-foreground mb-6 inline-flex min-h-11 items-center gap-2 text-sm"><ArrowLeft class="size-4" aria-hidden="true" />공연 소식</a>
   <section class="grid items-start gap-7 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-10 lg:gap-16" aria-labelledby="performance-title">
     <ShowcaseImage src={performance.posterUrl} alt={`${performance.title} 포스터`} class="mx-auto aspect-[2/3] w-full max-w-sm rounded-xl border sm:max-w-none" fallback="포스터 준비 중" eager />
@@ -31,7 +29,7 @@
       {#if performance.synopsis}<p class="text-muted-foreground mt-5 whitespace-pre-wrap text-base leading-8 break-words">{performance.synopsis}</p>{/if}
       <dl class="mt-7 grid gap-4 border-y py-5 text-sm">
         <div class="flex gap-3"><dt class="text-muted-foreground flex shrink-0 items-center gap-2"><CalendarDays class="size-4" aria-hidden="true" />공연 날짜</dt><dd>{performancePeriod(performance.startDate, performance.endDate)}</dd></div>
-        <div class="flex gap-3"><dt class="text-muted-foreground flex shrink-0 items-center gap-2"><MapPin class="size-4" aria-hidden="true" />공연 장소</dt><dd class="break-words">{performance.venue || "장소 미정"}</dd></div>
+        <div class="flex items-start gap-3"><dt class="text-muted-foreground flex shrink-0 items-center gap-2"><MapPin class="size-4" aria-hidden="true" />공연 장소</dt><dd class="min-w-0 [overflow-wrap:anywhere]">{performance.venue || "장소 미정"}</dd></div>
       </dl>
       {#if ticketUrl || officialUrl}<div class="mt-6 flex flex-wrap gap-3">{#if ticketUrl}<Button href={ticketUrl} target="_blank" rel="noopener noreferrer" class="min-h-12">예매·관람 안내<ExternalLink class="ms-1 size-4" aria-hidden="true" /><span class="sr-only"> (새 창)</span></Button>{/if}{#if officialUrl}<Button href={officialUrl} target="_blank" rel="noopener noreferrer" variant="outline" class="min-h-12">공식 홈페이지<ExternalLink class="ms-1 size-4" aria-hidden="true" /><span class="sr-only"> (새 창)</span></Button>{/if}</div><p class="text-muted-foreground mt-3 text-xs leading-6">외부 페이지가 새 창에서 열려요. 관람 시간과 예매 조건은 해당 페이지에서 확인해 주세요.</p>{/if}
     </div>

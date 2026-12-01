@@ -1,3 +1,4 @@
+import { safeLoginReturn } from "../domain/login-return";
 import { anonymousJsonPost, ApiError, apiRequest, saveTokens, type AuthTokens } from "./client";
 import { fetchCurrentUser, homePathFor } from "./auth";
 import { assertCurrentSession, captureSession, isCurrentSession, sessionRequestSignal, subscribeSession, type ClientSession } from "./session";
@@ -180,18 +181,22 @@ export async function registerVerifiedAccount(input: RegistrationInput, session:
 }
 
 /** 로그인 commit으로 가입 화면이 재마운트돼도 후속 작업은 새 owner 안에서 완료한다. */
-export async function finishVerifiedRegistration(session: ClientSession, inviteToken: string) {
+export async function finishVerifiedRegistration(session: ClientSession, inviteToken: string, returnTo: string | null = null) {
   assertCurrentSession(session);
   if (inviteToken) {
     try {
-      await apiRequest(`/invitations/${encodeURIComponent(inviteToken)}/accept`, { method: "POST", session });
+      const accepted = await apiRequest<{ next?: string }>(`/invitations/${encodeURIComponent(inviteToken)}/accept`, { method: "POST", session });
+      assertCurrentSession(session);
+      const destination = safeLoginReturn(accepted.next);
+      if (destination) return destination;
     } catch {
       assertCurrentSession(session);
       return `/invite/${encodeURIComponent(inviteToken)}`;
     }
   }
   assertCurrentSession(session);
-  const me = await fetchCurrentUser({ fresh: true });
+  // 계정 확인이 일시적으로 실패해도 로그인은 끝났으니 기본 화면으로 보낸다.
+  const me = await fetchCurrentUser({ fresh: true }).catch(() => null);
   assertCurrentSession(session);
-  return homePathFor(me?.platformRole);
+  return safeLoginReturn(returnTo) ?? homePathFor(me?.platformRole);
 }

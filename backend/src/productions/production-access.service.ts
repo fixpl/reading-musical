@@ -63,17 +63,31 @@ export class ProductionAccessService {
   }
 
   /** 멤버 지정·수정·삭제 권한: 운영자(SUPER_ADMIN 전역 / ORG_ADMIN 소속 조직) 또는 그 공연의 기획자. */
-  async assertCanManageMembers(productionId: string, user: RequestUser): Promise<void> {
-    if (await isProductionAdmin(this.prisma, user, productionId)) {
+  async assertCanManageMembers(
+    productionId: string,
+    user: RequestUser,
+    db: Prisma.TransactionClient = this.prisma
+  ): Promise<void> {
+    if (await isProductionAdmin(db, user, productionId)) {
       return;
     }
-    const membership = await this.prisma.membership.findFirst({
+    const membership = await db.membership.findFirst({
       where: { productionId, userId: user.id, roles: { some: { role: ProductionRole.PRODUCER } } },
       select: { id: true }
     });
     if (!membership) {
       throw new ForbiddenException("멤버를 관리할 권한이 없어요");
     }
+  }
+
+  /** 서로 다른 멤버를 바꾸더라도 마지막 기획자 확인과 역할 변경은 같은 공연 행을 잠근 뒤 실행한다. */
+  async lockProductionForMemberChanges(tx: Prisma.TransactionClient, productionId: string, user: RequestUser): Promise<void> {
+    const rows = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM productions WHERE id = ${productionId} AND deleted_at IS NULL FOR NO KEY UPDATE`;
+    if (!rows.length) {
+      throw new NotFoundException("찾을 수 없어요");
+    }
+    await this.assertCanManageMembers(productionId, user, tx);
   }
 
   async assertProducerRemains(

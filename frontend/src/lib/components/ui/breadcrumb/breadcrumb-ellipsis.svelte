@@ -19,5 +19,5 @@
 	{...restProps}
 >
 	<MoreHorizontalIcon  />
-	<span class="sr-only">More</span>
+	<span class="sr-only">더보기</span>
 </span>

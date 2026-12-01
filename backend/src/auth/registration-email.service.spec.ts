@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, HttpException, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { JwtService } from "@nestjs/jwt";
-import { PlatformRole, Prisma, ProfileType } from "@prisma/client";
+import { PlatformRole, Prisma, ProfileType, type LegalDocument } from "@prisma/client";
 import { plainToInstance } from "class-transformer";
 import { validateSync } from "class-validator";
 import { createHash, createHmac } from "node:crypto";
@@ -19,6 +19,10 @@ const EMAIL = "Actor@example.invalid";
 const CODE = "083215";
 const ID = "b51d9890-8b80-4caa-9668-71ba018c2ec3";
 const TOKEN = "a".repeat(64);
+const requiredPolicies: Pick<LegalDocument, "id" | "kind" | "publishedAt" | "effectiveAt">[] =
+  ["TERMS", "PRIVACY_POLICY", "SIGNUP_PRIVACY"].map((kind) => ({
+    id: kind, kind, publishedAt: new Date(0), effectiveAt: new Date(0)
+  }));
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 type Challenge = {
   id: string; email: string; codeHash: string; expiresAt: Date; attempts: number; verifiedAt: Date | null;
@@ -77,10 +81,11 @@ function fixture() {
   });
   const jwt = { signAsync: jest.fn(async (payload: any) => payload.purpose === "refresh" ? "refresh-token" : "access-token") };
   const site = {
+    currentDocuments: jest.fn(async () => requiredPolicies),
     registrationConsents: jest.fn(async () => ({ marketingPrivacy: false, marketingEmail: false, events: [{ kind: "TERMS", accepted: true }] })),
     queueConsentReceipt: jest.fn()
   };
-  const service = new RegistrationEmailService(db as unknown as PrismaService, config as unknown as ConfigService);
+  const service = new RegistrationEmailService(db as unknown as PrismaService, config as unknown as ConfigService, site as unknown as SiteService);
   const auth = new AuthService(db as unknown as PrismaService, jwt as unknown as JwtService, config as unknown as ConfigService,
     {} as MailService, site as unknown as SiteService, service);
   const proof = (overrides: Partial<Challenge> = {}) => {
@@ -105,6 +110,23 @@ describe("가입 전 이메일 인증 발급", () => {
     const f = fixture(); delete f.configValues.JWT_ACCESS_SECRET; f.proof();
     await expect(f.service.request({ email: EMAIL })).rejects.toThrow(ServiceUnavailableException);
     expect(f.db.$transaction).not.toHaveBeenCalled(); expect(f.state.challenges[0].consumedAt).toBeNull();
+  });
+
+  test.each([
+    { label: "누락", policies: requiredPolicies.slice(0, 2) },
+    { label: "초안", policies: requiredPolicies.map((doc) => doc.kind === "SIGNUP_PRIVACY" ? { ...doc, publishedAt: null } : doc) },
+    { label: "시행 전", policies: requiredPolicies.map((doc) => doc.kind === "SIGNUP_PRIVACY" ? { ...doc, effectiveAt: new Date("2999-01-01") } : doc) }
+  ])("가입 필수 문서가 $label 상태이면 인증을 발급하거나 기존 proof를 변경하지 않는다", async ({ policies }) => {
+    const f = fixture(); f.proof();
+    f.site.currentDocuments.mockResolvedValueOnce(policies);
+    await expect(f.service.request({ email: EMAIL })).rejects.toMatchObject({
+      status: 503, response: expect.objectContaining({ code: "POLICY_NOT_READY" })
+    });
+    expect(f.site.currentDocuments).toHaveBeenCalledWith(f.db);
+    expect(f.db.$queryRaw).not.toHaveBeenCalled();
+    expect(f.state.challenges).toHaveLength(1);
+    expect(f.state.challenges[0]).toMatchObject({ consumedAt: null, proofHash: digest(TOKEN) });
+    expect(f.state.deliveries).toHaveLength(0);
   });
 
   test("이메일별 잠금 뒤 HMAC만 저장하고 같은 transaction에 인증 메일을 기록한다", async () => {

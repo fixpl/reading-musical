@@ -4,6 +4,7 @@ import { EmailDeliveryStatus, Prisma } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import nodemailer, { type Transporter } from "nodemailer";
 import { PrismaService } from "../prisma/prisma.service";
+import { INQUIRY_MAIL_TEMPLATES, inquiryRetentionCutoff } from "../inquiries/inquiry-retention";
 import { sendResendEmail } from "./resend-mail.transport";
 import { mailReadiness, prepareResendDispatch, retryDecision } from "./mail-dispatch-policy";
 
@@ -287,6 +288,18 @@ export class MailService {
       const owned = { id: delivery.id, status: EmailDeliveryStatus.PROCESSING, attempts: delivery.attempts + 1, lastAttemptAt: claimedAt };
       let info: { messageId?: string };
       try {
+        const inquiryId = this.metadataObject(metadata).inquiryId;
+        if (INQUIRY_MAIL_TEMPLATES.includes(delivery.templateKey) && typeof inquiryId === "string") {
+          const inquiry = await this.prisma.inquiry.findUnique({
+            where: { id: inquiryId, createdAt: { gt: inquiryRetentionCutoff() } },
+            select: { id: true }
+          });
+          if (!inquiry) {
+            await this.prisma.emailDelivery.deleteMany({ where: owned });
+            result.skipped += 1;
+            continue;
+          }
+        }
         if (await this.codeDeliveryUnavailable(delivery, metadata)) {
           await this.prisma.emailDelivery.updateMany({ where: owned, data: { status: "SKIPPED", skippedReason: "CODE_EXPIRED_OR_USED", bodyText: "인증번호 유효기간 종료", nextAttemptAt: null } });
           result.skipped += 1; continue;

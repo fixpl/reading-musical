@@ -2,6 +2,7 @@ import type { SourceLine } from "./ai-contract";
 import { detectHeadings, performersOf } from "./script-structure";
 import { type DirectorCue } from "./cue-sheet-document";
 import { type AgentRun, runResponses } from "./harness/responses-harness";
+import type { LlmSettings } from "./ai-contract";
 import { ServiceUnavailableException } from "@nestjs/common";
 
 export type CueScene = { id: string; actIndex: number; sceneIndex: number; title: string; act: string; line: number | null; speakers: string[] };
@@ -72,7 +73,7 @@ function knownMatch(row: DirectorCue, scenes: CueScene[]): CueMatch {
   return { ...base, reason: "연결할 장면을 확인해 주세요." };
 }
 
-export async function compareCueSheet(draft: MatchDraft, source: SourceLine[], rows: DirectorCue[], signal?: AbortSignal) {
+export async function compareCueSheet(draft: MatchDraft, source: SourceLine[], rows: DirectorCue[], signal?: AbortSignal, settings?: LlmSettings) {
   const scenes = bySource(draft, source);
   const matches = rows.map(row => knownMatch(row, scenes));
   const unresolved = matches.filter(row => row.sceneId === null && !row.scriptEvidence).slice(0, 24);
@@ -82,7 +83,7 @@ export async function compareCueSheet(draft: MatchDraft, source: SourceLine[], r
     const offered = new Map<string, Set<string>>();
     try {
       const result = await runResponses({
-        skill: "cue-sheet-match",
+        skill: "cue-sheet-match", settings,
         firstTool: "find_scene_candidates",
         input: { cues: unresolved.map(({ id, number, section, actions }) => ({
           id, number, section, hints: actions.map(({ track, content }) => ({ track, content: content.slice(0, 120) }))

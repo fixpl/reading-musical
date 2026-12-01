@@ -6,6 +6,7 @@
   import { assertCurrentSession, captureSession, isCurrentSession } from "$lib/api/session";
   import * as Dialog from "$lib/components/ui/dialog";
   import { Button } from "$lib/components/ui/button";
+  import { ConfirmDialog, type ConfirmAsk } from "$lib/components/ui/confirm-dialog";
   import { assetName, formatTime, SLOT_LABELS, type CompositionMedia, type CompositionSection } from "$lib/domain/composition";
 
   // 장면에 연결된 영상·음악·악보를 보고(미리보기), 다른 파일로 바꾸고, 연결을 끊는 창.
@@ -18,6 +19,7 @@
   let failed = $state(false);
   let working = $state(false);
   let disposed = false;
+  let confirmation: { ask: ConfirmAsk };
   const viewSession = captureSession();
   onDestroy(() => { disposed = true; });
   const inherited = $derived(owner.id !== section.id);
@@ -59,7 +61,14 @@
     } finally { if (!disposed && id === pid && isCurrentSession(session)) working = false; }
   }
   async function unlink() {
-    if (!window.confirm(`“${media.label}” 연결을 해제할까요? 원본 파일은 남아 있고, 이 장면에서만 연결을 해제해요.`)) return;
+    const answer = await confirmation.ask({
+      title: "자료 연결을 해제할까요?",
+      description: inherited
+        ? `“${media.label}”은 상위 ‘${owner.title}’의 자료라, 해제하면 하위 장면에서도 모두 빠져요. 원본 파일은 남아 있어요.`
+        : `“${media.label}” 연결을 해제해도 원본 파일은 남아 있고, 이 장면에서만 연결이 빠져요.`,
+      confirmLabel: "연결 해제", destructive: true
+    });
+    if (!answer.confirmed || disposed) return;
     working = true;
     try { await onUnlink(media.id, owner.id); onClose(); } finally { working = false; }
   }
@@ -95,14 +104,16 @@
 
     <Dialog.Footer class="flex-wrap gap-2">
       {#if canEdit}
-        <label class={["border-input hover:bg-accent inline-flex min-h-10 cursor-pointer items-center rounded-md border px-4 text-sm font-medium", working && "pointer-events-none opacity-50"]}>
+        <label class={["border-input hover:bg-accent focus-within:ring-ring inline-flex min-h-11 cursor-pointer items-center rounded-md border px-4 text-sm font-medium focus-within:ring-2", working && "pointer-events-none opacity-50"]}>
           {working ? "바꾸는 중…" : "다른 파일로 바꾸기"}
           <input type="file" class="sr-only" {accept} onchange={replace} disabled={working} />
         </label>
-        <Button variant="outline" class="min-h-10" disabled={working} onclick={() => { onSettings(owner.id); onClose(); }}>길이·음량 설정</Button>
-        <Button variant="ghost" class="text-destructive min-h-10" disabled={working} onclick={unlink}>연결 해제</Button>
+        <Button variant="outline" class="min-h-11" disabled={working} onclick={() => { onSettings(owner.id); onClose(); }}>길이·음량 설정</Button>
+        <Button variant="ghost" class="text-destructive min-h-11" disabled={working} onclick={unlink}>연결 해제</Button>
       {/if}
-      <Button variant="secondary" class="min-h-10" disabled={working} onclick={onClose}>닫기</Button>
+      <Button variant="secondary" class="min-h-11" disabled={working} onclick={onClose}>닫기</Button>
     </Dialog.Footer>
   </Dialog.Content>
 </Dialog.Root>
+
+<ConfirmDialog bind:this={confirmation} />

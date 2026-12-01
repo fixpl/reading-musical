@@ -27,7 +27,7 @@ export function recruitmentDateTime(value: string | null) {
 }
 export function recruitmentApplicationGuidance(status: RecruitmentApplicationStatus, membershipId?: string | null) {
   switch (status) {
-    case "SUBMITTED": return "지원서를 보냈어요. 공연팀이 확인한 뒤 결과를 알려드려요.";
+    case "SUBMITTED": return "지원서를 보냈어요. 공연팀이 확인한 뒤 결과를 알려 드려요.";
     case "REVIEWING": return "공연팀이 지원서를 확인하고 있어요. 아직 참여가 확정되지 않았어요.";
     case "ON_HOLD": return "공연팀이 추가로 검토하고 있어요. 아직 참여가 확정되지 않았어요.";
     case "APPROVED": return membershipId === null ? "참여 승인 내역은 남아 있어요. 현재 참여 상태는 공연팀에 확인해 주세요." : "공연팀에 연결됐어요. 배역이나 담당 직무는 공연팀에서 따로 안내해요.";

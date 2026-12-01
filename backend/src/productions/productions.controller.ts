@@ -15,6 +15,7 @@ import {
   PositionRequirementDto,
   PutStaffAssignmentsDto,
   ReplacePositionRequirementsDto,
+  RestoreProductionDto,
   SearchProductionQueryDto,
   SetBackgroundVideoDto,
   UpdateMemberDto,
@@ -164,8 +165,8 @@ export class ProductionsController {
   @AllowDeletedProduction()
   @PlatformRoles("SUPER_ADMIN", "ORG_ADMIN")
   @ProductionRoles("PRODUCER")
-  restore(@Param("id") id: string, @CurrentUser() user: RequestUser) {
-    return this.productionsService.restore(id, user);
+  restore(@Param("id") id: string, @CurrentUser() user: RequestUser, @Body() dto?: RestoreProductionDto) {
+    return this.productionsService.restore(id, user, dto);
   }
 
   @Post(":id/duplicate")

@@ -1,16 +1,18 @@
-import { BadRequestException, ExecutionContext, HttpException, UnauthorizedException } from "@nestjs/common";
+import { BadRequestException, ExecutionContext, ForbiddenException, HttpException, UnauthorizedException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { JwtService } from "@nestjs/jwt";
 import { PlatformRole, ProfileType } from "@prisma/client";
 import { plainToInstance } from "class-transformer";
 import { validate } from "class-validator";
 import * as bcrypt from "bcryptjs";
+import type { Request, Response } from "express";
 import { createHash } from "node:crypto";
 import { JwtAuthGuard } from "../common/guards/jwt-auth.guard";
 import type { RequestUser } from "../common/types/request-user";
 import { ProductionAccessService } from "../productions/production-access.service";
 import { ProductionMembersService } from "../productions/production-members.service";
 import { ProductionNotificationsService } from "../productions/production-notifications.service";
+import { AuthController } from "./auth.controller";
 import { AuthService } from "./auth.service";
 import { ChangePasswordDto, RegisterDto, ResetPasswordDto } from "./dto";
 import { RegistrationEmailService } from "./registration-email.service";
@@ -183,10 +185,13 @@ function build(overrides: Partial<UserRow> = {}) {
     fromEmail: jest.fn().mockReturnValue("noreply@example.test")
   };
   const site = {
+    currentDocuments: jest.fn().mockResolvedValue(["TERMS", "PRIVACY_POLICY", "SIGNUP_PRIVACY"].map((kind) => ({
+      id: kind, kind, publishedAt: new Date(0), effectiveAt: new Date(0)
+    }))),
     registrationConsents: jest.fn().mockResolvedValue({ marketingPrivacy: false, marketingEmail: false, events: [] }),
     queueConsentReceipt: jest.fn()
   };
-  const registrationEmail = new RegistrationEmailService(prisma as never, config);
+  const registrationEmail = new RegistrationEmailService(prisma as never, config, site as never);
   const service = new AuthService(prisma as never, jwt, config, mail as never, site as never, registrationEmail);
   const guard = new JwtAuthGuard(jwt, config, prisma as never);
   return { service, guard, prisma, users, user, sessions, challenges, registrationEmail, jwt, config, mail, site };
@@ -313,6 +318,38 @@ describe("기존 회원 인증 호환성", () => {
     await expect(fixture.service.resetPassword({ token: tokens.accessToken, newPassword: NEW_PASSWORD })).rejects.toThrow(BadRequestException);
     await expect(fixture.service.resetPassword({ token: tokens.refreshToken, newPassword: NEW_PASSWORD })).rejects.toThrow(BadRequestException);
     expect([...fixture.sessions.values()][0].revokedAt).toBeNull();
+  });
+});
+
+describe("브라우저 갱신 쿠키", () => {
+  it("API 호스트가 받은 쿠키만으로 CSRF를 발급하며 신규 Path와 구 Path의 로그아웃을 지원한다", async () => {
+    const fixture = build();
+    const controller = new AuthController(fixture.service, fixture.registrationEmail);
+    const response = { cookie: jest.fn(), clearCookie: jest.fn() };
+    const { tokens } = await fixture.service.login({ email: EMAIL, password: PASSWORD });
+    fixture.service.attachRefreshCookie(response as unknown as Response, tokens.refreshToken);
+    const csrfToken = response.cookie.mock.calls.find(([name]) => name === "reading_musical_csrf")?.[1] as string;
+    expect(csrfToken).toEqual(expect.any(String));
+    expect(response.cookie).toHaveBeenCalledWith("reading_musical_refresh", tokens.refreshToken,
+      expect.objectContaining({ path: "/api/v1/auth", httpOnly: true }));
+    expect(response.clearCookie).toHaveBeenCalledWith("reading_musical_refresh", expect.objectContaining({ path: "/api/v1/auth/refresh" }));
+    expect(response.clearCookie).toHaveBeenCalledWith("reading_musical_csrf", expect.objectContaining({ path: "/api/v1/auth/refresh" }));
+
+    const cookie = `reading_musical_refresh=${tokens.refreshToken}; reading_musical_csrf=${csrfToken}`;
+    const request = (headers: Request["headers"]) => ({ headers }) as Request;
+    expect(() => controller.refreshCsrf(request({ cookie }))).toThrow(ForbiddenException);
+    expect(() => controller.refreshCsrf(request({ "x-reading-musical-csrf-request": "1" }))).toThrow(UnauthorizedException);
+    expect(() => controller.refreshCsrf(request({ cookie: `reading_musical_refresh=${tokens.refreshToken}`, "x-reading-musical-csrf-request": "1" })))
+      .toThrow(ForbiddenException);
+    expect(controller.refreshCsrf(request({ cookie, "x-reading-musical-csrf-request": "1" }))).toEqual({ csrfToken });
+
+    response.clearCookie.mockClear();
+    await controller.logout({ id: fixture.user.id } as RequestUser, request({ cookie }), response as unknown as Response);
+    expect([...fixture.sessions.values()][0]).toMatchObject({ revokedReason: "LOGOUT" });
+    for (const path of ["/api/v1/auth", "/api/v1/auth/refresh"]) {
+      expect(response.clearCookie).toHaveBeenCalledWith("reading_musical_refresh", expect.objectContaining({ path }));
+      expect(response.clearCookie).toHaveBeenCalledWith("reading_musical_csrf", expect.objectContaining({ path }));
+    }
   });
 });
 

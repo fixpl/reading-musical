@@ -5,6 +5,7 @@
   import * as Dialog from "$lib/components/ui/dialog";
   import { Button } from "$lib/components/ui/button";
   import { Input } from "$lib/components/ui/input";
+  import { NativeSelect } from "$lib/components/ui/native-select";
   import { apiRequest } from "$lib/api/client";
 
   type Track = {
@@ -129,7 +130,7 @@
 
   async function requestResetCues() {
     const productionId = pid;
-    const answer = await askConfirmation({ title: "큐 전체 지우기", description: `이 공연의 큐 ${cueCount}개를 모두 지울까요? 트랙과 담당자는 유지되며, 지운 직후 안내에서 되돌릴 수 있어요.`, confirmLabel: "큐 전체 지우기", destructive: true });
+    const answer = await askConfirmation({ title: "큐 전체 삭제", description: `이 공연의 큐 ${cueCount}개를 모두 삭제할까요? 트랙과 담당자는 유지되며, 삭제한 직후 안내에서 되돌릴 수 있어요.`, confirmLabel: "큐 전체 삭제", destructive: true });
     if (answer.confirmed && productionId === pid && !disposed && open) await resetCues();
   }
 
@@ -141,11 +142,11 @@
       });
       await onReloaded();
       // 소프트 삭제라 데이터는 남아 있다 — 바로 되돌리기 제공.
-      toast.success(`큐 ${result.removedCues}개를 비웠어요. 데이터는 보관돼요.`, {
+      toast.success(`큐 ${result.removedCues}개를 삭제했어요. 바로 되돌릴 수 있어요.`, {
         action: { label: "되돌리기", onClick: () => void restoreCues() }
       });
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "큐시트를 초기화하지 못했어요");
+      toast.error(error instanceof Error ? error.message : "큐를 삭제하지 못했어요. 다시 시도해 주세요.");
     } finally {
       resetting = false;
     }
@@ -193,11 +194,11 @@
         { method: "POST" }
       );
       await onReloaded();
-      toast.success(`배우 큐 ${result.tagged}개를 인물별로 정리했어요`, {
+      toast.success(`배우 큐 ${result.tagged}개를 배역별로 나눴어요.`, {
         description: result.total > result.tagged ? `${result.total - result.tagged}개는 인물이 특정되지 않아 미지정으로 남았어요.` : undefined
       });
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "자동 태깅에 실패했어요");
+      toast.error(error instanceof Error ? error.message : "배역별로 나누지 못했어요. 다시 시도해 주세요.");
     } finally {
       autotagging = false;
     }
@@ -209,7 +210,7 @@
     <Dialog.Header>
       <Dialog.Title>트랙 관리</Dialog.Title>
       <Dialog.Description>
-        트랙은 부서나 사람 단위예요. 담당자를 지정하면 그 사람이 직접 큐를 작성해요.
+        트랙은 부서나 사람 단위예요. 담당자를 지정하면 그 사람 이름의 전용 트랙(타임라인 레인)이 생기고, 본인이 직접 큐를 작성해요.
       </Dialog.Description>
     </Dialog.Header>
 
@@ -218,8 +219,9 @@
         <div class="border-border/60 flex items-center gap-3 rounded-xl border px-3 py-2.5">
           <span class="size-2.5 shrink-0 rounded-full" style={`background: ${palette[index % palette.length]};`}></span>
           <span class="min-w-0 flex-1 truncate text-sm font-medium">{track.name}</span>
-          <select
-            class="border-input bg-background h-8 max-w-36 rounded-md border px-2 text-xs"
+          <NativeSelect
+            class="max-w-36"
+            aria-label={`${track.name} 담당자`}
             value={track.ownerMembership?.id ?? ""}
             onchange={(event) => setTrackOwner(track, event.currentTarget.value)}
           >
@@ -227,7 +229,7 @@
             {#each people as person (person.id)}
               <option value={person.id}>{person.user.name}</option>
             {/each}
-          </select>
+          </NativeSelect>
           <Button
             variant="ghost"
             size="sm"
@@ -243,8 +245,9 @@
     <form class="border-border/60 grid gap-3 rounded-xl border border-dashed p-3" onsubmit={addTrack}>
       <div class="grid grid-cols-2 gap-2">
         <Input bind:value={newTrackName} maxlength={40} placeholder="새 트랙 이름" />
-        <select
-          class="border-input bg-background h-9 rounded-md border px-2 text-sm"
+        <NativeSelect
+         
+          aria-label="새 트랙 담당자"
           bind:value={newTrackOwner}
           onchange={(event) => {
             const person = people.find((item) => item.id === event.currentTarget.value);
@@ -255,11 +258,8 @@
           {#each people as person (person.id)}
             <option value={person.id}>{person.user.name}</option>
           {/each}
-        </select>
+        </NativeSelect>
       </div>
-      <p class="text-muted-foreground/70 text-xs">
-        담당자를 고르면 그 사람 이름의 전용 트랙(타임라인 레인)이 생기고, 본인이 직접 큐를 써요.
-      </p>
       <div class="flex items-center justify-between gap-2">
         <Button
           type="button"
@@ -278,36 +278,36 @@
       <div class="border-border/60 grid gap-2 rounded-xl border border-dashed p-3">
         <div>
           <p class="text-sm font-semibold">배우 큐 정리</p>
-          <p class="text-muted-foreground text-xs">대본 지문(무대 동작)으로 배우 큐를 만들고, 배우 큐를 내용 속 배역 이름으로 자동 태깅해 인물별 줄(▸)로 갈라 봐요.</p>
+          <p class="text-muted-foreground text-xs">대본 지문(무대 동작)으로 배우 큐를 만들고, 배우 큐를 내용 속 배역 이름으로 배역별로 나눠 인물별 줄(▸)로 보여 줘요.</p>
         </div>
         <div class="flex flex-wrap gap-2">
           <Button
             type="button"
             variant="outline"
             size="sm"
-            class="h-8 px-2.5 text-xs"
+            class="min-h-11 px-3 text-xs"
             onclick={generateActorCues}
             disabled={generatingActor}
           >
-            {generatingActor ? "만드는 중..." : "대본 지문에서 배우 큐 만들기"}
+            {generatingActor ? "만드는 중…" : "대본 지문에서 배우 큐 만들기"}
           </Button>
           <Button
             type="button"
             variant="outline"
             size="sm"
-            class="h-8 px-2.5 text-xs"
+            class="min-h-11 px-3 text-xs"
             onclick={autotagActors}
             disabled={autotagging}
           >
-            {autotagging ? "정리 중..." : "인물 자동 태깅"}
+            {autotagging ? "나누는 중…" : "배역별로 나누기"}
           </Button>
         </div>
       </div>
 
       <div class="border-destructive/20 grid gap-2 rounded-xl border border-dashed p-3">
         <div>
-          <p class="text-sm font-semibold">큐시트 초기화</p>
-          <p class="text-muted-foreground text-xs">잘못 등록한 큐를 한 번에 비워요. 트랙·담당자는 그대로 남고, 데이터는 보관돼 바로 되돌릴 수 있어요.</p>
+          <p class="text-sm font-semibold">큐 전체 삭제</p>
+          <p class="text-muted-foreground text-xs">잘못 등록한 큐를 한 번에 삭제해요. 트랙·담당자는 그대로 남고, 삭제한 직후에는 되돌릴 수 있어요.</p>
         </div>
         <Button
           type="button"
@@ -317,7 +317,7 @@
           onclick={requestResetCues}
           disabled={resetting}
         >
-          큐 전체 지우기
+          큐 전체 삭제
         </Button>
       </div>
     {/if}

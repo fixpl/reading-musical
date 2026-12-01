@@ -1,5 +1,6 @@
 generator client {
-  provider = "prisma-client-js"
+  provider        = "prisma-client-js"
+  previewFeatures = ["partialIndexes"]
 }
 
 datasource db {
@@ -248,6 +249,9 @@ enum EmailDeliveryStatus {
 }
 
 model User {
+  assistantConversations AssistantConversation[]
+  savedAssistantTasks AssistantSavedTask[]
+  assistantWorkDrafts AssistantWorkDraft[]
   id String @id @default(uuid())
   organizationId String? @map("organization_id")
   organization Organization? @relation(fields: [organizationId], references: [id])
@@ -342,6 +346,7 @@ model Organization {
 }
 
 model Production {
+  savedAssistantTasks AssistantSavedTask[]
   id String @id @default(uuid())
   organizationId String @map("organization_id")
   organization Organization @relation(fields: [organizationId], references: [id])
@@ -392,7 +397,7 @@ model Production {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
   @@index([organizationId])
-  @@unique([organizationId, title])
+  @@unique([organizationId, title], map: "productions_active_organization_id_title_key", where: raw("(deleted_at IS NULL)"))
   @@map("productions")
 }
 
@@ -841,6 +846,8 @@ model StageSceneNote {
 }
 
 model ScheduleEvent {
+  savedAssistantTasks AssistantSavedTask[]
+  assistantWorkDrafts AssistantWorkDraft[]
   id String @id @default(uuid())
   productionId String @map("production_id")
   production Production @relation(fields: [productionId], references: [id])
@@ -1170,6 +1177,17 @@ model SystemSetting {
   @@map("system_settings")
 }
 
+model LlmConfiguration {
+  id String @id
+  baseUrl String @map("base_url")
+  model String
+  encryptedApiKey String @map("encrypted_api_key")
+  revision String
+  updatedById String @map("updated_by_id")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  @@map("llm_configuration")
+}
+
 enum InquiryStatus {
   NEW
   IN_REVIEW
@@ -1181,12 +1199,16 @@ enum InquiryStatus {
 }
 
 model Inquiry {
+  savedAssistantTasks AssistantSavedTask[]
+  assistantWorkDrafts AssistantWorkDraft[]
   id String @id @default(uuid())
   revision Int @default(1)
   source Json?
   productionSnapshot Json? @map("production_snapshot")
   messages InquiryMessage[]
   accessGrants InquiryAccess[]
+  // 구버전 접수번호는 이메일로 발송됐으므로 공개 조회의 증명으로 사용할 수 없다.
+  lookupReceiptPrivate Boolean @default(false) @map("lookup_receipt_private")
   // 기존 문의에는 동의를 소급 생성하지 않는다.
   privacyDocumentId String? @map("privacy_document_id")
   privacyDocument LegalDocument? @relation(fields: [privacyDocumentId], references: [id])
@@ -1553,4 +1575,123 @@ model PersonalRehearsal {
   @@unique([userId, productionId, source])
   @@index([productionId])
   @@map("personal_rehearsals")
+}
+
+// 공개 당시 글을 별도로 보관해 편집 중인 내용은 작성 화면에서만 표시한다.
+model PerformanceStory {
+  id String @id @default(uuid())
+  title String
+  draft Json
+  published Json?
+  publishedAt DateTime? @map("published_at")
+  deletedAt DateTime? @map("deleted_at")
+  revision Int @default(1)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  @@index([deletedAt, publishedAt])
+  @@map("performance_stories")
+}
+
+enum AssistantWorkKind {
+  REHEARSAL_REMINDER
+  INQUIRY_REPLY
+  @@map("assistant_work_kind")
+}
+
+model AssistantSavedTask {
+  id String
+  ownerId String @map("owner_id")
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  label String @db.VarChar(120)
+  path String @db.VarChar(300)
+  productionId String? @map("production_id")
+  production Production? @relation(fields: [productionId], references: [id], onDelete: Cascade)
+  eventId String? @map("event_id")
+  event ScheduleEvent? @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  inquiryId String? @map("inquiry_id")
+  inquiry Inquiry? @relation(fields: [inquiryId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@id([ownerId, id])
+  @@index([ownerId, createdAt, id])
+  @@map("assistant_saved_tasks")
+}
+
+model AssistantWorkDraft {
+  id String @id @default(uuid())
+  ownerId String @map("owner_id")
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  kind AssistantWorkKind
+  eventId String? @map("event_id")
+  event ScheduleEvent? @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  inquiryId String? @map("inquiry_id")
+  inquiry Inquiry? @relation(fields: [inquiryId], references: [id], onDelete: Cascade)
+  clientRequestId String @map("client_request_id")
+  requestHash String @map("request_hash")
+  targetLabel String @map("target_label")
+  recipientCount Int @map("recipient_count")
+  emailCount Int @map("email_count")
+  previewKey String @map("preview_key")
+  body String @db.Text
+  revision Int @default(1)
+  confirmedAt DateTime? @map("confirmed_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@unique([ownerId, clientRequestId])
+  @@index([ownerId, updatedAt])
+  @@index([eventId])
+  @@index([inquiryId])
+  @@map("assistant_work_drafts")
+}
+
+
+enum AssistantConversationTurnStatus {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+  @@map("assistant_conversation_turn_status")
+}
+
+model AssistantConversation {
+  id String @id @default(uuid())
+  ownerId String @map("owner_id")
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  title String @db.VarChar(120)
+  turns AssistantConversationTurn[]
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+  @@index([ownerId, updatedAt, id])
+  @@map("assistant_conversations")
+}
+
+model AssistantConversationTurn {
+  id String @id @default(uuid())
+  conversationId String @map("conversation_id")
+  conversation AssistantConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  clientRequestId String @map("client_request_id")
+  requestHash String @map("request_hash")
+  question String @db.VarChar(1000)
+  context Json
+  contextKey String @map("context_key")
+  contextLabel String @map("context_label")
+  history Json
+  previousRequest String? @map("previous_request")
+  inquiryIds String[] @default([]) @map("inquiry_ids")
+  answer Json?
+  status AssistantConversationTurnStatus @default(QUEUED)
+  error String? @db.VarChar(300)
+  attempts Int @default(0)
+  nextAttemptAt DateTime @default(now()) @map("next_attempt_at")
+  leaseToken String? @map("lease_token")
+  leaseUntil DateTime? @map("lease_until")
+  createdAt DateTime @default(now()) @map("created_at")
+  completedAt DateTime? @map("completed_at")
+  @@unique([conversationId, clientRequestId])
+  @@index([conversationId, createdAt, id])
+  @@index([status, nextAttemptAt])
+  @@index([inquiryIds], type: Gin)
+  // The migration adds a partial unique index for one queued/running turn per conversation.
+  @@map("assistant_conversation_turns")
 }

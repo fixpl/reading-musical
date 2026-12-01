@@ -1,4 +1,4 @@
-import { computeProductionReadiness as buildProductionReadiness, type ProductionReadinessInput as ProductionReadinessSnapshot } from "./production-readiness.calculator";
+import { buildProductionReadiness, type ProductionReadinessSnapshot } from "./production-readiness";
 
 const empty = (): ProductionReadinessSnapshot => ({ memberships: [], scripts: [], musicCues: [], events: [], runSheets: [], checklistPhases: [] });
 const ready = (): ProductionReadinessSnapshot => ({

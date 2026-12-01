@@ -270,34 +270,7 @@ export class CompositionService {
       throw new BadRequestException("직접 입력, 파일, 기존 대본 중 하나를 선택하세요.");
     }
     if (dto.scriptId) {
-      const script = await this.prisma.script.findFirst({
-        where: { id: dto.scriptId, productionId, deletedAt: null },
-        include: { acts: { orderBy: { order: "asc" }, include: { scenes: { orderBy: { order: "asc" }, include: {
-          blocks: { orderBy: { order: "asc" }, include: { character: { select: { name: true } } } },
-          trackCues: { where: { deletedAt: null }, select: { durationSec: true } }
-        } } } } }
-      });
-      if (!script) throw new NotFoundException("가져올 대본을 찾을 수 없습니다.");
-      const sections: ReviewedSectionDto[] = [];
-      const detect = (title: string, fallback: SectionKind): SectionKind => {
-        const unit = title.match(/^(?:제\s*)?[0-9]+\s*(장|막)/)?.[1];
-        return unit === "장" ? "CHAPTER" : unit === "막" ? "ACT" : fallback;
-      };
-      for (const act of script.acts) {
-        const key = `act-${act.id}`;
-        sections.push({ key, parentKey: null, title: act.title, kind: detect(act.title, "ACT"), scriptText: "", lyrics: "", sourceScriptId: script.id });
-        for (const scene of act.scenes) {
-          // 구간 글 형식은 대본↔구간 동기화와 같은 함수로 만든다(지문 [ ], 메모 ※, 화자 "이름:").
-          const text = blocksToText(scene.blocks.map((block) => ({ id: block.id, order: block.order, type: block.type, text: block.text, characterId: block.characterId, characterName: block.character?.name ?? null, cueLabel: block.cueLabel })));
-          sections.push({ key: `scene-${scene.id}`, parentKey: key, title: scene.title, kind: detect(scene.title, "SCENE"),
-            scriptText: text.scriptText,
-            lyrics: text.lyrics, sourceScriptId: script.id, sourceSceneId: scene.id,
-            // 대본에 시간이 없으면 줄별 추정값을 합산한다. 상위 장·막 길이는 하위 구간으로 자동 계산된다.
-            durationMs: Math.min(MAX_COMPOSITION_MS, sceneDurationMs(scene.blocks, scene.trackCues.map((cue) => cue.durationSec))) });
-        }
-      }
-      this.assertImportSize(sections);
-      return { sections, warnings: ["기존 대본의 검수용 사본입니다. 원본·일정·주석·기존 큐는 그대로 유지되며, 새 구성과 자동 동기화되지 않습니다. 음악·영상의 구간별 재생 시간은 새 구성에서 지정하세요."] };
+      return { sections: await this.scriptSections(this.prisma, productionId, dto.scriptId), warnings: ["기존 대본의 검수용 사본입니다. 원본·일정·주석·기존 큐는 그대로 유지되며, 새 구성과 자동 동기화되지 않습니다. 음악·영상의 구간별 재생 시간은 새 구성에서 지정하세요."] };
     }
     let text = dto.rawText ?? "";
     if (dto.assetId) {
@@ -321,6 +294,37 @@ export class CompositionService {
     const parsed = parseCompositionText(text);
     this.assertImportSize(parsed.sections);
     return { ...parsed, sourceAssetId: dto.assetId };
+  }
+
+  private async scriptSections(tx: Tx, productionId: string, scriptId: string) {
+    const script = await tx.script.findFirst({
+      where: { id: scriptId, productionId, deletedAt: null },
+      include: { acts: { orderBy: { order: "asc" }, include: { scenes: { orderBy: { order: "asc" }, include: {
+        blocks: { orderBy: { order: "asc" }, include: { character: { select: { name: true } } } },
+        trackCues: { where: { deletedAt: null }, select: { durationSec: true } }
+      } } } } }
+    });
+    if (!script) throw new NotFoundException("가져올 대본을 찾을 수 없습니다.");
+    const sections: ReviewedSectionDto[] = [];
+    const detect = (title: string, fallback: SectionKind): SectionKind => {
+      const unit = title.match(/^(?:제\s*)?[0-9]+\s*(장|막)/)?.[1];
+      return unit === "장" ? "CHAPTER" : unit === "막" ? "ACT" : fallback;
+    };
+    for (const act of script.acts) {
+      const key = `act-${act.id}`;
+      sections.push({ key, parentKey: null, title: act.title, kind: detect(act.title, "ACT"), scriptText: "", lyrics: "", sourceScriptId: script.id });
+      for (const scene of act.scenes) {
+        // 구간 글 형식은 대본↔구간 동기화와 같은 함수로 만든다(지문 [ ], 메모 ※, 화자 "이름:").
+        const text = blocksToText(scene.blocks.map((block) => ({ id: block.id, order: block.order, type: block.type, text: block.text, characterId: block.characterId, characterName: block.character?.name ?? null, cueLabel: block.cueLabel })));
+        sections.push({ key: `scene-${scene.id}`, parentKey: key, title: scene.title, kind: detect(scene.title, "SCENE"),
+          scriptText: text.scriptText,
+          lyrics: text.lyrics, sourceScriptId: script.id, sourceSceneId: scene.id,
+          // 대본에 시간이 없으면 줄별 추정값을 합산한다. 상위 장·막 길이는 하위 구간으로 자동 계산된다.
+          durationMs: Math.min(MAX_COMPOSITION_MS, sceneDurationMs(scene.blocks, scene.trackCues.map((cue) => cue.durationSec))) });
+      }
+    }
+    this.assertImportSize(sections);
+    return sections;
   }
 
   async applyImport(productionId: string, dto: ApplyCompositionImportDto, user: RequestUser) {
@@ -348,25 +352,69 @@ export class CompositionService {
           throw new BadRequestException("원본 장면과 대본의 연결이 일치하지 않습니다.");
         }
       }
-      const ids = new Map(dto.sections.map((section) => [section.key, randomUUID()]));
-      const roots = dto.sections.filter((s) => !s.parentKey);
-      let order = await this.nextOrder(tx, productionId, null);
-      for (const root of roots) {
-        const family = [root, ...dto.sections.filter((s) => s.parentKey === root.key)];
-        for (const [index, section] of family.entries()) {
-          const isRoot = index === 0;
-          const isScore = sourceAsset && (sourceAsset.mime === "application/pdf" || IMAGES.includes(sourceAsset.mime));
-          await tx.performanceSection.create({ data: {
-            id: ids.get(section.key)!, productionId, parentId: isRoot ? null : ids.get(root.key)!, order: isRoot ? order++ : index - 1,
-            title: section.title.trim(), kind: section.kind, scriptText: section.scriptText, lyrics: section.lyrics, durationMs: section.durationMs ?? null,
-            sourceScriptId: section.sourceScriptId ?? (section.sourceSceneId ? scenes.get(section.sourceSceneId)?.act.scriptId : null), sourceSceneId: section.sourceSceneId ?? null,
-            scoreMode: isRoot && isScore ? "OWN" : "INHERIT",
-            ...(isRoot && sourceAsset ? { media: { create: { assetId: sourceAsset.id, slot: isScore ? "SCORE" : "SOURCE", label: sourceAsset.fileName || "가져오기 원본", order: 0 } } } : {})
-          } });
-        }
-      }
-      return { ids: [...ids.values()] };
+      return this.insertImportedSections(tx, productionId, dto.sections, scenes, sourceAsset);
     });
+  }
+
+  private async insertImportedSections(tx: Tx, productionId: string, sections: ReviewedSectionDto[], scenes: ReadonlyMap<string, { act: { scriptId: string } }> = new Map(), sourceAsset: Awaited<ReturnType<CompositionService["assertAsset"]>> | null = null) {
+    const ids = new Map(sections.map((section) => [section.key, randomUUID()]));
+    const roots = sections.filter((s) => !s.parentKey);
+    let order = await this.nextOrder(tx, productionId, null);
+    for (const root of roots) {
+      const family = [root, ...sections.filter((s) => s.parentKey === root.key)];
+      for (const [index, section] of family.entries()) {
+        const isRoot = index === 0;
+        const isScore = sourceAsset && (sourceAsset.mime === "application/pdf" || IMAGES.includes(sourceAsset.mime));
+        await tx.performanceSection.create({ data: {
+          id: ids.get(section.key)!, productionId, parentId: isRoot ? null : ids.get(root.key)!, order: isRoot ? order++ : index - 1,
+          title: section.title.trim(), kind: section.kind, scriptText: section.scriptText, lyrics: section.lyrics, durationMs: section.durationMs ?? null,
+          sourceScriptId: section.sourceScriptId ?? (section.sourceSceneId ? scenes.get(section.sourceSceneId)?.act.scriptId : null), sourceSceneId: section.sourceSceneId ?? null,
+          scoreMode: isRoot && isScore ? "OWN" : "INHERIT",
+          ...(isRoot && sourceAsset ? { media: { create: { assetId: sourceAsset.id, slot: isScore ? "SCORE" : "SOURCE", label: sourceAsset.fileName || "가져오기 원본", order: 0 } } } : {})
+        } });
+      }
+    }
+    return { ids: [...ids.values()] };
+  }
+
+  async registerScript<T extends Prisma.InputJsonObject & { scriptId: string }>(
+    productionId: string, expectedRevision: number, registrationId: string, fingerprint: string, user: RequestUser, writeScript: (tx: Tx) => Promise<T>
+  ) {
+    await this.assertAccess(productionId, user, true);
+    const where = { productionId, actorId: user.id, action: "composition.script_registered", entity: "script_registration", entityId: registrationId };
+    return this.prisma.$transaction(async (tx) => {
+      const replay = async () => {
+        const row = await tx.activityLog.findFirst({ where, select: { afterJson: true } });
+        if (!row) {
+          // A reload creates a new request id; recognize the same reviewed payload without retaining the draft.
+          const equivalent = await tx.activityLog.findFirst({
+            where: { productionId, actorId: user.id, action: where.action, entity: where.entity,
+              createdAt: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) },
+              afterJson: { path: ["fingerprint"], equals: fingerprint } },
+            select: { afterJson: true }, orderBy: { createdAt: "desc" }
+          });
+          return (equivalent?.afterJson as { result: T & { revision: number; ids: string[] } } | undefined)?.result ?? null;
+        }
+        const receipt = row.afterJson as { fingerprint: string; result: T & { revision: number; ids: string[] } };
+        if (receipt.fingerprint !== fingerprint) throw new ConflictException("이 등록 요청에는 이미 다른 초안이 연결되어 있어요. 최신 공연 구성을 확인해 주세요.");
+        return receipt.result;
+      };
+      const previous = await replay();
+      if (previous) return previous;
+      const locked = await tx.production.updateMany({ where: { id: productionId, deletedAt: null, compositionRevision: expectedRevision }, data: { compositionRevision: { increment: 1 } } });
+      if (locked.count !== 1) {
+        const committed = await replay();
+        if (committed) return committed;
+        throw new ConflictException({ code: "COMPOSITION_CONFLICT", message: "다른 변경이 먼저 저장되었어요. 최신 구성을 불러온 뒤 초안을 다시 반영해 주세요." });
+      }
+      const applied = await writeScript(tx);
+      const sections = await this.scriptSections(tx, productionId, applied.scriptId);
+      const { ids } = await this.insertImportedSections(tx, productionId, sections);
+      this.layout(await this.activeSections(tx, productionId));
+      const result = { ...applied, ids, revision: expectedRevision + 1 };
+      await tx.activityLog.create({ data: { ...where, afterJson: { fingerprint, result } } });
+      return result;
+    }, { timeout: 30_000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   }
 
   private assertImportSize(sections: ReviewedSectionDto[]) {

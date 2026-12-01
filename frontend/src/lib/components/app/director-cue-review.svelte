@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { NativeSelect } from "$lib/components/ui/native-select";
   import type { CueReview } from "$lib/domain/director-cues";
   import { formatTimelineTime } from "$lib/domain/performance-timeline";
 
@@ -31,7 +32,7 @@
       <article class="grid min-w-0 grid-cols-1 gap-2 p-3 sm:p-4" aria-label={`${cue.number} ${cue.section}`}>
         <div class="flex flex-wrap items-baseline gap-x-2 gap-y-1">
           <h4 class="text-sm font-semibold">{cue.number} <span class="font-medium">{cue.section}</span></h4>
-          <span class={cue.status === "review" ? "text-amber-800 dark:text-amber-300 text-xs" : "text-emerald-800 dark:text-emerald-300 text-xs"}>{cue.status === "review" ? "확인 필요" : "연결 후보"}</span>
+          <span class={cue.status === "review" ? "text-warning text-xs" : "text-success text-xs"}>{cue.status === "review" ? "확인 필요" : "연결 후보"}</span>
         </div>
         <p class="text-muted-foreground text-sm">{cue.reason}</p>
         {#if cue.scriptEvidence}<p class="break-words text-xs"><strong>대본</strong> {cue.scriptEvidence}</p>{/if}
@@ -42,16 +43,16 @@
           <label class="flex min-h-11 items-center gap-2 text-sm">
             <input type="checkbox" class="size-4 accent-primary" aria-label={`${cue.number} 등록에 포함`} bind:checked={selected[cue.id]} {disabled} /> 등록에 포함
           </label>
-          <select class="bg-background min-h-11 w-full min-w-0 rounded-md border px-2 text-sm sm:w-64" aria-label={`${cue.number} 연결 장면`} bind:value={links[cue.id]} {disabled}>
+          <NativeSelect class="w-full min-w-0 sm:w-64" aria-label={`${cue.number} 연결 장면`} bind:value={links[cue.id]} {disabled}>
             <option value="">장면 미지정</option>
             {#each scenes as scene (scene.id)}
               <option value={scene.id}>{scene.act} · {scene.title}</option>
             {/each}
-          </select>
+          </NativeSelect>
           {#if cue.startMs !== null}<span class="text-muted-foreground text-xs">{formatTimelineTime(cue.startMs)}</span>{/if}
         </div>
         <details class="text-sm">
-          <summary class="cursor-pointer py-1">큐 지시 보기</summary>
+          <summary class="flex min-h-11 cursor-pointer items-center">큐 지시 보기</summary>
           <ul class="text-muted-foreground mt-1 grid gap-1">
             {#each cue.actions as action (action.track)}
               <li class="break-words"><strong>{action.track}</strong> {action.content}</li>

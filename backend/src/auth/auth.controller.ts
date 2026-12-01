@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, Req, Res, UseGuards } from "@nestjs/common";
+import { Body, Controller, ForbiddenException, Get, Header, Post, Req, Res, UnauthorizedException, UseGuards } from "@nestjs/common";
 import { ApiBearerAuth, ApiHeader, ApiTags } from "@nestjs/swagger";
 import type { Request, Response } from "express";
 import { CurrentUser } from "../common/decorators/current-user.decorator";
@@ -59,6 +59,20 @@ export class AuthController {
     const result = await this.authService.login(dto);
     this.authService.attachRefreshCookie(response, result.tokens.refreshToken);
     return result;
+  }
+
+  @ApiHeader({ name: "x-reading-musical-csrf-request", required: true })
+  @Header("Cache-Control", "no-store")
+  @Get("refresh/csrf")
+  refreshCsrf(@Req() request: Request) {
+    // 별도 웹 origin은 credentialed CORS preflight를 거쳐야 이 토큰을 읽을 수 있다.
+    if (request.headers["x-reading-musical-csrf-request"] !== "1") {
+      throw new ForbiddenException("요청 보안 헤더를 확인해 주세요");
+    }
+    const cookie = request.headers.cookie;
+    const refreshToken = this.authService.readRefreshCookie(cookie);
+    if (!refreshToken) throw new UnauthorizedException("다시 로그인해 주세요");
+    return { csrfToken: this.authService.readCookieRefreshCsrf(cookie, refreshToken) };
   }
 
   @ApiHeader({
@@ -128,7 +142,8 @@ export class AuthController {
 
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard)
-  @Post("logout")
+  // 구 Path의 쿠키도 마이그레이션 전 로그아웃 요청에 들어오도록 하위 경로를 함께 지원한다.
+  @Post(["logout", "refresh/logout"])
   async logout(@CurrentUser() user: RequestUser, @Req() request: Request, @Res({ passthrough: true }) response: Response) {
     const refreshToken = this.authService.readRefreshCookie(request.headers.cookie);
     await this.authService.logout(user.id, refreshToken);

@@ -1,4 +1,6 @@
 import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { Readable } from "node:stream";
+import { readExactBytes } from "./read-exact-bytes";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 // Cloudflare R2(S3 호환) 저장소. 브라우저가 서명된 주소로 R2에 직접 올리고 받으므로 API 서버는 파일 본문을 거치지 않는다.
@@ -135,9 +137,19 @@ export class R2Storage {
   }
 
   /** 문서 가져오기처럼 서버가 본문을 읽어야 할 때만 쓴다(50MB 이하 문서). */
-  async read(key: string): Promise<Buffer | null> {
+  async read(key: string, expectedBytes?: number): Promise<Buffer | null> {
     try {
-      const object = await this.client.send(new GetObjectCommand({ Bucket: this.settings.bucket, Key: key }));
+      const object = await this.client.send(new GetObjectCommand({
+        Bucket: this.settings.bucket, Key: key,
+        // 마지막 한 바이트를 더 요청해 크기가 늘어난 객체의 앞부분만 정상 파일로 처리하지 않는다.
+        ...(expectedBytes !== undefined ? { Range: "bytes=0-" + expectedBytes } : {})
+      }));
+      if (expectedBytes !== undefined) {
+        if (!object.Body) return null;
+        // 이 클라이언트는 Node의 HTTP handler를 사용한다.
+        if (!(object.Body instanceof Readable)) throw new Error("Unexpected storage response type");
+        return await readExactBytes(object.Body, expectedBytes, object.ContentLength);
+      }
       const bytes = await object.Body?.transformToByteArray();
       return bytes ? Buffer.from(bytes) : null;
     } catch (error) {

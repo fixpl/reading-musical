@@ -133,11 +133,11 @@
         <p class="text-muted-foreground mt-1"><strong class="text-foreground">부서</strong>(필수) · <strong class="text-foreground">내용</strong>(필수) · 큐번호 · 시간(1:30) · 장면 · 계기 · 출연 · 길이(초) · 비고. 우리 큐시트의 “엑셀로 내보내기” 파일을 그대로 올려도 돼요.</p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
-        <label class="border-input hover:bg-accent inline-flex min-h-10 cursor-pointer items-center rounded-md border px-4 text-sm font-medium">CSV 파일 선택<input type="file" class="sr-only" accept=".csv,.tsv,.txt,text/csv,text/plain" onchange={pick} disabled={working} /></label>
+        <label class="border-input hover:bg-accent focus-within:ring-ring inline-flex min-h-11 cursor-pointer items-center rounded-md border px-4 text-sm font-medium focus-within:ring-2">CSV 파일 선택<input type="file" class="sr-only" accept=".csv,.tsv,.txt,text/csv,text/plain" onchange={pick} disabled={working} /></label>
         {#if fileName}<span class="text-muted-foreground text-xs">{fileName}</span>{/if}
       </div>
-      <Textarea rows={5} bind:value={text} placeholder={"또는 엑셀에서 복사한 표를 여기에 붙여넣기\n큐번호\t시간\t부서\t내용\n조01\t0:30\t조명\t무대를 천천히 밝힌다"} aria-label="표 붙여넣기" disabled={working} oninput={invalidatePreview} onblur={() => text.trim() && !preview && analyze(text)} />
-      <Button variant="outline" class="min-h-10" disabled={working || !text.trim()} onclick={() => analyze(text)}>{working ? "확인 중…" : "내용 확인"}</Button>
+      <Textarea rows={5} bind:value={text} placeholder={"또는 엑셀에서 복사한 표를 여기에 붙여 넣어 주세요\n큐번호\t시간\t부서\t내용\n조01\t0:30\t조명\t무대를 천천히 밝힌다"} aria-label="표 붙여넣기" disabled={working} oninput={invalidatePreview} onblur={() => text.trim() && !preview && analyze(text)} />
+      <Button variant="outline" class="min-h-11" disabled={working || !text.trim()} onclick={() => analyze(text)}>{working ? "확인 중…" : "내용 확인"}</Button>
 
       {#if preview}
         <div class="rounded-xl border p-3">
@@ -154,7 +154,7 @@
         </div>
       {/if}
       {#if problems.length || preview?.warnings.length}
-        <details class="rounded-xl border border-amber-500/40 bg-amber-500/5 p-3 text-xs" open={(problems.length + (preview?.warnings.length ?? 0)) <= 4}>
+        <details class="rounded-xl border border-warning/40 bg-warning/5 p-3 text-xs" open={(problems.length + (preview?.warnings.length ?? 0)) <= 4}>
           <summary class="cursor-pointer font-semibold">확인할 점 {problems.length + (preview?.warnings.length ?? 0)}개</summary>
           <ul class="text-muted-foreground mt-2 list-disc space-y-0.5 ps-5">{#each [...problems, ...(preview?.warnings ?? [])].slice(0, 30) as line (line)}<li>{line}</li>{/each}</ul>
         </details>
@@ -163,8 +163,8 @@
     </div>
 
     <Dialog.Footer class="gap-2">
-      <Button variant="ghost" class="min-h-10" disabled={working} onclick={close}>취소</Button>
-      <Button class="min-h-10" disabled={working || !preview || !rows.length} onclick={commit}>{working ? "처리 중…" : preview ? `${preview.total}개 가져오기` : "가져오기"}</Button>
+      <Button variant="ghost" class="min-h-11" disabled={working} onclick={close}>취소</Button>
+      <Button class="min-h-11" disabled={working || !preview || !rows.length} onclick={commit}>{working ? "처리 중…" : preview ? `${preview.total}개 가져오기` : "가져오기"}</Button>
     </Dialog.Footer>
   </Dialog.Content>
 </Dialog.Root>

@@ -1,5 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
-import { ProductionRole } from "@prisma/client";
+import { Prisma, ProductionRole } from "@prisma/client";
 import { randomBytes } from "node:crypto";
 import type { RequestUser } from "../common/types/request-user";
 import { MailService } from "../mail/mail.service";
@@ -59,6 +59,7 @@ export class ProductionMembersService {
     }
 
     const results = await this.prisma.$transaction(async (tx) => {
+      await this.access.lockProductionForMemberChanges(tx, productionId, user);
       const memberships = [];
       for (const userId of userIds) {
         const existing = await tx.membership.findUnique({
@@ -102,7 +103,7 @@ export class ProductionMembersService {
       });
 
       return memberships;
-    }, { timeout: 20000 });
+    }, { timeout: 20000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
 
     if (dto.sendNotification !== false) {
       const userById = new Map(users.map((matchedUser) => [matchedUser.id, matchedUser]));
@@ -158,8 +159,8 @@ export class ProductionMembersService {
   }
 
   async updateMember(productionId: string, membershipId: string, dto: UpdateMemberDto, user: RequestUser) {
-    await this.access.assertCanManageMembers(productionId, user);
     const updated = await this.prisma.$transaction(async (tx) => {
+      await this.access.lockProductionForMemberChanges(tx, productionId, user);
       const membership = await tx.membership.findUnique({
         where: { id: membershipId },
         include: {
@@ -230,7 +231,7 @@ export class ProductionMembersService {
         production: membership.production,
         targetUser: membership.user
       };
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
 
     if (updated.changed) {
       const payload = {
@@ -276,8 +277,8 @@ export class ProductionMembersService {
   }
 
   async removeMember(productionId: string, membershipId: string, user: RequestUser) {
-    await this.access.assertCanManageMembers(productionId, user);
     const removed = await this.prisma.$transaction(async (tx) => {
+      await this.access.lockProductionForMemberChanges(tx, productionId, user);
       const membership = await tx.membership.findUnique({
         where: { id: membershipId },
         include: {
@@ -330,7 +331,7 @@ export class ProductionMembersService {
         primaryRole: membership.primaryRole,
         roles: beforeRoles
       };
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
 
     let notificationId: string | undefined;
     let emailDeliveryId: string | undefined;

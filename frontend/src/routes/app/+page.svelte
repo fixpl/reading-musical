@@ -9,6 +9,7 @@
   import { ErrorPanel } from "$lib/components/ui/error-panel";
   import { LoadingBlock } from "$lib/components/ui/loading-block";
   import { apiRequest } from "$lib/api/client";
+  import { shouldReloadAttendance, submitScheduleAttendance } from "$lib/api/schedule-attendance";
   import { fetchCurrentUser, type CurrentUser } from "$lib/api/auth";
   import { EVENT_TYPE_LABELS, PHASE_LABELS, PRODUCTION_ROLE_LABELS, formatDate, formatDateTime, formatRelative } from "$lib/domain/labels";
 
@@ -66,10 +67,13 @@
     if (responding || attendance.status === status) return;
     responding = attendance.id;
     try {
-      await apiRequest(`/productions/${attendance.event.production.id}/events/${attendance.event.id}/attendance`, { method: "POST", body: JSON.stringify({ status }) });
+      await submitScheduleAttendance(attendance.event.production.id, attendance.event, status);
       attendances = attendances.map((item) => item.id === attendance.id ? { ...item, status } : item);
       toast.success("참석 응답을 저장했어요.");
-    } catch (error) { toast.error(error instanceof Error ? error.message : "참석 여부를 저장하지 못했어요."); }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "참석 여부를 저장하지 못했어요.");
+      if (shouldReloadAttendance(error)) await loadPage();
+    }
     finally { responding = null; }
   }
 
@@ -81,6 +85,22 @@
   }
   function showsCues(production: MyProduction) {
     return productionRoles(production).some((role) => ["STAFF", "PRODUCER", "DIRECTOR", "MUSIC_DIRECTOR", "STAGE_MANAGER"].includes(role)) || user?.platformRole === "SUPER_ADMIN";
+  }
+  function primaryAction(production: MyProduction) {
+    // 역할에 맞는 주 행동 하나만 채운 버튼으로 보여요. 역할을 모르면 공연 홈으로 안내해요.
+    if (showsCues(production)) return { label: "큐시트 보기", path: "/cuesheet" };
+    if (productionRoles(production).includes("ACTOR")) return { label: "대본 읽기", path: "/script" };
+    return { label: "공연 홈", path: "" };
+  }
+  function shortcuts(primaryLabel: string) {
+    const all = [
+      { label: "공연 일정", path: "/schedule" },
+      { label: "개인 연습", path: "/live" },
+      { label: "대본 읽기", path: "/script" },
+      { label: "공연 홈", path: "" }
+    ];
+    // 주 버튼과 겹치는 이동은 빼고, 스태프·제작진이 아니면 공연 홈은 대본 읽기가 주 버튼일 때만 보조로 둬요.
+    return all.filter((item) => item.label !== primaryLabel && (item.label !== "공연 홈" || primaryLabel === "대본 읽기"));
   }
   function attendanceLabel(status: MyAttendance["status"]) {
     return status === "INVITED" ? "미응답" : RESPONSES.find((response) => response.status === status)?.label ?? status;
@@ -99,7 +119,7 @@
 {/snippet}
 
 <PageContainer class="min-w-0 space-y-7">
-  <PageHeader title="내 공연" description={user?.name ? `${user.name}님, 다음 일정과 참여 중인 공연이에요.` : "다음 일정과 참여 중인 공연이에요."} />
+  <PageHeader title="내 공연" />
   {#if loading}
     <LoadingBlock lines={7} class="rounded-2xl border bg-card p-6" />
   {:else}
@@ -144,9 +164,7 @@
           </div>
         {/if}
       {:else}
-        <EmptyState title="예정된 내 일정이 없어요" description="공연팀이 연습 일정을 등록하고 나를 배정하면 여기에 보여요.">
-          {#snippet action()}<Button href="/app/schedule" variant="outline" class="min-h-11">내 일정 열기</Button>{/snippet}
-        </EmptyState>
+        <p class="text-muted-foreground text-sm leading-6">예정된 내 일정이 없어요. 공연팀이 연습 일정을 등록하고 나를 배정하면 여기에 보여요.</p>
       {/if}
     </section>
 
@@ -161,6 +179,7 @@
       {:else}
         <div class="grid min-w-0 gap-4 md:grid-cols-2">
           {#each productions as production (production.id)}
+            {@const primary = primaryAction(production)}
             <article class="flex min-w-0 flex-col rounded-2xl border bg-card p-5">
               <div class="flex min-w-0 items-start justify-between gap-3">
                 <a href={`/app/p/${production.id}`} class="inline-flex min-h-11 min-w-0 flex-1 items-center py-1 text-lg font-semibold [overflow-wrap:anywhere] hover:underline">{production.title}</a>
@@ -169,14 +188,10 @@
               {#if roleLabel(production)}<p class="mt-2 text-sm">내 역할 · {roleLabel(production)}</p>{/if}
               <p class="text-muted-foreground mt-1 text-xs leading-5">{production.venue || "장소 미정"}{#if production.startDate} · {formatDate(production.startDate)}{/if}</p>
               <nav aria-label={`${production.title} 바로가기`} class="mt-4 grid grid-cols-2 gap-2 border-t pt-3">
-                <Button href={`/app/p/${production.id}/${showsCues(production) ? "cuesheet" : "script"}`} variant="outline" size="touch">{showsCues(production) ? "큐시트 보기" : "대본 읽기"}</Button>
-                <Button href={`/app/p/${production.id}/schedule`} variant="outline" size="touch">공연 일정</Button>
-                <Button href={`/app/p/${production.id}/live`} variant="ghost" size="touch">개인 연습</Button>
-                {#if showsCues(production)}
-                  <Button href={`/app/p/${production.id}/script`} variant="ghost" size="touch">대본 읽기</Button>
-                {:else}
-                  <Button href={`/app/p/${production.id}`} variant="ghost" size="touch">공연 홈</Button>
-                {/if}
+                <Button href={`/app/p/${production.id}${primary.path}`} size="touch" class="col-span-2">{primary.label}</Button>
+                {#each shortcuts(primary.label) as shortcut, index (shortcut.label)}
+                  <Button href={`/app/p/${production.id}${shortcut.path}`} variant={index < 2 ? "outline" : "ghost"} size="touch">{shortcut.label}</Button>
+                {/each}
               </nav>
             </article>
           {/each}
@@ -186,7 +201,7 @@
 
     <nav aria-label="공연 지원" class="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-2xl border bg-card p-5">
       <div><h2 class="font-semibold">다음 공연을 찾고 있나요?</h2><p class="text-muted-foreground mt-1 text-sm">배우·스태프 모집을 확인하고 지원할 수 있어요.</p></div>
-      <div class="flex flex-wrap gap-2"><Button href="/app/opportunities" variant="outline" class="min-h-11">참여할 공연 찾기</Button><Button href="/app/applications" variant="ghost" class="min-h-11">내 지원 현황</Button></div>
+      <div class="flex flex-wrap gap-2">{#if productions.length}<Button href="/app/opportunities" variant="outline" class="min-h-11">참여할 공연 찾기</Button>{/if}<Button href="/app/applications" variant="ghost" class="min-h-11">내 지원 현황</Button></div>
     </nav>
 
     <section class="space-y-3" aria-labelledby="recent-notifications">

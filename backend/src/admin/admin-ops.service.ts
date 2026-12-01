@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { readLlmSettings } from "../ai/ai-contract";
 import { llmConnectionIssue, probeLlmConnection } from "../ai/llm-request";
+import { LlmConfigService } from "../ai/llm-config.service";
 import { R2Storage, readR2Settings } from "../assets/r2-storage";
 import { mailReadiness } from "../mail/mail-dispatch-policy";
 import { PrismaService } from "../prisma/prisma.service";
@@ -23,13 +24,13 @@ export function mailConfiguration(env: Record<string, string | undefined>) {
  */
 @Injectable()
 export class AdminOpsService {
-  private healthCache: { at: number; value: unknown } | null = null;
+  private healthCache: { at: number; value: unknown; aiRevision: string | null } | null = null;
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly llmConfig?: LlmConfigService) {}
 
-  async overview() {
+  async overview(productionId?: string) {
     const productions = await this.prisma.production.findMany({
-      where: { deletedAt: null },
+      where: { deletedAt: null, ...(productionId ? { id: productionId } : {}) },
       orderBy: { createdAt: "desc" },
       select: { id: true, title: true, currentPhase: true, visibility: true, startDate: true, venue: true, backgroundAssetId: true, archived: true }
     });
@@ -125,7 +126,9 @@ export class AdminOpsService {
 
   /** 서버가 쓰는 외부 서비스가 지금 정상인지 점검한다(느린 점검이 있어 1분 동안 결과를 재사용). */
   async health(force = false) {
-    if (!force && this.healthCache && Date.now() - this.healthCache.at < 60_000) return this.healthCache.value;
+    const aiRevision = this.llmConfig ? await this.llmConfig.revision().catch(() => undefined) : null;
+    if (!force && aiRevision !== undefined && this.healthCache?.aiRevision === aiRevision &&
+        Date.now() - this.healthCache.at < 60_000) return this.healthCache.value;
     const [db, ai, storage] = await Promise.all([this.checkDb(), this.checkAi(), this.checkStorage()]);
     const value = {
       checkedAt: new Date().toISOString(),
@@ -134,7 +137,7 @@ export class AdminOpsService {
       mail: mailConfiguration(process.env),
       swagger: process.env.SWAGGER_ENABLED === "true" || process.env.NODE_ENV !== "production"
     };
-    this.healthCache = { at: Date.now(), value };
+    if (aiRevision !== undefined) this.healthCache = { at: Date.now(), value, aiRevision };
     return value;
   }
 
@@ -150,8 +153,8 @@ export class AdminOpsService {
 
   private async checkAi() {
     let settings: ReturnType<typeof readLlmSettings>;
-    try { settings = readLlmSettings(process.env); }
-    catch { return { ok: false, configured: false, model: null as string | null, host: null as string | null, latencyMs: null as number | null, error: "AI 설정이 없습니다(LLM_ 환경변수)." }; }
+    try { settings = this.llmConfig ? await this.llmConfig.resolve() : readLlmSettings(process.env); }
+    catch { return { ok: false, configured: false, model: null as string | null, host: null as string | null, latencyMs: null as number | null, error: "AI 연결 설정을 확인해 주세요." }; }
     const host = new URL(settings.baseURL).hostname;
     const started = Date.now();
     try {

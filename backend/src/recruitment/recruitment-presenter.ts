@@ -5,7 +5,7 @@ type PositionView = Pick<RecruitmentPosition, "id" | "role" | "label" | "capacit
 type RoundView = Pick<RecruitmentRound,
   "id" | "productionId" | "title" | "summary" | "description" | "region" | "activityStartDate" | "activityEndDate" |
   "conditions" | "deadlineAt" | "status" | "revision" | "createdAt" | "publishedAt"
-> & { production: { title: string }; positions: PositionView[] };
+> & { production: { title: string; archived: boolean; deletedAt: Date | null }; positions: PositionView[] };
 type ApplicationView = Pick<RecruitmentApplication,
   "id" | "roundId" | "positionId" | "userId" | "status" | "revision" | "message" | "availability" |
   "reviewMessage" | "membershipId" | "createdAt" | "updatedAt"
@@ -38,10 +38,11 @@ export function presentRecruitmentRound(round: RoundView, now: Date) {
 
 /** 지원자 연락처와 심사자 식별자는 모집 응답에 포함하지 않는다. */
 export function presentRecruitmentApplication(application: ApplicationView, now: Date) {
+  const { archived, deletedAt } = application.round.production;
   return { id: application.id, roundId: application.roundId, positionId: application.positionId, userId: application.userId,
     applicantName: application.user.name, status: application.status, revision: application.revision,
     message: application.message, availability: application.availability, reviewMessage: application.reviewMessage,
     membershipId: application.membershipId, createdAt: application.createdAt.toISOString(), updatedAt: application.updatedAt.toISOString(),
-    position: presentRecruitmentPosition(application.position), round: presentRecruitmentRound(application.round, now),
+    canOpenRecruitment: !archived && !deletedAt, position: presentRecruitmentPosition(application.position), round: presentRecruitmentRound(application.round, now),
     events: application.events.map(event => ({ id: event.id, fromStatus: event.fromStatus, toStatus: event.toStatus, message: event.message, createdAt: event.createdAt.toISOString() })) };
 }

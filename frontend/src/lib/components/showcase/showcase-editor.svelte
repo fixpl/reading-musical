@@ -391,14 +391,14 @@
       {:else if loadError}
         <ErrorPanel title="공연 소개를 불러오지 못했어요" message={loadError} onRetry={() => load()} />
       {:else if editor}
-        <div class="mb-5 rounded-xl border border-amber-200 bg-amber-50/60 px-4 py-3 text-sm leading-6 dark:border-amber-900 dark:bg-amber-950/25">
+        <div class="mb-5 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm leading-6 ">
           <p>아래 내용은 관객용 소개예요. 위의 운영용 공연 정보와 따로 저장돼요.</p>
           <p class="text-muted-foreground">출연진은 배역을 배정하고, 배우가 프로필에서 이 공연의 이름·사진 공개를 선택하면 표시돼요.</p>
         </div>
         {#if published}
           <div class="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3">
             <div class="min-w-0 text-sm leading-6">
-              <p class="flex items-center gap-1.5 font-medium"><Check class="size-4 text-emerald-600 dark:text-emerald-400" />관객에게 게시되어 있어요</p>
+              <p class="flex items-center gap-1.5 font-medium"><Check class="size-4 text-success" />관객에게 게시되어 있어요</p>
               <p class="text-muted-foreground">{editor.hasDraftChanges ? "저장한 변경 사항은 다시 게시할 때 반영돼요." : "게시 후 초안을 고쳐도 현재 소개 페이지는 그대로예요."}</p>
             </div>
             <Button href={editor.publicPath} target="_blank" rel="noopener noreferrer" variant="outline" size="touch">게시된 페이지<ExternalLink class="size-4" /><span class="sr-only">새 창</span></Button>
@@ -420,7 +420,7 @@
                 <ImageDropzone label="공연 포스터 선택" hint="이미지는 초안을 저장할 때 함께 저장돼요." disabled={Boolean(busy)} onFiles={(files) => selectImages(files, "poster")} />
                 <div class="flex items-center gap-2">
                   {#if draft.posterAssetId && pendingImages[draft.posterAssetId]}<Badge variant="outline">저장 전</Badge>{/if}
-                  {#if draft.posterAssetId}<Button variant="ghost" size="touch" class="self-start" onclick={removePoster}>포스터 제거</Button>{/if}
+                  {#if draft.posterAssetId}<Button variant="ghost" size="touch" class="self-start" onclick={removePoster}>포스터 삭제</Button>{/if}
                 </div>
               </div>
             </div>
@@ -462,7 +462,7 @@
                         {#if mediaUrls[image.assetId] && !brokenImages[image.assetId]}
                           <img src={mediaUrls[image.assetId]} alt={image.caption || `홍보 사진 ${index + 1}`} class="h-full w-full object-contain" onerror={() => markBroken(image.assetId)} />
                         {:else}<p class="text-muted-foreground px-3 text-sm">사진을 불러오지 못했어요</p>{/if}
-                        <Button variant="outline" size="icon-touch" class="absolute right-2 top-2 bg-background" aria-label={`홍보 사진 ${index + 1} 제거`} onclick={() => removeGalleryImage(image.assetId)}><X class="size-4" /></Button>
+                        <Button variant="outline" size="icon-touch" class="absolute right-2 top-2 bg-background" aria-label={`홍보 사진 ${index + 1} 삭제`} onclick={() => removeGalleryImage(image.assetId)}><X class="size-4" /></Button>
                       </div>
                       <div class="grid gap-2 p-3"><div class="flex items-center justify-between gap-2"><Label for={`showcase-caption-${image.assetId}`}>사진 {index + 1} 설명</Label>{#if pendingImages[image.assetId]}<Badge variant="outline">저장 전</Badge>{/if}</div><Input id={`showcase-caption-${image.assetId}`} maxlength={200} bind:value={image.caption} placeholder="사진에 대한 짧은 설명" class="min-h-11" /></div>
                     </div>
@@ -476,7 +476,7 @@
           {#if busy === "save" && uploadProgress}<p role="status" class="text-muted-foreground text-sm">이미지 {uploadProgress.done}/{uploadProgress.total}장 저장 중…</p>{/if}
           {#if actionError}<p role="alert" class="text-destructive rounded-xl border border-destructive/20 bg-destructive/5 p-3 text-sm leading-6">{actionError}</p>{/if}
           {#if hasConflict}
-            <div class="grid gap-3 rounded-xl border border-amber-300 p-4 dark:border-amber-800">
+            <div class="grid gap-3 rounded-xl border border-warning/40 p-4 ">
               <p class="text-sm leading-6">최신 초안을 불러오면 이 화면의 입력이 바뀌어요. 내 내용으로 저장하면 최신 초안 대신 지금 입력한 내용이 저장돼요. 게시된 내용은 직접 다시 게시할 때 바뀌어요.</p>
               <div class="flex flex-wrap gap-2">
                 {#if conflict}
@@ -486,7 +486,7 @@
               </div>
             </div>
           {/if}
-          {#if message}<p role="status" class="text-sm leading-6 text-emerald-700 dark:text-emerald-400">{message}</p>{/if}
+          {#if message}<p role="status" class="text-sm leading-6 text-success">{message}</p>{/if}
           <div class="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
             <p class="text-muted-foreground text-xs">{dirty ? "아직 저장하지 않은 변경 사항이 있어요." : "초안 저장은 외부에 공개되지 않아요."}</p>
             <div class="flex flex-wrap gap-2">

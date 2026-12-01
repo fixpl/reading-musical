@@ -222,9 +222,9 @@ export class CueSheetService {
       const trackKey = norm(row.track);
       if (!trackByName.has(trackKey) && !newTrackNames.some((name) => norm(name) === trackKey)) newTrackNames.push(row.track.trim());
       const sceneId = row.scene?.trim() ? sceneByTitle.get(norm(row.scene)) ?? null : null;
-      if (row.scene?.trim() && !sceneId) warnings.push(`${label}: 장면 “${row.scene.trim()}”을 대본에서 찾지 못해 장면 미지정으로 가져옵니다.`);
+      if (row.scene?.trim() && !sceneId) warnings.push(`${label}: 장면 “${row.scene.trim()}”을 대본에서 찾지 못해 장면 미지정으로 가져와요.`);
       const characterId = row.character?.trim() ? roleByName.get(norm(row.character)) ?? null : null;
-      if (row.character?.trim() && !characterId) warnings.push(`${label}: 출연 “${row.character.trim()}”이 배역 목록에 없어 비워 둡니다.`);
+      if (row.character?.trim() && !characterId) warnings.push(`${label}: 출연 “${row.character.trim()}”이 배역 목록에 없어 비워 둬요.`);
       if (row.startMs != null && row.durationSec != null && row.startMs + row.durationSec * 1000 > 86_400_000) throw new BadRequestException(`${label}: 큐 종료 시각이 24시간을 넘습니다`);
       return { row, trackKey, sceneId, characterId };
     });

@@ -9,3 +9,14 @@ export function safeLoginReturn(value: string | null | undefined): string | null
     return `${url.pathname}${url.search}${url.hash}`;
   } catch { return null; }
 }
+
+export function accountLink(path: "/login" | "/register", invite: string, email: string, next: string | null) {
+  const params = new URLSearchParams();
+  if (invite) {
+    params.set("invite", invite);
+    if (email) params.set("email", email);
+  }
+  const destination = safeLoginReturn(next);
+  if (destination) params.set("next", destination);
+  return params.size ? `${path}?${params}` : path;
+}

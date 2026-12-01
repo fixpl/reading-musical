@@ -52,12 +52,13 @@ export class AssistantScheduleService {
     return event ? eventCard(event) : null;
   }
 
-  async findEvents(productionQuery: string, eventQuery: string, onDate: string, user: RequestUser) {
+  async findEvents(productionQuery: string, eventQuery: string, onDate: string, user: RequestUser, productionId?: string) {
     this.assertOperator(user);
     const date = onDate ? new Date(onDate + "T00:00:00+09:00") : undefined;
     const nextDate = date ? new Date(+date + 86_400_000) : undefined;
     const rows = await this.prisma.scheduleEvent.findMany({
       where: {
+        productionId,
         production: { ...activeProduction, title: productionQuery ? { contains: productionQuery, mode: "insensitive" } : undefined },
         title: eventQuery ? { contains: eventQuery, mode: "insensitive" } : undefined,
         startAt: date ? { gte: date, lt: nextDate } : undefined

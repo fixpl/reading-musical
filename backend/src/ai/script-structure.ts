@@ -3,7 +3,9 @@ import type { SourceLine } from "./ai-contract";
 // 대본이 직접 적어 둔 막·곡 제목(오프닝, I장, 넘버 3 …)으로 초안의 막·장면 구조를 다시 짠다.
 // 모델은 곡을 막으로 올리거나 장면을 합치는 실수를 하므로, 원문에 제목이 있으면 그것이 구조의 기준이다.
 export const ACT_HEADING = /^(오프닝|프롤로그|에필로그|인터미션|피날레|커튼콜|(?:제\s*)?[0-9IVXⅠ-Ⅹ]+\s*[장막](?:\s.{0,30})?)$/;
-const SCENE_HEADING = /^넘버\s*\d+(?:\s|$)/;
+const SCENE_HEADING = /^넘버\s*\d+(?:[\s:：.\-–—]|$)/;
+const EXPLICIT_SCENE = /^(?:장면|scene)\s*\d+(?:[\s:：.\-–—]|$)/i;
+export const plainHeading = (text: string) => text.replace(/^#{1,6}\s+/, "").replace(/\s+#+$/, "").trim();
 const NOTES_HEADING = /^연출\s*메모$/;
 // 공연 중 읽는 대사가 아니라 제작진에게 주는 지시 라벨. 시간을 차지하지 않는 메모로 본다.
 const NOTE_LABEL = /^(편곡\s*큐|작사\s*메모|수정\s*메모|음향\s*큐|협의\s*필요|연출\s*메모)(?:\s|$)/;
@@ -25,14 +27,14 @@ export function detectHeadings(lines: SourceLine[]): Heading[] {
   const body = lines.filter((line) => line.body.trim());
   const headings: Heading[] = [];
   body.forEach((line, index) => {
-    const text = squeeze(line.body);
+    const text = plainHeading(squeeze(line.body));
     if (ACT_HEADING.test(text)) {
       const titled = text.includes(" ");
       const next = body[index + 1] ? squeeze(body[index + 1].body) : "";
-      const usable = !titled && next.length > 0 && next.length <= MAX_SUBTITLE && !/^[[(（【]/.test(next) && !SCENE_HEADING.test(next) && !ACT_HEADING.test(next) && !/[　]/.test(body[index + 1].body);
+      const usable = !titled && next.length > 0 && next.length <= MAX_SUBTITLE && !/^[[(（【]/.test(next) && !SCENE_HEADING.test(plainHeading(next)) && !EXPLICIT_SCENE.test(plainHeading(next)) && !ACT_HEADING.test(plainHeading(next)) && !/[:：]/.test(next) && !/[　]/.test(body[index + 1].body);
       const unit = text.match(/^(?:제\s*)?[0-9IVXⅠ-Ⅹ]+\s*(막|장)/)?.[1] as "막" | "장" | undefined;
       headings.push({ lineId: line.id, kind: "act", title: usable ? `${text} ${next}` : text, subtitle: usable ? next : null, unit: unit ?? "keyword" });
-    } else if (SCENE_HEADING.test(text)) {
+    } else if (SCENE_HEADING.test(text) || EXPLICIT_SCENE.test(text)) {
       headings.push({ lineId: line.id, kind: "scene", title: text, subtitle: null });
     } else if (NOTES_HEADING.test(text)) {
       headings.push({ lineId: line.id, kind: "notes", title: text, subtitle: null });
@@ -89,8 +91,8 @@ export function restructureDraft<L extends StructLine, C extends StructCue>(draf
       // 표지(첫 제목 앞)와 제작진용 지시 라벨도 메모이다.
       const preamble = (line.sourceLine ?? anchor) < firstHeading;
       if (bin.notes || preamble || NOTE_LABEL.test(squeeze(line.text))) Object.assign(line, { kind: "메모", speaker: null, seconds: 1, ...(line.startMs === null ? { durationMs: NOTE_MS } : {}) });
-      // 표지·등장인물 소개(첫 제목 앞)와 막·장 제목 줄 자체는 장면 이름·배역 설명에 이미 담기므로 장면의 줄로 남기지 않는다.
-      if (line.kind === "메모" && !bin.notes && (preamble || headingLines.has(line.sourceLine ?? -1))) continue;
+      // 구조 제목은 남겨 두되 대사와 구분되는 메모로 표시한다.
+      if (headingLines.has(line.sourceLine ?? -1)) Object.assign(line, { kind: "메모", speaker: null, durationMs: line.startMs === null ? NOTE_MS : line.durationMs });
       bin.lines.push(line);
     }
     for (const cue of scene.cues) {

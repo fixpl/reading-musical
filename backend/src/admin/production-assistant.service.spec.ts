@@ -32,6 +32,19 @@ test("an unregistered-script query excludes existing but unarranged scripts", as
   expect(overview).toHaveBeenCalledTimes(1);
 });
 
+test("a model answer that claims a save or send is replaced because the assistant has no write tool", async () => {
+  const overview = jest.fn().mockResolvedValue({ items: [show("준비됨", true, true)] });
+  const assistant = new ProductionAssistantService({ overview } as unknown as AdminOpsService, {} as AssistantScheduleService);
+  jest.mocked(runResponses).mockImplementationOnce(async options => {
+    await options.tools[0].execute({ query: "", scope: "active", filter: "all", from: "", to: "" }, new AbortController().signal);
+    return { value: options.parse('{"answer":"준비됨은 준비를 마쳤어요. 참석 안내를 발송했어요.","draft":null}'), run };
+  });
+  const result = await assistant.ask("공연 준비 현황 알려 줘", admin, new AbortController().signal);
+  expect(result.answer).toContain("준비를 마쳤어요.");
+  expect(result.answer).not.toContain("발송했어요");
+  expect(result.answer).toContain("직접 진행해 주세요");
+});
+
 const rehearsal = {
   id: "event-1", title: "최종 연습", productionId: "show-1", productionTitle: "달빛 우체국",
   startAt: new Date("2026-11-27T08:00:00Z"), endAt: new Date("2026-11-27T09:30:00Z")
@@ -70,4 +83,118 @@ test("schedule tools require a single event or explicit selection and reject inv
   expect(preview).toHaveBeenCalledTimes(1);
   expect(preview).toHaveBeenCalledWith(rehearsal.productionId, rehearsal.id, "2026-11-27T19:30:00+09:00", "", admin);
   expect(result).toMatchObject({ schedule: { preview: { approvalToken: "for-operator-only", reconfirm: [{ name: "배우" }] } } });
+});
+
+test("a follow-up refers to the current show and sends redacted conversation text with no record IDs", async () => {
+  const receipt = "b1933554-97b0-4c13-873d-38053f15ba3d";
+  const productionId = "967f4720-61aa-472c-a6d3-a97215e49edf";
+  const read = { context: jest.fn().mockResolvedValue({ path: "/app/p/" + productionId + "/script", production: { id: productionId, title: "이번 공연" } }) };
+  const ops = { overview: jest.fn().mockResolvedValue({ items: [show("이번 공연", true, true)] }) };
+  const adminAssistant = new ProductionAssistantService(ops as unknown as AdminOpsService, {} as AssistantScheduleService, undefined,
+    read as unknown as import("./assistant-work-read.service").AssistantWorkReadService);
+  jest.mocked(runResponses).mockImplementationOnce(async options => {
+    const input = JSON.stringify(options.input);
+    expect(input).toContain("이번 공연");
+    expect(input).toContain("저번 공연");
+    for (const privateValue of [receipt, productionId, "operator@example.test", "432198"]) expect(input).not.toContain(privateValue);
+    await options.tools[0].execute({ query: "", scope: "active", filter: "all", from: "", to: "" }, new AbortController().signal);
+    return { value: options.parse('{"answer":"이번 공연의 준비 상태입니다.","draft":null}'), run };
+  });
+  await adminAssistant.ask("이 공연은 어때?", admin, new AbortController().signal, undefined, undefined,
+    { path: "/app/p/" + productionId + "/script", productionId },
+    [{ role: "user", text: "저번 공연 상담 " + receipt + " 확인. operator@example.test, 인증번호 432198" }]);
+  expect(ops.overview).toHaveBeenCalledWith(productionId);
+});
+
+test("공연일 날짜 필터로 0건이 나오면 날짜를 빼고 다시 조회하라는 힌트를 돌려준다", async () => {
+  const ops = { overview: jest.fn().mockResolvedValue({ items: [show("지난 공연", false, false)] }) };
+  const assistant = new ProductionAssistantService(ops as unknown as AdminOpsService, {} as AssistantScheduleService);
+  jest.mocked(runResponses).mockImplementationOnce(async options => {
+    const list = options.tools[0];
+    const signal = new AbortController().signal;
+    await expect(list.execute({ query: "", scope: "active", filter: "all", from: "2999-01-01", to: "" }, signal))
+      .resolves.toMatchObject({ total: 0, totalWithoutDateFilter: 1, hint: expect.stringContaining("from and to empty") });
+    await expect(list.execute({ query: "", scope: "active", filter: "all", from: "", to: "" }, signal))
+      .resolves.not.toHaveProperty("hint");
+    return { value: options.parse('{"answer":"조회했어요.","draft":null}'), run };
+  });
+  await assistant.ask("다가오는 일정이 없는 공연은?", admin, new AbortController().signal);
+});
+
+test("a non-operator is rejected before reading work context or invoking AI", async () => {
+  const read = { context: jest.fn() };
+  const assistant = new ProductionAssistantService({} as AdminOpsService, {} as AssistantScheduleService, undefined,
+    read as unknown as import("./assistant-work-read.service").AssistantWorkReadService);
+  const member = { ...admin, platformRole: PlatformRole.MEMBER };
+  await expect(assistant.ask("상담을 찾아 줘", member, new AbortController().signal)).rejects.toThrow("운영 관리자");
+  await expect(assistant.briefing({ path: "/admin" }, member)).rejects.toThrow("운영 관리자");
+  expect(read.context).not.toHaveBeenCalled();
+});
+
+test("readiness provides Korean local time and preserves verified facts if the model returns prose", async () => {
+  const overview = jest.fn().mockResolvedValue({ items: [{ ...show("서울 공연", true, true), nextEventAt: new Date("2026-11-30T09:00:00Z") }] });
+  const assistant = new ProductionAssistantService({ overview } as unknown as AdminOpsService, {} as AssistantScheduleService);
+  const { signal } = new AbortController();
+  jest.mocked(runResponses).mockImplementationOnce(async options => {
+    const evidence = await options.tools[0].execute({ query: "", scope: "active", filter: "all", from: "", to: "" }, signal);
+    expect(evidence).toMatchObject({ items: [{ title: "서울 공연", nextEventAt: "2026-11-30T18:00+09:00" }] });
+    return { value: options.parse("공연 현황을 확인했어요."), run };
+  });
+  const result = await assistant.ask("이 공연은 준비가 됐어?", admin, signal);
+  expect(result.answer).toContain("서울 공연");
+  expect(result.answer).toContain("2026-11-30 18:00");
+  expect(result.evidence).toMatchObject({ items: [{ nextEventAt: "2026-11-30T09:00:00.000Z" }] });
+});
+
+test.each([
+  ["새 공연을 등록하고 싶어", "production_title", "등록할 공연 이름을 알려 주세요"],
+  ["그 연습을 다른 시간으로 옮겨 줘", "event", "기존 일정의 제목이나 날짜"],
+  ["일정을 좀 늦춰 줘", "time", "날짜와 시작 시간"],
+  ["신청 답변을 준비해 줘", "inquiry", "신청한 기관 이름"]
+])("asks for the missing information instead of discarding the clarification: %s", async (question, clarification, expected) => {
+  const assistant = new ProductionAssistantService({} as AdminOpsService, {} as AssistantScheduleService);
+  jest.mocked(runResponses).mockImplementationOnce(async options => {
+    expect((options.schema.properties as Record<string, unknown>).clarification).toBeDefined();
+    return { value: options.parse(JSON.stringify({ answer: "자료를 확인하지 않고 만든 모델의 임의 문장", draft: null,
+      scheduleQuestion: false, reviewRequested: false, clarification })), run: { ...run, calls: [] } };
+  });
+  const result = await assistant.ask(question, admin, new AbortController().signal);
+  expect(result.answer).toContain(expected);
+  expect(result.answer).not.toContain("모델의 임의 문장");
+  expect(result).toMatchObject({ draft: null, evidence: null });
+});
+
+test.each([false, true])("does not expose an unverified factual answer when scheduleQuestion is %s", async scheduleQuestion => {
+  const assistant = new ProductionAssistantService({} as AdminOpsService, {} as AssistantScheduleService);
+  jest.mocked(runResponses).mockImplementationOnce(async options => ({ value: options.parse(JSON.stringify({
+    answer: "모든 공연의 대본과 일정이 준비되어 있어요.", draft: null, scheduleQuestion, reviewRequested: false, clarification: null
+  })), run: { ...run, calls: [] } }));
+  const result = await assistant.ask("공연 준비가 끝났어?", admin, new AbortController().signal);
+  expect(result.answer).not.toContain("모든 공연의 대본과 일정이 준비되어 있어요");
+  expect(result.answer).toContain("공연이나 신청을 선택");
+});
+
+test("rejects an unregistered clarification category", async () => {
+  const assistant = new ProductionAssistantService({} as AdminOpsService, {} as AssistantScheduleService);
+  jest.mocked(runResponses).mockImplementationOnce(async options => ({ value: options.parse(JSON.stringify({
+    answer: "확인 질문", draft: null, clarification: "constructor"
+  })), run }));
+  await expect(assistant.ask("새 공연을 등록하고 싶어", admin, new AbortController().signal)).rejects.toThrow("invalid clarification");
+});
+
+test("never sends pasted configuration credentials from questions or history to the model", async () => {
+  const ops = { overview: jest.fn().mockResolvedValue({ items: [show("이번 공연", true, true)] }) };
+  const assistant = new ProductionAssistantService(ops as unknown as AdminOpsService, {} as AssistantScheduleService);
+  jest.mocked(runResponses).mockImplementationOnce(async options => {
+    const input = JSON.stringify(options.input);
+    for (const secret of ["nvapi-SYNTHETICsecretABCDEFG", "sk-proj-SYNTHETICsecretABCDEFG", "SYNTHETICbearerToken"]) {
+      expect(input).not.toContain(secret);
+    }
+    expect(input).toContain("[비공개]");
+    await options.tools[0].execute({ query: "", scope: "active", filter: "all", from: "", to: "" }, new AbortController().signal);
+    return { value: options.parse('{"answer":"조회한 공연이에요.","draft":null,"clarification":null}'), run };
+  });
+  await assistant.ask("공연을 확인해 줘. LLM_API_KEY=nvapi-SYNTHETICsecretABCDEFG", admin, new AbortController().signal,
+    undefined, "Authorization: Bearer SYNTHETICbearerToken", undefined,
+    [{ role: "user", text: "OPENAI_API_KEY=sk-proj-SYNTHETICsecretABCDEFG" }]);
 });

@@ -159,7 +159,7 @@ async function checkDatabase(config) {
 async function main() {
   const options = parseArguments(process.argv.slice(2));
   if (options.help) {
-    console.log('사용법: sh dev.sh [dev|preview|check] [--migrate] [--allow-remote-db]\n  dev: 두 개발 서버 시작·포트 재사용\n  preview: 로컬 빌드 후 두 서버 시작 (운영 배포 아님)\n  check: 설정·의존성·DB 연결·migration 상태만 확인\n  --allow-remote-db: 명시적으로 원격 개발 DB 사용. 운영 DB 사용 금지\n  DEV_ALLOW_REMOTE_DB=true: 같은 허용을 backend/.env 또는 터미널에서 설정\n  --migrate: 로컬 DB에만 기존 migration 적용. 원격 DB 적용/reset/seed/설치는 실행하지 않음\n  원격 개발 DB 검사: sh dev.sh check --allow-remote-db\n  포트 변경: DEV_BACKEND_PORT=3001 DEV_FRONTEND_PORT=5180 sh dev.sh');
+    console.log('사용법: sh dev.sh [dev|preview|check] [--migrate] [--allow-remote-db]\n  dev: API·화면·공연 도우미 worker를 함께 시작·변경 감지·종료\n  preview: 로컬 빌드 후 API·화면·공연 도우미 worker를 함께 시작·종료 (운영 배포 아님)\n  check: 설정·의존성·DB 연결·migration 상태만 확인\n  --allow-remote-db: 명시적으로 원격 개발 DB 사용. 운영 DB 사용 금지\n  DEV_ALLOW_REMOTE_DB=true: 같은 허용을 backend/.env 또는 터미널에서 설정\n  --migrate: 로컬 DB에만 기존 migration 적용. 원격 DB 적용/reset/seed/설치는 실행하지 않음\n  원격 개발 DB 검사: sh dev.sh check --allow-remote-db\n  포트 변경: DEV_BACKEND_PORT=3001 DEV_FRONTEND_PORT=5180 sh dev.sh');
     return;
   }
   if (Number(process.versions.node.split('.')[0]) < 22) throw new Error('Node.js 22 이상이 필요합니다.');
@@ -276,12 +276,18 @@ async function main() {
     ownsState = true;
     await releasePort(config.backendPort);
     await releasePort(config.frontendPort);
-    console.log('[local] 로컬 전용 · 메일 실제 발송 없음 · Ctrl+C로 두 서버 종료');
+    console.log('[local] 로컬 전용 · 메일 실제 발송 없음 · Ctrl+C로 API·화면·공연 도우미 worker 함께 종료');
     launch('api', backendDir, options.mode === 'dev' ? nest : join(backendDir, 'dist/src/main.js'), options.mode === 'dev' ? ['start', '--watch'] : [], config.backendEnv, true);
     await waitFor(`${config.apiOrigin}/health/ready`, '백엔드/DB');
+    const assistantWorker = join(backendDir, 'dist/src/admin/assistant-conversations.worker.js');
+    await access(assistantWorker);
+    launch('assistant-worker', backendDir,
+      options.mode === 'dev' ? '--watch' : assistantWorker,
+      options.mode === 'dev' ? ['--watch-preserve-output', assistantWorker] : [],
+      { ...config.backendEnv, PROCESS_ROLE: 'assistant-worker' }, true);
     launch('web', frontendDir, vite, [options.mode === 'dev' ? 'dev' : 'preview', '--host', '127.0.0.1', '--port', String(config.frontendPort), '--strictPort'], { ...config.frontendEnv, NODE_ENV: options.mode === 'preview' ? 'production' : 'development' }, true);
     await waitFor(config.webOrigin, '프론트');
-    console.log(`\n[local] 준비 완료\n  메인: ${config.webOrigin}\n  로그인: ${config.webOrigin}/login\n  API 문서: ${config.apiOrigin}/api/docs\n  종료: Ctrl+C\n`);
+    console.log(`\n[local] 준비 완료\n  메인: ${config.webOrigin}\n  로그인: ${config.webOrigin}/login\n  API 문서: ${config.apiOrigin}/api/docs\n  공연 도우미: 전용 worker 실행 중\n  종료: Ctrl+C (API·화면·공연 도우미 worker 함께 종료)\n`);
   } catch (error) {
     console.error(`[local] ${redact(error instanceof Error ? error.message : error)}`);
     await shutdown(1);

@@ -64,16 +64,16 @@ test('unavailable local storage or missing casting never prevents reading with d
 test('casting lookup failure does not fail the script composition load', async () => {
   const loadCode = ts.transpileModule(`
     const pid = 'show', requestVersion = 1;
-    let scripts = [], composition = null, showComposition = false, loadError = '', loading = true;
+    let scripts = [], composition = null, showComposition = false, loadError = '', loading = true, canEditScript = false;
     ${fn('loadPage')}
     return { loadPage, state: () => ({ composition, loadError, loading }) };
   `, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
   let initialRole;
-  const reader = new Function('apiRequest', 'selectInitialRole', 'open', loadCode)(async url => {
+  const reader = new Function('apiRequest', 'selectInitialRole', 'open', 'getProductionAccess', loadCode)(async url => {
     if (url.endsWith('/cue-sheet')) throw new Error('casting unavailable');
     if (url.endsWith('/scripts')) return [];
     return { sections: [{ id: 'scene' }] };
-  }, value => { initialRole = value; }, assert.fail);
+  }, value => { initialRole = value; }, assert.fail, async () => null);
   await reader.loadPage('show', new AbortController().signal, 1);
   assert.equal(initialRole, null);
   assert.equal(reader.state().composition.sections[0].id, 'scene');

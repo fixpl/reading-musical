@@ -1,7 +1,6 @@
 <script lang="ts">
   import { loadPublicPerformances } from "$lib/api/showcase";
   import { invalidate } from "$app/navigation";
-  import PublicHeader from "$lib/components/showcase/PublicHeader.svelte";
   import PerformanceCard from "$lib/components/showcase/PerformanceCard.svelte";
   import { Button } from "$lib/components/ui/button";
   import type { PageData } from "./$types";
@@ -37,8 +36,7 @@
   <meta name="description" content={`${siteName}의 공연을 만나 보세요. 공연 소개와 날짜, 장소, 출연진을 확인할 수 있어요.`} />
 </svelte:head>
 
-<PublicHeader {siteName} />
-<main id="main-content" tabindex="-1" class="mx-auto min-h-[60vh] max-w-6xl px-5 py-10 sm:px-8 sm:py-14">
+<main id="main-content" tabindex="-1" class="mx-auto min-h-[60vh] max-w-6xl scroll-mt-28 px-5 py-10 sm:px-8 sm:py-14">
   <header class="mb-8"><h1 class="text-3xl font-semibold tracking-tight sm:text-4xl">공연 소식</h1></header>
   {#if data.performancesError}
     <div class="rounded-xl border p-6" role="alert"><h2 class="font-semibold">공연 소식을 확인하지 못했어요</h2><p class="text-muted-foreground mt-2 text-sm leading-6">{data.performancesError}</p><Button variant="outline" class="mt-4 min-h-11" disabled={refreshing} onclick={retry}>{refreshing ? "확인 중…" : "다시 확인"}</Button></div>

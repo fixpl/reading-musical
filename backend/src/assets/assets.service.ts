@@ -10,6 +10,8 @@ import {
 import { ConfigService } from "@nestjs/config";
 import { AssetKind, ProductionRole } from "@prisma/client";
 import { createHash, randomUUID, timingSafeEqual } from "crypto";
+import { createReadStream } from "node:fs";
+import { readExactBytes, ObjectSizeMismatch } from "./read-exact-bytes";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { RequestUser } from "../common/types/request-user";
@@ -39,14 +41,15 @@ const VIEW_ROLES = [
   ProductionRole.GUEST
 ];
 
+const PUBLIC_IMAGE_POLICY = {
+  kind: AssetKind.IMAGE,
+  maxBytes: 10 * 1024 * 1024,
+  allowedMimeTypes: ["image/png", "image/jpeg", "image/webp"],
+  allowedExtensionsByMime: { "image/png": ["png"], "image/jpeg": ["jpg", "jpeg"], "image/webp": ["webp"] }
+};
 const ASSET_POLICIES: Record<AssetPurpose, AssetPolicy> = {
-  [AssetPurpose.SHOWCASE_IMAGE]: {
-    kind: AssetKind.IMAGE,
-    maxBytes: 10 * 1024 * 1024,
-    allowedMimeTypes: ["image/png", "image/jpeg", "image/webp"],
-    allowedExtensionsByMime: { "image/png": ["png"], "image/jpeg": ["jpg", "jpeg"], "image/webp": ["webp"] },
-    storagePrefix: "showcase"
-  },
+  [AssetPurpose.SHOWCASE_IMAGE]: { ...PUBLIC_IMAGE_POLICY, storagePrefix: "showcase" },
+  [AssetPurpose.STORY_IMAGE]: { ...PUBLIC_IMAGE_POLICY, storagePrefix: "stories" },
   [AssetPurpose.PERFORMANCE_MATERIAL]: {
     // 원본 악보는 추출/OCR 없이도 보관할 수 있다. 실행 가능한 SVG/HTML은 제외한다.
     kind: AssetKind.DOCUMENT,
@@ -212,7 +215,14 @@ export class AssetsService {
 
   /** 홍보에 직접 올린 이미지만 공개 대상으로 선택할 수 있다. */
   isShowcaseImageStorageKey(storageKey: string) {
-    const folder = ASSET_POLICIES[AssetPurpose.SHOWCASE_IMAGE].storagePrefix;
+    return this.isImageInFolder(storageKey, ASSET_POLICIES[AssetPurpose.SHOWCASE_IMAGE].storagePrefix);
+  }
+
+  isStoryImageStorageKey(storageKey: string) {
+    return this.isImageInFolder(storageKey, ASSET_POLICIES[AssetPurpose.STORY_IMAGE].storagePrefix);
+  }
+
+  private isImageInFolder(storageKey: string, folder: string) {
     return this.r2 && this.inR2(storageKey) ? this.r2.isInFolder(storageKey, folder) : storageKey.startsWith(`${folder}/`);
   }
 
@@ -221,11 +231,12 @@ export class AssetsService {
     if (!policy) {
       throw new BadRequestException("지원하지 않는 업로드 목적이에요");
     }
-    if (dto.size > policy.maxBytes) {
-      throw this.fileTooLargeException(policy.maxBytes);
-    }
+    this.assertUploadSize(dto.size, policy.maxBytes);
     this.assertAllowedFileType(dto, policy);
-    if (dto.purpose !== AssetPurpose.PROFILE_PHOTO && !dto.productionId) {
+    if (dto.purpose === AssetPurpose.STORY_IMAGE) {
+      if (user.platformRole !== "SUPER_ADMIN") throw new ForbiddenException("공연 이야기를 관리할 권한이 없어요");
+      if (dto.productionId) throw new BadRequestException("공연 이야기 사진은 공연 작업 자료와 별도로 등록해 주세요");
+    } else if (dto.purpose !== AssetPurpose.PROFILE_PHOTO && !dto.productionId) {
       throw new BadRequestException("공연 파일은 productionId가 필요해요");
     }
 
@@ -238,7 +249,7 @@ export class AssetsService {
       ? this.r2.buildKey(policy.storagePrefix, `${randomUUID()}-${this.safeFileName(dto.fileName)}`)
       : this.buildStorageKey(policy.storagePrefix, dto.productionId ?? user.id, dto.fileName);
     const checksum = this.normalizeChecksum(dto.checksum);
-    if (dto.purpose === AssetPurpose.SHOWCASE_IMAGE && !checksum) {
+    if ((dto.purpose === AssetPurpose.SHOWCASE_IMAGE || dto.purpose === AssetPurpose.STORY_IMAGE) && !checksum) {
       throw new BadRequestException("공연 홍보 사진은 파일 확인값이 필요해요. 사진을 다시 선택해 주세요");
     }
     const asset = await this.prisma.asset.create({
@@ -325,6 +336,7 @@ export class AssetsService {
     if (!this.matchesSignature(query.signature, expectedSignature)) {
       throw new ForbiddenException("signed URL 서명이 올바르지 않아요");
     }
+    return asset.sizeBytes;
   }
 
   async storeMockObject(assetId: string, body: Buffer) {
@@ -332,9 +344,8 @@ export class AssetsService {
     if (!asset) {
       throw new NotFoundException("파일을 찾을 수 없어요");
     }
-    if (body.length > asset.sizeBytes) {
-      throw this.fileTooLargeException(asset.sizeBytes);
-    }
+    this.assertUploadSize(body.length, asset.sizeBytes);
+    if (body.length !== asset.sizeBytes) throw new BadRequestException("업로드된 파일 크기가 일치하지 않습니다. 파일을 다시 올려 주세요.");
     this.assertChecksumMatches(asset.checksum, body);
 
     if (this.r2 && this.inR2(asset.storageKey)) {
@@ -365,6 +376,22 @@ export class AssetsService {
     catch { throw new BadRequestException("파일 업로드가 완료되지 않았습니다. 파일을 다시 올린 뒤 첨부하세요."); }
     if (!fileStat.isFile() || asset.sizeBytes <= 0 || fileStat.size !== asset.sizeBytes) {
       throw new BadRequestException("업로드된 파일 크기가 일치하지 않습니다. 파일을 다시 올려 주세요.");
+    }
+  }
+
+  async readExactObject(asset: { id: string; storageKey: string; sizeBytes: number }) {
+    try {
+      if (this.r2 && this.inR2(asset.storageKey)) {
+        const body = await this.r2.read(asset.storageKey, asset.sizeBytes);
+        if (!body) throw new NotFoundException("업로드된 파일 본문을 찾을 수 없어요");
+        return body;
+      }
+      const stream = createReadStream(this.objectPath(asset.id), { end: asset.sizeBytes });
+      return await readExactBytes(stream, asset.sizeBytes);
+    } catch (error) {
+      if (error instanceof ObjectSizeMismatch) throw new BadRequestException("저장된 파일 크기가 바뀌었어요. 파일을 다시 올려 주세요");
+      if ((error as NodeJS.ErrnoException)?.code === "ENOENT") throw new NotFoundException("업로드된 파일 본문을 찾을 수 없어요");
+      throw error;
     }
   }
 
@@ -543,8 +570,9 @@ export class AssetsService {
       .join(", ");
   }
 
-  private fileTooLargeException(maxBytes: number) {
-    return new HttpException(
+  assertUploadSize(actualBytes: number, maxBytes: number) {
+    if (actualBytes <= maxBytes) return;
+    throw new HttpException(
       {
         statusCode: HttpStatus.PAYLOAD_TOO_LARGE,
         code: "PAYLOAD_TOO_LARGE",

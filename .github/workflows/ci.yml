@@ -46,8 +46,12 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: |
+            package-lock.json
             backend/package-lock.json
             frontend/package-lock.json
+
+      - name: Install browser test dependencies
+        run: npm ci
 
       - name: Install backend dependencies
         run: npm ci --prefix backend
@@ -68,3 +72,9 @@ jobs:
 
       - name: Build backend and frontend
         run: npm run build
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run release browser smoke with isolated PostgreSQL
+        run: node tests/smoke/mvp-release.cjs

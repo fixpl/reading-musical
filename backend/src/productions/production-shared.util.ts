@@ -35,11 +35,13 @@ export function assertDateRange(startDate: string | null | undefined, endDate: s
   }
 }
 
-export function titleTakenException(): ConflictException {
+export const PRODUCTION_TITLE_TAKEN_MESSAGE = "같은 이름을 사용 중인 공연이 있어요. 다른 이름을 입력해 주세요.";
+
+export function titleTakenException(message = PRODUCTION_TITLE_TAKEN_MESSAGE): ConflictException {
   return new ConflictException({
     code: "TITLE_TAKEN",
     field: "title",
-    message: "같은 공연명이 있어요. 날짜·지역을 붙여 주세요"
+    message
   });
 }
 

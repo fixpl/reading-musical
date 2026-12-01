@@ -1,3 +1,4 @@
+import { matchesRasterImage } from "../assets/raster-image";
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Prisma } from "@prisma/client";
@@ -322,14 +323,9 @@ export class ShowcaseService {
     const asset = await this.prisma.asset.findUnique({ where: { id } });
     this.assertImageAsset(asset, scope);
     const result = await this.assets.readMockObject(id);
-    if (result.body.length !== asset!.sizeBytes || !this.matchesImage(result.body, asset!.mime)) throw new BadRequestException("사진 파일을 읽을 수 없어요. 파일을 다시 올려 주세요");
+    if (result.body.length !== asset!.sizeBytes || !matchesRasterImage(result.body, asset!.mime)) throw new BadRequestException("사진 파일을 읽을 수 없어요. 파일을 다시 올려 주세요");
     if (asset!.checksum && asset!.checksum !== `sha256:${this.fingerprint(result.body)}`) throw new BadRequestException("사진 파일이 바뀌었어요. 파일을 다시 올려 주세요");
     return { body: result.body, mime: asset!.mime };
-  }
-  private matchesImage(body: Buffer, mime: string) {
-    if (mime === "image/png") return body.length >= 8 && body.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
-    if (mime === "image/jpeg") return body.length >= 3 && body[0] === 255 && body[1] === 216 && body[2] === 255;
-    return mime === "image/webp" && body.length >= 12 && body.subarray(0, 4).toString() === "RIFF" && body.subarray(8, 12).toString() === "WEBP";
   }
   private fingerprint(body: Buffer) { return createHash("sha256").update(body).digest("hex"); }
   private photoToken(userId: string, assetId: string, fingerprint: string) {

@@ -1,8 +1,14 @@
 <script lang="ts">
+  import { NativeSelect } from "$lib/components/ui/native-select";
   import { tick, untrack } from "svelte";
   import { page } from "$app/stores";
   import { toast } from "svelte-sonner";
   import { Button } from "$lib/components/ui/button";
+  import * as Dialog from "$lib/components/ui/dialog";
+  import { ConfirmDialog, type ConfirmAsk } from "$lib/components/ui/confirm-dialog";
+  import { ErrorPanel } from "$lib/components/ui/error-panel";
+  import { LoadingBlock } from "$lib/components/ui/loading-block";
+  import { PageHeader } from "$lib/components/ui/page-header";
   import { apiRequest, uploadSignedObject } from "$lib/api/client";
   import { buildPerformanceTimeline, formatTimelineTime, parseTimelineTime, type TimelineAsset, type TimelineCue, type TimelineItem, type TimelineScene } from "$lib/domain/performance-timeline";
   import { syncMedia } from "$lib/actions/sync-media";
@@ -15,6 +21,11 @@
 
   type Board = { production: { id: string; title: string; backgroundAsset?: TimelineAsset | null }; tracks: Array<{ id: string; name: string }>; scenes: TimelineScene[]; cues: TimelineCue[]; characters?: Array<{ id: string; name: string }>; viewer: { canManageTracks: boolean; editableTrackIds: string[]; myCharacterIds: string[]; myTrackIds?: string[] } };
   type Signed = { url: string; expiresAt?: string };
+  // 미디어 목록 조회에는 원본 파일명이 함께 와요. 선택 항목에는 보관 경로 대신 이 이름을 보여 줘요.
+  type LibraryAsset = TimelineAsset & { fileName?: string | null };
+  const ASSET_KIND_LABELS: Record<string, string> = { IMAGE: "이미지", VIDEO: "영상", AUDIO: "음원" };
+  const libraryLabel = (asset: LibraryAsset) =>
+    `${ASSET_KIND_LABELS[asset.kind] ?? "자료"} · ${asset.fileName || (asset.storageKey.split("/").at(-1) ?? "이름 없음").replace(/^[0-9a-f-]{36}-/i, "")}`;
   // 연습 화면은 초 단위로만 보여 준다(제작 메모 줄의 1ms가 합쳐져 ".001"이 보이지 않게).
   const clock = (ms: number) => formatTimelineTime(Math.floor(ms / 1000) * 1000);
   const pid = $derived($page.params.pid ?? "");
@@ -55,7 +66,8 @@
   let startInput = $state("");
   let durationInput = $state("");
   let assetInput = $state("");
-  let library = $state<TimelineAsset[]>([]);
+  let library = $state<LibraryAsset[]>([]);
+  let confirmation: { ask: ConfirmAsk };
   let saving = $state(false);
   let uploading = $state(false);
   // 장·막 구성(장면별 악보·반주)을 연습 화면에 함께 보여준다 — 없어도 연습 진행에는 지장 없음.
@@ -202,7 +214,7 @@
       // 배우·스태프는 처음부터 내 파트만 보이게 하고, 운영자는 전체를 본다.
       onlyMine = !result.viewer.canManageTracks && result.viewer.myCharacterIds.length + (result.viewer.myTrackIds?.length ?? 0) > 0;
     } catch (cause) {
-      if (!signal?.aborted && id === pid) error = cause instanceof Error ? cause.message : "연습 자료를 불러오지 못했어요";
+      if (!signal?.aborted && id === pid) error = cause instanceof Error ? cause.message : "연습 자료를 불러오지 못했어요.";
     } finally {
       if (!signal?.aborted && id === pid) loading = false;
     }
@@ -263,7 +275,7 @@
     const promise = apiRequest<Signed>(`/assets/${assetId}/url`).then((result) => {
       if (productionId === pid) signed = { ...signed, [assetId]: result };
     }).catch((cause) => {
-      if (productionId === pid) { playing = false; mediaError = cause instanceof Error ? cause.message : "미디어 주소를 불러오지 못했어요"; }
+      if (productionId === pid) { playing = false; mediaError = cause instanceof Error ? cause.message : "미디어를 불러오지 못했어요."; }
     }).finally(() => signing.delete(assetId));
     signing.set(assetId, promise);
     await promise;
@@ -278,12 +290,19 @@
     nowMs = Math.max(0, Math.min(timeline.totalMs, value));
     clockRevision += 1;
   }
-  function changeScript(select: HTMLSelectElement) {
-    if (recordDirty && !window.confirm("저장하지 않은 개인 메모나 완료 표시가 있어요. 변경을 버리고 연습 기준을 바꿀까요?")) {
+  async function changeScript(select: HTMLSelectElement) {
+    const next = select.value;
+    if (recordDirty) {
       select.value = selectedScript;
-      return;
+      const { confirmed } = await confirmation.ask({
+        title: "연습 기준을 바꿀까요?",
+        description: "저장하지 않은 개인 메모나 완료 표시가 있어요. 바꾸면 저장하지 않은 내용이 사라져요.",
+        confirmLabel: "연습 기준 바꾸기",
+        destructive: true
+      });
+      if (!confirmed) return;
     }
-    selectedScript = select.value;
+    selectedScript = next;
     selectedScene = "";
     selectedCharacter = board?.viewer.myCharacterIds[0] ?? "";
     playing = false;
@@ -343,10 +362,10 @@
       const productionId = pid;
       library = [];
       try {
-        const assets = await apiRequest<TimelineAsset[]>(`/assets?productionId=${productionId}`);
+        const assets = await apiRequest<LibraryAsset[]>(`/assets?productionId=${productionId}`);
         if (productionId === pid && editing?.id === item.id) library = assets;
       } catch (cause) {
-        if (productionId === pid && editing?.id === item.id) toast.error(cause instanceof Error ? cause.message : "미디어 목록을 읽지 못했어요");
+        if (productionId === pid && editing?.id === item.id) toast.error(cause instanceof Error ? cause.message : "미디어 목록을 불러오지 못했어요.");
       }
     }
   }
@@ -358,12 +377,12 @@
     try {
       const startMs = parseTimelineTime(startInput);
       const seconds = durationInput.trim() ? Number(durationInput) : null;
-      if (seconds !== null && (!Number.isFinite(seconds) || seconds <= 0 || seconds > (item.kind === "cue" ? 3600 : 86400) || (item.kind === "cue" && !Number.isInteger(seconds)))) throw new Error("길이는 0보다 커야 하며, 큐는 정수 초(최대 3600초)로 입력해 주세요");
-      if (startMs !== null && seconds !== null && startMs + seconds * 1000 > 86_400_000) throw new Error("종료 시각은 공연 시작 후 24시간 이내로 입력해 주세요");
+      if (seconds !== null && (!Number.isFinite(seconds) || seconds <= 0 || seconds > (item.kind === "cue" ? 3600 : 86400) || (item.kind === "cue" && !Number.isInteger(seconds)))) throw new Error("길이는 0보다 커야 하며, 큐는 정수 초(최대 3600초)로 입력해 주세요.");
+      if (startMs !== null && seconds !== null && startMs + seconds * 1000 > 86_400_000) throw new Error("종료 시각은 공연 시작 후 24시간 이내로 입력해 주세요.");
       saving = true;
       if (item.kind === "line") {
         const durationMs = seconds === null ? null : Math.round(seconds * 1000);
-        if (durationMs !== null && durationMs < 1) throw new Error("대사 길이는 최소 0.001초로 입력해 주세요");
+        if (durationMs !== null && durationMs < 1) throw new Error("대사 길이는 최소 0.001초로 입력해 주세요.");
         const updated = await apiRequest<{ updatedAt: string }>(`/productions/${productionId}/blocks/${item.id}`, { method: "PATCH", body: JSON.stringify({ startMs, durationMs, expectedUpdatedAt: item.block?.updatedAt }) });
         if (productionId !== pid || !board) return;
         board = { ...board, scenes: board.scenes.map((scene) => ({ ...scene, blocks: scene.blocks?.map((block) => block.id === item.id ? { ...block, startMs, durationMs, updatedAt: updated.updatedAt } : block) })) };
@@ -373,8 +392,8 @@
         board = { ...board, cues: board.cues.map((cue) => cue.id === item.id ? updated : cue) };
       }
       editing = null;
-      toast.success("시간표를 저장했어요");
-    } catch (cause) { toast.error(cause instanceof Error ? cause.message : "저장하지 못했어요"); }
+      toast.success("시간표를 저장했어요.");
+    } catch (cause) { toast.error(cause instanceof Error ? cause.message : "시간표를 저장하지 못했어요. 잠시 뒤 다시 시도해 주세요."); }
     finally { saving = false; }
   }
   async function upload(event: Event) {
@@ -382,7 +401,7 @@
     const file = input.files?.[0];
     input.value = "";
     if (!file || !board?.viewer.canManageTracks) return;
-    if (file.size > 500 * 1024 * 1024) { toast.error("500MB 이하 파일을 선택해 주세요"); return; }
+    if (file.size > 500 * 1024 * 1024) { toast.error("500MB 이하 파일을 선택해 주세요."); return; }
     const productionId = pid;
     const editorId = editing?.id;
     uploading = true;
@@ -393,22 +412,23 @@
       library = [created.asset, ...library];
       assetInput = created.asset.id;
       toast.success("업로드했어요. 시간표 저장을 누르면 이 큐에 연결돼요.");
-    } catch (cause) { toast.error(cause instanceof Error ? cause.message : "업로드하지 못했어요"); }
+    } catch (cause) { toast.error(cause instanceof Error ? cause.message : "업로드하지 못했어요. 잠시 뒤 다시 시도해 주세요."); }
     finally { uploading = false; }
   }
 </script>
 
 <svelte:window onkeydown={keyboard} />
 <svelte:document onvisibilitychange={() => { if (document.hidden) playing = false; }} />
-<svelte:head><title>개인 연습 · 시간표 — {board?.production.title ?? "공연"}</title></svelte:head>
+<svelte:head><title>개인 연습 — {board?.production.title ?? "공연"}</title></svelte:head>
 
 <div class="mx-auto w-full min-w-0 max-w-6xl space-y-5">
-  <header class="flex flex-wrap items-start justify-between gap-3">
-    <div><h1 class="text-2xl font-bold">개인 연습</h1><p class="text-muted-foreground mt-1 text-sm">내 속도로 연습해요. 다른 사람의 진행에는 영향을 주지 않아요.</p></div>
-    <div class="flex flex-wrap gap-2">{#if board?.viewer.canManageTracks}<Button href={`/app/p/${pid}/composition`} variant="outline" class="min-h-11">대본 구성</Button><Button href={`/app/p/${pid}/cuesheet`} variant="outline" class="min-h-11">큐시트 편집</Button>{:else}<Button href={`/app/p/${pid}/board`} variant="outline" class="min-h-11">팀 대화</Button>{/if}</div>
-  </header>
-  {#if loading}<p class="bg-card rounded-2xl border p-8" role="status">연습 자료를 불러오고 있어요…</p>
-  {:else if error}<section class="bg-card rounded-2xl border p-6" role="alert"><p>{error}</p><Button class="mt-4" onclick={() => { loading = true; error = ""; void load(pid); }}>다시 불러오기</Button></section>
+  <PageHeader title="개인 연습" description="다른 사람의 진행에는 영향을 주지 않아요.">
+    {#snippet actions()}
+      {#if board?.viewer.canManageTracks}<Button href={`/app/p/${pid}/composition`} variant="outline" class="min-h-11">대본 구성</Button><Button href={`/app/p/${pid}/cuesheet`} variant="outline" class="min-h-11">큐시트 편집</Button>{:else}<Button href={`/app/p/${pid}/board`} variant="outline" class="min-h-11">팀 대화</Button>{/if}
+    {/snippet}
+  </PageHeader>
+  {#if loading}<LoadingBlock lines={6} />
+  {:else if error}<ErrorPanel title="연습 자료를 불러오지 못했어요" message={error} onRetry={() => { loading = true; error = ""; void load(pid); }} />
   {:else if board}
     {#if deepLinkError}<p role="alert" class="text-destructive rounded-xl border p-3 text-sm">{deepLinkError}</p>{/if}
     {#if compositionError}<p role="alert" class="text-destructive rounded-xl border p-3 text-sm">장·막 구성을 불러오지 못했어요. {compositionError} 최신 대본을 확인하려면 다시 불러와 주세요.</p>{/if}
@@ -416,9 +436,9 @@
       {#if scripts.length}
         <div class="grid items-center gap-2.5 border-b py-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] sm:gap-5">
           <label class="grid min-w-0 gap-1.5 text-sm font-medium">연습 기준
-            <select class="bg-background min-h-11 w-full rounded-lg border px-3" value={selectedScript} onchange={(event) => changeScript(event.currentTarget)}>
+            <NativeSelect class="w-full" value={selectedScript} onchange={(event) => changeScript(event.currentTarget)}>
               {#each scripts as script (script.id)}<option value={script.id}>{script.title}</option>{/each}
-            </select>
+            </NativeSelect>
           </label>
           <p class="text-muted-foreground text-sm leading-6">{fromComposition
             ? scripts.length > 1 ? "장면 배치에 맞춰 재생해요. 대본에 입력한 시간은 ‘원문 시간’에서 확인할 수 있어요." : "장면 배치에 맞춰 재생해요."
@@ -428,9 +448,9 @@
       <details class="py-1">
         <summary class="min-h-11 cursor-pointer py-3 text-sm font-semibold">배역 · 장면 · 담당 큐 <span class="text-muted-foreground font-normal">· {characters.find((character) => character.id === selectedCharacter)?.name ?? (myTrackIds.length ? '담당 큐' : '전체 보기')}</span></summary>
         <div class="grid gap-3 sm:grid-cols-3">
-          <label class="grid gap-1 text-sm font-medium">장면 · 반복 구간<select class="bg-background min-h-11 w-full rounded-lg border px-3" value={selectedScene} onchange={(event) => { selectedScene = event.currentTarget.value; playing = false; seek(fromComposition ? compositionSections.find((section) => section.id === selectedScene)?.timing.startMs ?? 0 : timeline.items.find((item) => !selectedScene || item.sceneId === selectedScene)?.startMs ?? 0); }}><option value="">전체 공연</option>{#each scenes as scene (scene.id)}<option value={scene.id}>{scene.act.title} · {scene.title}</option>{/each}</select></label>
-          <label class="grid gap-1 text-sm font-medium">내 배역 강조<select class="bg-background min-h-11 w-full rounded-lg border px-3" bind:value={selectedCharacter}><option value="">모든 배역</option>{#each characters as character (character.id)}<option value={character.id}>{character.name}</option>{/each}</select></label>
-          <label class="grid gap-1 text-sm font-medium">담당 큐 트랙<select class="bg-background min-h-11 w-full rounded-lg border px-3" bind:value={selectedTrack}><option value="">내 배정 트랙</option>{#each board.tracks as track (track.id)}<option value={track.id}>{track.name}</option>{/each}</select></label>
+          <label class="grid gap-1 text-sm font-medium">장면 · 반복 구간<NativeSelect class="w-full" value={selectedScene} onchange={(event) => { selectedScene = event.currentTarget.value; playing = false; seek(fromComposition ? compositionSections.find((section) => section.id === selectedScene)?.timing.startMs ?? 0 : timeline.items.find((item) => !selectedScene || item.sceneId === selectedScene)?.startMs ?? 0); }}><option value="">전체 공연</option>{#each scenes as scene (scene.id)}<option value={scene.id}>{scene.act.title} · {scene.title}</option>{/each}</NativeSelect></label>
+          <label class="grid gap-1 text-sm font-medium">내 배역 강조<NativeSelect class="w-full" bind:value={selectedCharacter}><option value="">모든 배역</option>{#each characters as character (character.id)}<option value={character.id}>{character.name}</option>{/each}</NativeSelect></label>
+          <label class="grid gap-1 text-sm font-medium">담당 큐 트랙<NativeSelect class="w-full" bind:value={selectedTrack}><option value="">내 배정 트랙</option>{#each board.tracks as track (track.id)}<option value={track.id}>{track.name}</option>{/each}</NativeSelect></label>
         </div>
         <p class="text-muted-foreground pb-3 pt-2 text-xs">Space 키로 재생하거나 멈춰요. 방향키로 이전·다음 대사에 이동해요.</p>
       </details>
@@ -448,11 +468,11 @@
               <Button variant="ghost" class="min-h-11 lg:hidden" aria-expanded={showVideo} aria-controls="rehearsal-stage" onclick={() => showVideo = !showVideo}>{showVideo ? "영상 접기" : "영상 펼치기"}</Button>
             </div>
             <details class="border-t pt-1">
-              <summary class="text-muted-foreground min-h-11 cursor-pointer py-3 text-xs font-medium">반복·배속 · 메모 · 영상 저장</summary>
+              <summary class="text-muted-foreground min-h-11 cursor-pointer py-3 text-xs font-medium">반복·배속 · 메모 · 영상 파일</summary>
               <div class="mt-2 space-y-3">
-                <div class="flex flex-wrap items-center justify-between gap-3 text-sm"><label class="flex min-h-11 items-center gap-2"><input class="accent-primary size-4" type="checkbox" bind:checked={repeat} />선택 구간 반복</label><label class="flex items-center gap-2">재생 속도<select class="bg-background min-h-11 rounded-lg border px-3" bind:value={speed}>{#each [0.5, 0.75, 1, 1.25, 1.5] as rate (rate)}<option value={rate}>{rate}×</option>{/each}</select></label></div>
+                <div class="flex flex-wrap items-center justify-between gap-3 text-sm"><label class="flex min-h-11 items-center gap-2"><input class="accent-primary size-4" type="checkbox" bind:checked={repeat} />선택 구간 반복</label><label class="flex items-center gap-2">재생 속도<NativeSelect bind:value={speed}>{#each [0.5, 0.75, 1, 1.25, 1.5] as rate (rate)}<option value={rate}>{rate}×</option>{/each}</NativeSelect></label></div>
                 <div class="grid grid-cols-2 gap-2"><Button variant="outline" class="min-h-11" onclick={() => memoComposer?.start()}>이 시점에 메모</Button><Button variant="outline" class="min-h-11" onclick={project}>영상 전체화면</Button></div>
-                <Button variant="outline" class="min-h-11 w-full" disabled={!timeline.totalMs} onclick={() => { playing = false; exporting = true; }}>MP4로 저장</Button>
+                <Button variant="outline" class="min-h-11 w-full" disabled={!timeline.totalMs} onclick={() => { playing = false; exporting = true; }}>영상 파일로 받기</Button>
               </div>
             </details>
           </div>
@@ -504,7 +524,7 @@
               </div>
             </div>
             {#if noteCount}
-              <label class="text-muted-foreground flex items-center gap-2 text-xs"><input type="checkbox" bind:checked={showNotes} /><span aria-hidden="true">📝</span> 제작 메모 보기 ({noteCount})</label>
+              <label class="text-muted-foreground flex items-center gap-2 text-xs"><input type="checkbox" bind:checked={showNotes} />제작 메모 보기 ({noteCount})</label>
             {/if}
             {#if hasMine}
               <div class="bg-primary/5 flex flex-wrap items-center gap-2 rounded-lg px-3 py-2 text-xs">
@@ -522,8 +542,8 @@
               {/if}
               {@const mine = isMyRehearsalItem(item, myCharacterIds, myTrackIds)}
               {@const active = item.startMs <= nowMs && nowMs < item.startMs + item.durationMs}
-              <article role="listitem" data-row={item.id} class={["grid min-w-0 gap-2 border-b border-s-4 px-3 py-2", fromComposition ? "grid-cols-[3.75rem_minmax(0,1fr)_auto]" : timeline.totalMs >= 3_600_000 ? "grid-cols-[7rem_minmax(0,1fr)_auto]" : "grid-cols-[5rem_minmax(0,1fr)_auto]", active ? "border-s-primary bg-primary/15" : mine ? "border-s-amber-400" : "border-s-transparent", hasMine && !mine && !active && "opacity-60", item.kind === "cue" && !active && "bg-muted/40", item.block?.type === "NOTE" && !active && "bg-amber-500/8"]}>
-                <button type="button" class="text-primary min-h-9 text-start font-mono text-sm" onclick={() => { follow = true; seek(item.startMs); }} aria-label={`${rowTime(item)} 시점으로 이동`}>{rowTime(item)}</button>
+              <article role="listitem" data-row={item.id} class={["grid min-w-0 gap-2 border-b border-s-4 px-3 py-2", fromComposition ? "grid-cols-[3.75rem_minmax(0,1fr)_auto]" : timeline.totalMs >= 3_600_000 ? "grid-cols-[7rem_minmax(0,1fr)_auto]" : "grid-cols-[5rem_minmax(0,1fr)_auto]", active ? "border-s-primary bg-primary/15" : mine ? "border-s-warning" : "border-s-transparent", hasMine && !mine && !active && "opacity-60", item.kind === "cue" && !active && "bg-muted/40", item.block?.type === "NOTE" && !active && "bg-warning/10"]}>
+                <button type="button" class="text-primary min-h-11 text-start font-mono text-sm" onclick={() => { follow = true; seek(item.startMs); }} aria-label={`${rowTime(item)} 시점으로 이동`}>{rowTime(item)}</button>
                 <!-- 줄(대사·큐)을 누르면 그 시점으로 이동한다. 글자를 드래그해 복사하는 중이면 이동하지 않는다. -->
                 <div
                   class="hover:bg-muted/40 -m-1 min-w-0 cursor-pointer rounded-md p-1"
@@ -532,17 +552,17 @@
                   onclick={() => { if (window.getSelection()?.toString()) return; follow = true; seek(item.startMs); }}
                   onkeydown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); follow = true; seek(item.startMs); } }}
                 >
-                  <p class="text-muted-foreground flex flex-wrap items-center gap-x-2 text-[13px]">
+                  <p class="text-muted-foreground flex flex-wrap items-center gap-x-2 text-sm">
                     {#if item.kind === "cue"}<span class="text-foreground font-semibold">{board.tracks.find((track) => track.id === item.cue?.trackId)?.name ?? "큐"} · {item.cue?.cueNumber}</span>{#if item.cue?.trigger}<span>계기: {item.cue.trigger}</span>{/if}{#if item.cue?.asset}<span>{item.cue.asset.kind === "IMAGE" ? "배경" : item.cue.asset.kind === "VIDEO" ? "영상" : "음원"} 연결</span>{/if}
-                    {:else if item.block?.type === "NOTE"}<span class="rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300"><span aria-hidden="true">📝</span> 제작 메모</span>
-                    {:else if item.block?.type === "STAGE_DIRECTION"}<span class="bg-muted text-muted-foreground rounded px-1.5 py-0.5 text-[11px] font-semibold"><span aria-hidden="true">🎭</span> 지문</span>
+                    {:else if item.block?.type === "NOTE"}<span class="rounded bg-warning/10 px-1.5 py-0.5 text-2xs font-semibold text-warning">제작 메모</span>
+                    {:else if item.block?.type === "STAGE_DIRECTION"}<span class="bg-muted text-muted-foreground rounded px-1.5 py-0.5 text-2xs font-semibold">지문</span>
                     {:else}<span class="text-foreground font-semibold">{item.block?.character?.name ?? "해설"}</span>{#if item.block?.type === "LYRIC"}<span>♪ 가사</span>{/if}{/if}
                     {#if mine}<span class="text-primary font-semibold">{item.kind === "cue" ? "담당 큐" : "내 대사"}</span>{/if}
                   </p>
                   <p class={["mt-0.5 whitespace-pre-wrap break-words text-base leading-relaxed", item.block?.type === "STAGE_DIRECTION" && "text-muted-foreground italic", item.block?.type === "NOTE" && "text-muted-foreground text-sm"]}>{item.block?.text ?? item.cue?.content}</p>
                   <span class="sr-only">{rowTime(item)} 시점으로 이동</span>
                 </div>
-                {#if canEdit(item)}<Button variant="outline" class="min-h-9 self-start" onclick={() => openEditor(item)}>시간</Button>{/if}
+                {#if canEdit(item)}<Button variant="outline" class="min-h-11 self-start" aria-label={`${rowTime(item)} ${item.kind === "cue" ? "큐" : "대사"} 시간 수정`} onclick={() => openEditor(item)}>시간 수정</Button>{/if}
               </article>
             {/each}
           </div>
@@ -584,19 +604,25 @@
     {/if}
     {#if exporting}<TimelineExportDialog source={exportSource} {nowMs} productionTitle={board.production.title} onClose={() => exporting = false} />{/if}
     {#if editing}
-      <section class="bg-card fixed inset-x-3 bottom-20 z-40 mx-auto max-h-[78dvh] max-w-lg overflow-y-auto rounded-2xl border p-5 shadow-xl" aria-label="시간표 편집">
-        <div class="flex items-center justify-between gap-2"><h2 class="font-bold">{editing.kind === "line" ? "대사" : "큐"} 시간 수정</h2><Button variant="ghost" disabled={saving || uploading} onclick={() => editing = null}>닫기</Button></div>
-        <p class="text-muted-foreground mt-2 line-clamp-3 text-sm">{editing.block?.text ?? editing.cue?.content}</p>
-        <form class="mt-4 grid gap-4" onsubmit={saveTiming}>
-          <label class="grid gap-1 text-sm">시작 시각 · 공연 시작 기준<input class="bg-background min-h-11 rounded-lg border px-3" type="text" inputmode="decimal" placeholder="예: 01:23.500 또는 83.5초 → 83.5" bind:value={startInput} /><span class="text-muted-foreground text-xs">분:초 또는 숫자(초). 비워 두면 자동으로 배치해요.</span></label>
+      <Dialog.Root open onOpenChange={(open) => { if (!open && !saving && !uploading) editing = null; }}>
+        <Dialog.Content class="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+          <Dialog.Header>
+            <Dialog.Title>{editing.kind === "line" ? "대사" : "큐"} 시간 수정</Dialog.Title>
+            <Dialog.Description class="line-clamp-3">{editing.block?.text ?? editing.cue?.content}</Dialog.Description>
+          </Dialog.Header>
+          <form class="grid gap-4" onsubmit={saveTiming}>
+          <label class="grid gap-1 text-sm">시작 시각 · 공연 시작 기준<input class="bg-background min-h-11 rounded-lg border px-3" type="text" inputmode="decimal" placeholder="예: 01:23.5 또는 83.5" bind:value={startInput} /><span class="text-muted-foreground text-xs">분:초 또는 숫자(초). 비워 두면 자동으로 배치해요.</span></label>
           <label class="grid gap-1 text-sm">길이(초)<input class="bg-background min-h-11 rounded-lg border px-3" type="text" inputmode="decimal" placeholder="빈 값은 자동 길이" bind:value={durationInput} /></label>
-          {#if editing.kind === "cue"}<label class="grid gap-1 text-sm">배경 이미지 · 영상 · 음원<select class="bg-background min-h-11 min-w-0 rounded-lg border px-3" bind:value={assetInput}><option value="">연결 없음</option>{#each library as asset (asset.id)}<option value={asset.id}>{asset.kind} · {asset.storageKey.split("/").at(-1)}</option>{/each}</select></label>{#if board.viewer.canManageTracks}<label class="grid gap-1 text-sm">새 미디어 업로드<input class="min-h-11 max-w-full text-sm" type="file" accept="image/png,image/jpeg,image/webp,video/mp4,video/webm,video/quicktime,audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/aac,audio/x-m4a" onchange={upload} disabled={uploading || saving} /><span class="text-muted-foreground text-xs">{uploading ? "업로드 중…" : "PNG·JPG·WebP / MP4·WebM / 음원. 업로드한 뒤 시간표를 저장해야 해요."}</span></label>{/if}{/if}
+          {#if editing.kind === "cue"}<label class="grid gap-1 text-sm">배경 이미지 · 영상 · 음원<NativeSelect class="min-w-0" bind:value={assetInput}><option value="">연결 없음</option>{#each library as asset (asset.id)}<option value={asset.id}>{libraryLabel(asset)}</option>{/each}</NativeSelect></label>{#if board.viewer.canManageTracks}<label class="grid gap-1 text-sm">새 미디어 업로드<input class="min-h-11 max-w-full text-sm" type="file" accept="image/png,image/jpeg,image/webp,video/mp4,video/webm,video/quicktime,audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/aac,audio/x-m4a" onchange={upload} disabled={uploading || saving} /><span class="text-muted-foreground text-xs">{uploading ? "업로드 중…" : "PNG·JPG·WebP / MP4·WebM / 음원. 업로드한 뒤 시간표를 저장해야 해요."}</span></label>{/if}{/if}
           <div class="flex gap-2"><Button type="button" variant="outline" class="min-h-11" onclick={() => { startInput = ""; durationInput = ""; }}>자동 배치로</Button><Button type="submit" class="min-h-11 flex-1" disabled={saving || uploading}>{saving ? "저장 중…" : "시간표 저장"}</Button></div>
         </form>
-      </section>
+        </Dialog.Content>
+      </Dialog.Root>
     {/if}
   {/if}
 </div>
+
+<ConfirmDialog bind:this={confirmation} />
 
 <style>
   .stage-screen:fullscreen, .stage-screen.manual-fullscreen { width: 100vw; height: 100dvh; aspect-ratio: auto; border-radius: 0; padding: 5vh 5vw; }

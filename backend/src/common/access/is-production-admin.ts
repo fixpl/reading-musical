@@ -7,7 +7,7 @@ import type { RequestUser } from "../types/request-user";
  * 삭제 공연·사용자 활성 상태는 호출부의 접근 검증에서 확인한다.
  */
 export async function isProductionAdmin(
-  prisma: PrismaService,
+  prisma: Pick<PrismaService, "production" | "user">,
   user: RequestUser,
   productionId: string
 ): Promise<boolean> {

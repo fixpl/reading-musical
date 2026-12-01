@@ -6,6 +6,9 @@
   import * as Sidebar from "$lib/components/ui/sidebar";
   import { Separator } from "$lib/components/ui/separator";
   import { Skeleton } from "$lib/components/ui/skeleton";
+  import { ErrorPanel } from "$lib/components/ui/error-panel";
+  import AssistantTrigger from "$lib/components/assistant/AssistantTrigger.svelte";
+  import { useAssistantPanel } from "$lib/components/assistant/panel.svelte";
   import AdminUserMenu from "$lib/components/admin/admin-user-menu.svelte";
   import SidebarNavigationSync from "$lib/components/app/sidebar-navigation-sync.svelte";
   import { fetchCurrentUser, type CurrentUser } from "$lib/api/auth";
@@ -35,9 +38,11 @@
   import SearchIcon from "@lucide/svelte/icons/search";
 
   let { children } = $props();
+  const assistant = useAssistantPanel();
 
   let user = $state<CurrentUser | null>(null);
   let checking = $state(true);
+  let authError = $state("");
   let mounted = false;
   let unread = $state(0);
   let myProductions = $state<MyProduction[]>([]);
@@ -82,25 +87,42 @@
     return () => { active = false; };
   });
 
+  $effect(() => {
+    const title = myProductions.find((item) => item.id === pid)?.title;
+    assistant.production = pid && title ? { id: pid, title } : null;
+  });
+
   const currentTitle = $derived(workspaceTitle($page.url.pathname, pid, navigation.production, navigation.manage));
 
   onMount(() => {
     mounted = true;
-    const session = captureSession();
-    void (async () => {
-      const me = await fetchCurrentUser();
-      // 파괴된 이전 계정 화면의 늦은 인증 결과로 현재 계정을 이동시키지 않는다.
-      if (!mounted || !isCurrentSession(session)) return;
-      if (!me) {
-        await goto(`/login?next=${encodeURIComponent($page.url.pathname + $page.url.search)}`);
-        return;
-      }
-      user = me;
-      checking = false;
-      void loadSidebarData();
-    })();
+    void verify();
     return () => { mounted = false; };
   });
+
+  async function verify() {
+    const session = captureSession();
+    authError = "";
+    checking = true;
+    let me: CurrentUser | null;
+    try {
+      me = await fetchCurrentUser({ fresh: true });
+    } catch {
+      // 일시적인 서버·네트워크 오류는 로그인 화면으로 보내지 않고 다시 시도하게 한다.
+      if (mounted && isCurrentSession(session)) authError = "계정 정보를 확인하지 못했어요. 잠시 뒤에 다시 시도해 주세요.";
+      return;
+    }
+    // 파괴된 이전 계정 화면의 늦은 인증 결과로 현재 계정을 이동시키지 않는다.
+    if (!mounted || !isCurrentSession(session)) return;
+    assistant.authorize(me);
+    if (!me) {
+      await goto(`/login?next=${encodeURIComponent($page.url.pathname + $page.url.search)}`);
+      return;
+    }
+    user = me;
+    checking = false;
+    void loadSidebarData();
+  }
 
   // 이벤트 정리 함수가 실행되도록 비동기 인증 조회와 별도 등록한다.
   onMount(() => {
@@ -126,9 +148,13 @@
   <title>{currentTitle} — {siteName}</title>
 </svelte:head>
 
-{#if checking}
+{#if authError}
+  <div class="flex min-h-dvh items-center justify-center px-6">
+    <ErrorPanel class="w-full max-w-md" title="계정을 확인하지 못했어요" message={authError} onRetry={() => void verify()} />
+  </div>
+{:else if checking}
   <div class="flex min-h-dvh items-center justify-center">
-    <div class="w-full max-w-md space-y-3 px-6">
+    <div role="status" aria-label="계정을 확인하는 중" class="w-full max-w-md space-y-3 px-6">
       <Skeleton class="h-8 w-1/3" />
       <Skeleton class="h-24 w-full" />
       <Skeleton class="h-24 w-full" />
@@ -261,6 +287,17 @@
                     </Sidebar.MenuButton>
                   </Sidebar.MenuItem>
                 {/each}
+                {#if myProductions.length > 6}
+                  <Sidebar.MenuItem>
+                    <Sidebar.MenuButton>
+                      {#snippet child({ props })}
+                        <a href="/app" {...props}>
+                          <span class="truncate">전체 보기 ({myProductions.length}개)</span>
+                        </a>
+                      {/snippet}
+                    </Sidebar.MenuButton>
+                  </Sidebar.MenuItem>
+                {/if}
               </Sidebar.Menu>
             </Sidebar.Group>
           {/if}
@@ -306,9 +343,10 @@
 
     <Sidebar.Inset class="min-w-0">
       <header class="bg-background/95 sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b px-4 backdrop-blur">
-        <Sidebar.Trigger class="-ms-1 size-11" aria-label="공연 메뉴 열기" />
+        <Sidebar.Trigger class="-ms-1 size-11" aria-label={pid ? "공연 메뉴 열기" : "메뉴 열기"} />
         <Separator orientation="vertical" class="me-2 data-[orientation=vertical]:h-4" />
-        <div class="min-w-0 flex-1"><p class="truncate text-sm font-semibold">{productionTitle ?? currentTitle}</p>{#if pid}<p class="text-muted-foreground truncate text-[11px]">{currentTitle}</p>{/if}</div>
+        <div class="min-w-0 flex-1"><p class="truncate text-sm font-semibold">{productionTitle ?? currentTitle}</p>{#if pid}<p class="text-muted-foreground truncate text-xs">{currentTitle}</p>{/if}</div>
+        <AssistantTrigger />
         {#if pid}<a href="/app/notifications" class="relative flex size-11 shrink-0 items-center justify-center rounded-xl hover:bg-accent focus-visible:outline-2" aria-label={`알림${unread ? ` ${unread}개 읽지 않음` : ''}`}><BellIcon class="size-5" />{#if unread > 0}<span class="bg-primary absolute end-1 top-1 size-2 rounded-full"></span>{/if}</a>{/if}
       </header>
       <main id="workspace-main" tabindex="-1" class="flex min-w-0 flex-1 flex-col gap-5 p-4 pt-5 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:p-6 md:pb-6" aria-label={currentTitle}>
@@ -316,7 +354,7 @@
       </main>
       {#if !pid}
         <div class="pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0">
-          <SiteFooter site={$page.data.site ?? null} errorMessage={$page.data.siteError ?? ""} />
+          <SiteFooter compact site={$page.data.site ?? null} errorMessage={$page.data.siteError ?? ""} />
         </div>
       {/if}
       <nav aria-label="모바일 빠른 메뉴" class="bg-background/95 fixed inset-x-0 bottom-0 z-30 grid {pid ? 'grid-cols-5' : 'grid-cols-4'} border-t px-2 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">

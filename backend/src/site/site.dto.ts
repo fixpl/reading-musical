@@ -1,5 +1,5 @@
 import { Type, Transform } from "class-transformer";
-import { IsBoolean, IsDateString, IsEmail, IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Length, Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested } from "class-validator";
+import { IsBoolean, IsDateString, IsEmail, IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested } from "class-validator";
 import { LEGAL_KINDS } from "./site-policy";
 const trim = ({ value }: { value: unknown }) => typeof value === "string" ? value.trim() : value;
 
@@ -27,6 +27,7 @@ export class SaveSiteSettingsDto {
 export class SaveLegalDocumentDto {
   @IsIn(LEGAL_KINDS) kind!: (typeof LEGAL_KINDS)[number];
   @IsInt() @Min(0) expectedVersion!: number;
+  @IsOptional() @Matches(/^[a-f0-9]{64}$/) expectedRevision?: string;
   @Transform(trim) @IsString() @Length(1, 200) title!: string;
   @IsString() @MaxLength(100000) body!: string;
   @IsString() @MaxLength(4000) purpose!: string;
@@ -35,6 +36,12 @@ export class SaveLegalDocumentDto {
   @IsString() @MaxLength(4000) refusal!: string;
   @IsDateString() effectiveAt!: string;
   @IsBoolean() publish!: boolean;
+}
+export class CorrectLegalDocumentDto {
+  @Matches(/^[a-f0-9]{64}$/) expectedRevision!: string;
+  @Transform(trim) @IsString() @Length(1, 200) title!: string;
+  @Transform(trim) @IsString() @Length(1, 100000) body!: string;
+  @Transform(trim) @IsString() @Length(1, 500) reason!: string;
 }
 export class PolicyVersionsDto {
   @IsOptional() @IsUUID() termsDocumentId?: string;

@@ -25,6 +25,7 @@ export type RecruitmentApplication = {
   id: string; roundId: string; positionId: string; userId: string; applicantName: string;
   status: RecruitmentApplicationStatus; revision: number; message: string; availability: string;
   reviewMessage: string | null; membershipId: string | null; createdAt: string; updatedAt: string;
+  canOpenRecruitment: boolean;
   position: RecruitmentPosition; round: RecruitmentRound; events: RecruitmentApplicationEvent[];
 };
 export type RecruitmentPage<T> = { items: T[]; total: number; offset: number; hasMore: boolean };

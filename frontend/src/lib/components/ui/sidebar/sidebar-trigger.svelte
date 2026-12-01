@@ -25,12 +25,14 @@
 	size="icon-sm"
 	class={cn("cn-sidebar-trigger", className)}
 	type="button"
+	aria-expanded={sidebar.isMobile ? sidebar.openMobile : sidebar.open}
+	aria-haspopup={sidebar.isMobile ? "dialog" : undefined}
 	onclick={(e) => {
 		onclick?.(e);
 		sidebar.toggle();
 	}}
 	{...restProps}
 >
-	<PanelLeftIcon  />
-	<span class="sr-only">Toggle Sidebar</span>
+	<PanelLeftIcon aria-hidden="true" />
+	<span class="sr-only">메뉴 전환</span>
 </Button>

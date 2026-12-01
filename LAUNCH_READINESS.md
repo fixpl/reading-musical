@@ -1,17 +1,27 @@
 # 정식 오픈 준비
 
-기준일: 2026-10-24. 현재 판정은 **코드·개발 R2 키 교체 및 실제 관리자 이미지 흐름 확인 완료, 운영 오픈 조건 확인 중**이다. 11차에서 승인된 앱 키 교체, 12차에서 이미지 로컬 미리보기·저장 시 업로드, 13차에서 실제 관리자 등록→목록→수정과 B-103 도구 출력 보호를 완료했다. 운영 DB·공개 정책·메일·배포는 변경하지 않았다.
+기준일 2026-11-26. **작업트리의 로컬 출시 검사는 통과했다. 운영 공개는 남은 보안·환경 확인 뒤 판단한다.**
+
+## 2026-11-26 출시 검토
+
+- 작업 사본에서 `qa:release:full`을 통과했다. Prisma 검증, Svelte check 오류·경고 0개, Jest 95개 스위트·953개 테스트, 빌드, 임시 PostgreSQL 16 마이그레이션, Chromium 320px·390px·데스크톱 흐름을 확인했다. 같은 MVP 흐름을 WebKit에서도 실행했으며 두 탭 동시 요청을 위한 테스트 계측만 해당 브라우저에 맞췄다. GitHub CI에 Chromium 검사를 추가했고 후보 revision의 원격 실행 결과는 아직 없다.
+- 관리자 AI 연결은 합성 공급자로 권한 차단, 실패·성공, 암호화 저장, 재조회, 실제 공연 도우미 호출과 설정 복구를 확인했다. 운영 공급자가 사용하는 모델과 요금·권한, 도구 호출 지원, 데이터 처리 범위는 [사이트 운영 가이드](SITE_OPERATIONS.md#ai-연결-설정)에 따라 확인한다.
+- 공연 상담 과거 접수의 공개 조회를 제한했다. 운영 전환 시 구 API 트래픽을 먼저 격리하고 발송 대기열을 검토한다. 이전 접수는 운영팀에서 신청자를 확인한 뒤 안내한다. 새 가입 인증은 필수 정책 3종 시행 뒤 요청할 수 있다.
+- 발급한 access JWT와 이미 연결된 WebSocket에는 세션 폐기가 즉시 반영되지 않는다. 비밀번호 재설정·로그아웃 이후 보호된 실시간 전달과 연결 만료를 출시 전에 확인한다. 현재 readiness의 `SELECT 1`은 스키마 상태를 검사하지 않으므로 트래픽 전환 전 후보의 마이그레이션 성공과 DB 복원 절차를 확인한다. [WebSocket 검증](backend/src/notifications/notifications.gateway.ts) · [readiness](backend/src/health/health.controller.ts)
+- 종료된 공연 상담에 관리자가 답변을 남기면 공연 연결 여부에 따라 상담이 다시 열릴 수 있다. 신규 가입을 저장한 뒤 세션 생성이 실패하면 계정은 생성됐지만 화면에는 가입 오류가 나타난다. 일반 메일과 인증 메일은 같은 큐를 사용하므로 적체 시 발송 전에 인증번호가 만료될 수 있다. [상담 상태 변경](backend/src/inquiries/inquiries.service.ts) · [가입 트랜잭션](backend/src/auth/auth.service.ts) · [메일 처리 순서](backend/src/mail/mail.service.ts)
+- npm 운영 의존성 검사에서 백엔드 Critical 1개·High 14개·Moderate 6개, 프론트 High 7개·Moderate 1개·Low 1개가 보고됐다. Critical `proxy-addr`는 특정 trust subnet 설정이 전제이며 현재 소스는 프록시를 켤 때 hop 수를 사용한다. 후보 이미지의 의존성 및 실제 프록시 구성을 대조하고 다른 공지의 사용 경로도 확인한다. [패키지 보안 공지](https://github.com/jshttp/proxy-addr/security/advisories/GHSA-jqcg-44mw-7w3h)
+- 운영 도메인의 HTTPS·쿠키·CORS, 실제 메일 수신, R2 저장·재생, 정책 게시, 인증 메일 적체와 워커 실행, iOS·Android 실물 기기 검증은 남아 있다. 로컬 `qa:prd`는 화면 24개를 기대하지만 문서에 30개가 있어 실패했다. 이전 관리자 화면의 선택자를 사용하는 레거시 `qa:frontend-smoke`는 현재 콘솔의 통과 근거로 사용하지 않는다.
 
 ## 현재 기준선
 
 | 구분 | 확인한 내용 | 남은 경계 |
 | --- | --- | --- |
-| 기능·리팩토링 | 8차 B-86~B-98, 10차 가입 이메일 인증 B-102/B-104~B-108 완료 | 전체 목표 기능이 구현됐다는 뜻은 아님 |
-| 로컬 품질 | 13차 최종 snapshot check/test/build PASS, backend87 suites/905 tests·Node 회귀223건 | 설치된 deps 재사용. fresh npm ci·GitHub CI·운영 환경·실물 기기 결과와 구분 |
+| 기능 | 가입 이메일 인증, 일정 수정, 기존 일정에 새 참석자 추가 구현 | 첫 공개 범위는 아래 기준안 |
+| 로컬 품질 | 깨끗한 작업 사본에서 lockfile 기준 설치 후 `qa:release:full` PASS. Svelte 0 오류·경고, Jest 93 suites·926 tests, Node 회귀·빌드, PostgreSQL 16 전체 migration·Chromium smoke 통과 | 외부 메일 실수신·운영 R2·실기기·후보 SHA의 GitHub CI는 별도 |
 | 개발 DB·브라우저 | 가입 인증 신규 테이블 개발 적용, PostgreSQL50건·합성 API 실제 브라우저16건 통과. QA 잔존0 | 실제 메일 수신·정책 게시·운영·실물 기기 전체 여정 재확인 필요 |
 | 개발 사이트 정책 | 로컬 공개 API200, setupRequired=false, 시행 중 공개 문서0개 확인 | 운영 문서 게시 여부는 미조회. setupRequired=false는 가입 준비 완료가 아님 |
 | CI 준비 | 임시 PostgreSQL migration 후 canonical check/test/build 실행하도록 정리 | 커밋·push 이후 해당 revision의 GitHub 실행 결과 필요 |
-| 출시 후보 | 현재 브랜치 `chore/consolidate-2026-10`, 5~13차 source·migration·test·문서 미커밋 | 사용자 요청에 따른 커밋·리뷰·CI·릴리스 revision 확정 필요 |
+| 출시 후보 | 현재 브랜치 `chore/consolidate-2026-10`의 작업트리에서 검증 | source·migration·테스트를 같은 릴리스 SHA에 포함해 CI·배포 산출물과 확인 |
 | 저장소 보안 | B-76 버킷 전용 키 교체·기존 키 폐기 완료. 기존401/관리404·새 키200, 폐기 후 실제 앱11건 PASS | 운영 배포 환경의 Secret·경로·CORS와 실제 기기 검증은 별도 |
 | 공연 이미지 | B-112/B-113,13차 실제 관리자 등록→R2→목록→수정13/13·pageerror0. QA 객체5개/콘텐츠 정리·전용 관리자 BLOCKED/세션0 | 초기 harness 종료 promise 시간 초과는 원본FAIL로 보존. 기능·정리PASS와 별도 종료 진단/사후 process 부재를 구분. 운영·실물 기기 결과는 아님 |
 | 일괄 등록 도구 | B-103 고정 오류/집계 출력·초안0600·보관 책임 정리, 합성 회귀19/19 | 실제 도구·AI 실행 결과는 아님. 실제 사용 전 대상·공연 범위 확인 |
@@ -21,13 +31,13 @@
 ## 1차 공개 범위 기준안
 
 - 배우·스태프: 내 일정·참여 공연, 대본 읽기·개인 연습·기록, 배정된 큐, 공연 일정·참석 응답·팀 게시판.
-- 공연 담당자: 공연 등록·멤버/배역/직무·자료·큐·일정 관리, 조직과 무관한 배우/스태프 모집·지원 검토·승인.
+- 공연 담당자: 공연 등록·멤버/배역/직무·자료·큐 관리, 일정 등록·수정·기존 일정에 새 참석자 추가, 배우/스태프 모집·지원 검토·승인. 새 참석자만 미응답으로 배정하고 기존 응답은 보존한다.
 - 관객: 관리자가 게시한 공연 소개, 당사자가 공개를 선택한 출연진 이름·사진.
 - 공통 운영: 가입·로그인·초대·비밀번호 복구, FAQ·공연 상담·운영 문의, 수신·공개 동의 관리.
 
 신규 가입 이메일 인증은 사용자의 B-102 결정에 따라 구현·개발 검증했다. 계정 생성 전 6자리 번호를 확인하고, 최종 가입 transaction에서 일회성 증명을 소비한다. 초대 신규 가입에도 적용하며 기존 회원의 로그인·초대 수락·비밀번호 복구는 유지한다. 실제 공개 정책·외부 메일 수신·운영 예약은 B-109와 HANDOFF 1절에서 별도로 확인한다. 공연 상담 조회 인증과는 별도 경로다.
 
-단체 셀프 온보딩·결제, 전용 동시 온라인 리딩·독립 진행표·무대 배치·일정 수정 전용 UI는 이번 공개 기능으로 홍보하지 않는다. AI 분석과 사진 신규 수집은 각각 공급자 실제 검증·현재 개인정보 문서 준비가 끝난 뒤 포함한다. 오픈 일정과 첫 참여 팀 수는 운영 담당자가 정한다. 일정 결정을 위해 기능 범위를 임의로 넓히지 않는다.
+단체 셀프 온보딩·결제, 전용 동시 온라인 리딩·독립 진행표·무대 배치는 후속 공개 범위다. AI 분석·MP4 내보내기·프로필 사진 신규 수집은 각각 공급자·실기기·현재 개인정보 문서 준비가 끝난 뒤 포함한다. 오픈 일정과 첫 참여 팀 수는 운영 담당자가 정한다.
 
 ## 실행 순서와 완료 근거
 
@@ -38,12 +48,12 @@
 | 1 | 오픈 범위·공개 가입 정책·운영 담당·문의 대응 창구·오픈 시간 확정 | 신규 가입 이메일 인증 선택, 제공/보류 기능·담당·일정 기록 | 가입 정책 결정, 나머지 미확정 |
 | 2 | B-76 키 교체·기존 키 폐기 | 새 버킷 전용 키, 개발 앱 파일 검증, 기존401·관리404/새 키200 확인 | 11차 완료. 운영 배포 설정 반영 별도 |
 | 3 | 후보 source·migration·테스트·문서 정리, 비밀파일 제외, 요청 후 커밋 | commit SHA·포함 파일·review 결과 | 미커밋 |
-| 4 | 해당 SHA의 CI 및 동일 revision 이미지 준비 | check/test/build·CI DB migration 결과, API/worker/web 이미지 digest | CI 실행·이미지 미확인 |
+| 4 | 해당 SHA의 CI·로컬 MVP smoke·동일 revision 이미지 준비 | check/test/build·CI DB migration, `qa:release:full` 결과, API/worker/web 이미지 digest | 작업트리 로컬 통과. 해당 SHA CI·이미지 미확인 |
 | 5 | 운영 DB·파일 백업 및 별도 복구 환경에서 복원 | 백업 시각·복원 성공·허용 복구 시점/시간·담당자 | 미확인 |
 | 6 | 실제 배포 방식·환경·DB migration 계획 검토 | 대상 DB 식별·미적용 SQL·영향·순서·실패 대응 | 미확인 |
 | 7 | 서비스 정보·정책 문서 준비·검토, 실행 단계에서 게시 | 사업·지원 정보, 시행 문서/version, 가입/문의/사진 수집 확인 | 운영 미확인 |
 | 8 | 운영 웹/API/WS·cookie·CORS·저장소 확인 | 아래 운영 검증 결과 | 미확인 |
-| 9 | 메일 대기열·worker·리마인더·파기 작업 확인 | 승인된 수신자 실제 수신·상태·예약/복구 관측 | 미확인 |
+| 9 | 메일·AI 대화 worker, 리마인더·파기 작업 확인 | 승인된 수신자 실제 수신, AI 질문 완료·대화 복원, 각 worker 상태·예약/복구 관측 | 미확인 |
 | 10 | 실제 배우·스태프·관리자와 소규모 사용 리허설 | desktop·iOS·Android 결과와 차단 결함0건 | 미확인 |
 | 11 | 변경·복구 창구를 확인한 뒤 공개 결정 | 담당자 승인·release SHA·중단/복구 기준·초기 관측 기록 | 아직 오픈 승인 아님 |
 
@@ -51,13 +61,19 @@
 
 ## 배포 경로를 먼저 확정한다
 
+frontend·API·메일 worker·AI 대화 worker의 네 프로세스를 준비한다. 세 backend 프로세스는 같은 source revision·schema·DB·암호화 Secret을 사용한다. API readiness와 프로그램 사용법 즉답만으로 AI 대화 worker를 정상으로 판정하지 않는다. worker에서 처리하는 공연 초안 질문을 보내 대기→답변 완료→재접속 후 같은 대화 복원까지 확인한다.
+
 | 경로 | 현재 저장소 동작 | 준비할 것 |
 | --- | --- | --- |
 | Docker API | `backend/Dockerfile`의 API CMD는 서버만 시작. `migration` target이 별도 존재 | 백업·승인 후 단일 migration job, 성공 뒤 API/worker/web 교체 |
 | Docker 메일 worker | 같은 Dockerfile의 `mail-worker` target은 별도 프로세스. HTTP 포트/healthcheck 없음 | 실제 사용 설정·복제 수·queue/process 관측, API와 동일 revision |
+| Docker AI 대화 worker | 같은 Dockerfile의 `assistant-worker` target이 영속 대화 대기열 처리. HTTP healthcheck 없음 | 초기 1인스턴스, 프로세스·대기열·답변 완료 관측. Docker에서는 `PROCESS_ROLE`만 바꿔 시작하지 않음 |
 | Railpack API | `backend/railpack.json` 기본 startCommand가 migration을 실행한 뒤 API 시작 | 시작 자체가 DB 변경을 포함함을 검토. API 복제본 동시 migration·실패 시 시작 중단 확인 |
-| Railpack worker | `PROCESS_ROLE=mail-worker` 분기로 worker만 시작 | 실제 배포 방식과 startCommand 확인. Docker target과 혼동 금지 |
-| 개발 실행기 | `dev.sh`는 개발 DB용 로컬 실행/preview | 운영 배포에 사용하지 않음 |
+| Railpack 메일 worker | `PROCESS_ROLE=mail-worker` 분기로 메일 worker만 시작 | 실제 배포 방식과 startCommand 확인. Docker target과 혼동 금지 |
+| Railpack AI 대화 worker | `PROCESS_ROLE=assistant-worker` 분기로 AI 대화 worker만 시작 | API와 같은 AI 설정·암호화 Secret, lease 복구와 실제 질문 완료 확인 |
+| 개발 실행기 | `dev.sh`는 개발 DB용 API·화면·AI 대화 worker 로컬 실행/preview | 운영 배포에 사용하지 않음. 메일·리마인더 worker 자동 실행 없음 |
+
+AI 대화 worker가 빠지면 일반 질문은 대기열에 남는다. 정상 종료·강제 종료 후 lease 만료·최대 세 번 재시도·최종 실패의 처리 기준은 [대화 대기열 운영과 복구](SITE_OPERATIONS.md#ai-대화-대기열-운영과-복구)를 따른다. 임시 DB·합성 AI 공급자를 사용하는 [로컬 통합 검증](DEVELOPMENT.md#ai-대화-worker와-로컬-격리-검증)과 운영 공급자 실응답 검증을 구분한다.
 
 `scripts/setup-production.mjs`는 공연·대본·자료를 만드는 도구이며 배포 설치기가 아니다. B-103에서 오류 원문 출력을 제한하고 로컬 초안0600·보관 책임/정리 시점을 기록했다. 실제 대상과 공연 범위를 확인한 뒤 사용하며, 이번에는 합성 회귀만 실행했다. `create-admin`·파일 R2 이전 도구도 계정/데이터를 변경하므로 초기 점검용으로 실행하지 않는다. 상세는 [DEVELOPMENT.md](DEVELOPMENT.md)를 따른다.
 
@@ -93,7 +109,7 @@
 | 사용자 | 완료할 흐름 |
 | --- | --- |
 | 신규 회원 | 정책 확인→이메일 인증→가입→로그인→본인 일정/공연 확인, 재전송·만료·암호 복구·로그아웃 |
-| 배우·스태프 | 다른 조직 공연 지원→철회/재지원→심사 결과→승인 후 팀 연결→배역/직무/실제 참석 배정 |
+| 배우·스태프 | 기존 리허설이 있는 공연에 지원→승인 후 팀 연결→담당자가 배역/직무 및 기존 일정 참석자 추가→내 일정에서 참석 응답. 먼저 응답한 팀원의 응답도 확인 |
 | 공연 담당자 | 이름 우선 등록→자료→멤버/배역→일정→연습/큐→관객 소개 초안/게시/내리기 |
 | 당사자 | 프로필 선택 정보·사진 추가/해제→이름/사진 공개 선택·교체 재확인·철회 |
 | 관객·권한 없는 회원 | 게시한 공연만 조회, 내부 대본·지원서·연락처·개인 메모 접근 차단 |

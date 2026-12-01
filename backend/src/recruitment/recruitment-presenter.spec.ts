@@ -4,7 +4,7 @@ import { isRecruitmentApplicationPending, isRecruitmentOpen, presentRecruitmentA
 const deadline = new Date("2028-02-28T15:00:00.000Z");
 const position = { id: "position", role: "ACTOR" as const, label: "주연", capacity: 2, _count: { applications: 1 }, roundId: "private-round" };
 function round(status: RecruitmentRoundStatus = "OPEN") {
-  return { id: "round", productionId: "production", production: { title: "공연", organizationId: "private-org" },
+  return { id: "round", productionId: "production", production: { title: "공연", organizationId: "private-org", archived: false, deletedAt: null },
     title: "모집", summary: "소개", description: "설명", region: "서울", conditions: "조건",
     activityStartDate: new Date("2028-02-29T00:00:00.000Z"), activityEndDate: null, deadlineAt: deadline,
     status, revision: 1, createdAt: new Date("2028-02-01T00:00:00.000Z"), publishedAt: null, positions: [position],

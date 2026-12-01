@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { NativeSelect } from "$lib/components/ui/native-select";
   import { untrack } from "svelte";
   import { page } from "$app/state";
   import { goto } from "$app/navigation";
@@ -66,20 +67,21 @@
 
 <svelte:head><title>참여할 공연 찾기 — 아트브릿지</title></svelte:head>
 <PageContainer class="min-w-0 space-y-6">
-  <PageHeader title="참여할 공연 찾기" description="모집 내용을 살펴보고 배우나 스태프로 지원해요. 참여는 공연팀의 확인을 거쳐 확정돼요.">
+  <PageHeader title="참여할 공연 찾기" description="참여는 공연팀의 확인을 거쳐 확정돼요.">
     {#snippet actions()}<Button href="/app/applications" variant="outline" class="min-h-11">내 지원 현황</Button>{/snippet}
   </PageHeader>
   <form class="grid min-w-0 items-end gap-3 rounded-xl border bg-card p-4 sm:grid-cols-[minmax(0,1fr)_10rem_auto]" onsubmit={submitSearch}>
     <div class="min-w-0 space-y-2"><Label for="opportunity-search">공연·모집 이름</Label><Input id="opportunity-search" class="min-h-11" maxlength={120} placeholder="찾고 싶은 공연이나 모집 이름" bind:value={search} /></div>
-    <div class="space-y-2"><Label for="opportunity-role">참여 분야</Label><select id="opportunity-role" class="border-input bg-background focus-visible:outline-ring min-h-11 w-full rounded-lg border px-3 text-sm focus-visible:outline-2" bind:value={role}><option value="">전체</option><option value="ACTOR">배우</option><option value="STAFF">스태프</option></select></div>
+    <div class="space-y-2"><Label for="opportunity-role">참여 분야</Label><NativeSelect id="opportunity-role" class="w-full" bind:value={role}><option value="">전체</option><option value="ACTOR">배우</option><option value="STAFF">스태프</option></NativeSelect></div>
     <Button type="submit" class="min-h-11"><Search class="size-4" aria-hidden="true" />검색</Button>
   </form>
   <p class="text-muted-foreground text-xs leading-6">가입할 때 고른 활동 분야와 달라도 모집 조건을 확인하고 지원할 수 있어요.</p>
-  <div aria-live="polite" aria-busy={loading}>
+  <p class="sr-only" role="status">{!loading && !loadError ? `모집 ${total}건` : ""}</p>
+  <div aria-busy={loading}>
     {#if loading}<LoadingBlock lines={6} class="rounded-xl border bg-card p-5" />
     {:else if loadError}<ErrorPanel message={loadError} onRetry={() => load()} class="[&_button]:min-h-11" />
     {:else if rounds.length === 0}
-      <EmptyState title={activeOffset > 0 ? "이 페이지에 모집이 없어요" : activeSearch || activeRole ? "조건에 맞는 모집이 없어요" : "지금 접수 중인 모집이 없어요"} description={activeOffset > 0 ? "첫 페이지에서 모집을 다시 확인해 주세요." : activeSearch || activeRole ? "검색어나 참여 분야를 바꿔 다시 찾아보세요." : "새 모집이 시작되면 이곳에서 확인할 수 있어요. 이미 보낸 지원서는 내 지원 현황에서 확인해 주세요."}>
+      <EmptyState title={activeOffset > 0 ? "이 페이지에 모집이 없어요" : activeSearch || activeRole ? "조건에 맞는 모집이 없어요" : "지금 접수 중인 모집이 없어요"} description={activeOffset > 0 ? "첫 페이지에서 모집을 다시 확인해 주세요." : activeSearch || activeRole ? "검색어나 참여 분야를 바꿔 다시 찾아 주세요." : "새 모집이 시작되면 이곳에서 확인할 수 있어요. 이미 보낸 지원서는 내 지원 현황에서 확인해 주세요."}>
         {#snippet action()}<Button href={activeOffset > 0 ? listHref(0) : activeSearch || activeRole ? "/app/opportunities" : "/app/applications"} variant="outline" class="min-h-11">{activeOffset > 0 ? "첫 페이지로" : activeSearch || activeRole ? "전체 모집 보기" : "내 지원 현황"}</Button>{/snippet}
       </EmptyState>
     {:else}

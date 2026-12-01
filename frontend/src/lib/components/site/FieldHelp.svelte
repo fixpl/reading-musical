@@ -14,7 +14,7 @@
     aria-label={`${title} 도움말`}
     class="inline-flex size-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring md:size-7"
   >
-    <span aria-hidden="true" class="inline-flex size-4 items-center justify-center rounded-full border border-current text-[10px] font-semibold leading-none">?</span>
+    <span aria-hidden="true" class="inline-flex size-4 items-center justify-center rounded-full border border-current text-2xs font-semibold leading-none">?</span>
   </Popover.Trigger>
   <Popover.Portal>
     <Popover.Content

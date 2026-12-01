@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { NativeSelect } from "$lib/components/ui/native-select";
   import { beforeNavigate, goto } from "$app/navigation";
   import { page } from "$app/stores";
   import { ConfirmDialog, type ConfirmAsk } from "$lib/components/ui/confirm-dialog";
@@ -60,7 +61,7 @@
   async function confirmLeave(target: URL, delta?: number) {
     askingLeave = true;
     try {
-      const answer = await confirmation.ask({ title: "작성 중인 내용을 남기고 이동할까요?", description: "보내지 않은 대화·답글과 저장하지 않은 수정 내용은 사라져요.", confirmLabel: "저장하지 않고 이동" });
+      const answer = await confirmation.ask({ title: "저장하지 않은 내용이 있어요. 이동할까요?", description: "보내지 않은 대화·답글과 저장하지 않은 수정 내용은 이동하면 사라져요.", confirmLabel: "저장하지 않고 이동" });
       if (!answer.confirmed) return;
       if (delta !== undefined) {
         // SvelteKit이 취소한 popstate는 반대 방향으로 되돌리므로, 확인 후 같은 history 이동을 다시 실행한다.
@@ -131,13 +132,17 @@
     finally { saving = false; }
   }
 
+  function channelUrl(value: string) {
+    return `/app/p/${pid}/board${value === "ALL" ? "" : `?channel=${value}`}`;
+  }
+
   function openChannel(value: string) {
-    if (value === channel) return;
-    void goto(`/app/p/${pid}/board${value === "ALL" ? "" : `?channel=${value}`}`);
+    if (value === channel && !postId) return;
+    void goto(channelUrl(value));
   }
 </script>
 
-<svelte:head><title>팀 대화·메모 — {title}</title></svelte:head>
+<svelte:head><title>팀 대화·메모 — {title} — 아트브릿지</title></svelte:head>
 
 <div class="mx-auto w-full min-w-0 max-w-6xl space-y-4">
   <header class="flex items-start justify-between gap-3">
@@ -153,16 +158,16 @@
           </button>
         {/each}
       </div>
-      <p class="text-muted-foreground mt-3 hidden px-2 text-xs leading-5 lg:block">팀 대화는 이 공연의 참여자에게 공유돼요. 나만 보기 메모는 작성자에게만 보여요.</p>
+      <p class="text-muted-foreground mt-3 hidden px-2 text-xs leading-5 lg:block">팀 대화는 이 공연의 멤버에게 공유돼요. 나만 보기 메모는 작성자에게만 보여요.</p>
     </aside>
     <div class="grid min-w-0 items-start gap-4 {postId ? 'xl:grid-cols-[minmax(0,1fr)_minmax(300px,0.85fr)]' : ''}">
-      <section class="bg-card flex h-[calc(100dvh-19rem)] min-h-[480px] min-w-0 flex-col overflow-hidden rounded-2xl border md:h-auto {postId ? 'hidden xl:flex' : ''}" aria-label="공연 대화">
+      <section class="bg-card flex h-[calc(100dvh-19rem)] min-h-[480px] min-w-0 flex-col overflow-hidden rounded-2xl border md:h-auto {postId && user ? 'hidden xl:flex' : ''}" aria-label="공연 대화">
         <header class="space-y-3 border-b p-4">
           <div class="flex items-center justify-between gap-2"><h2 class="flex items-center gap-2 font-bold"><HashIcon class="size-5 text-primary" />{channelTitle}</h2><span class="text-muted-foreground text-xs" role="status">{connected ? "실시간 연결" : "연결 대기 · 자동 새로고침"}</span></div>
           <p class="text-muted-foreground text-xs leading-5">{channel === "ALL" ? "모든 채널의 최신 대화와 공유 시점 메모예요." : channel === "MINE" ? "연습 시점에 저장한 나만 보기 메모예요. 공유 여부는 메모의 답글 화면에서 바꿀 수 있어요." : channelInfo?.description}</p>
           <div class="flex gap-2">
             <label class="min-w-0 flex-1"><span class="sr-only">불러온 대화 검색</span><input class="bg-background min-h-11 w-full rounded-lg border px-3 text-sm" bind:value={search} placeholder="불러온 대화에서 내용·작성자 검색" /></label>
-            <label><span class="sr-only">처리 상태</span><select class="bg-background min-h-11 max-w-28 rounded-lg border px-2 text-sm" bind:value={status}><option value="ALL">모든 상태</option><option value="OPEN">미처리</option><option value="RESOLVED">처리 완료</option></select></label>
+            <label><span class="sr-only">처리 상태</span><NativeSelect class="max-w-28" bind:value={status}><option value="ALL">모든 상태</option><option value="OPEN">미처리</option><option value="RESOLVED">처리 완료</option></NativeSelect></label>
           </div>
         </header>
         {#if error}<div role="alert" class="space-y-2 border-b p-4 text-sm text-destructive"><p>{error}</p><Button variant="outline" class="min-h-11" onclick={retry}>다시 불러오기</Button></div>{/if}
@@ -184,19 +189,19 @@
                   </div>
                 </div>
               </article>
-            {:else}<div class="space-y-2 px-5 py-10 text-center"><MessageCircleIcon class="mx-auto size-7 text-muted-foreground" /><h3 class="font-semibold">{search || status !== "ALL" ? "조건에 맞는 대화가 없어요" : "첫 대화를 기다리고 있어요"}</h3><p class="text-muted-foreground text-sm">{channel === "MINE" ? "연습 화면에서 현재 시점에 메모를 남겨보세요." : "일정, 준비 사항, 연습 의견을 공연팀과 나눠보세요."}</p>{#if channel === "MINE"}<Button href={`/app/p/${pid}/live`} class="mt-3 min-h-11">연습하며 메모하기</Button>{/if}</div>{/each}
+            {:else}<div class="space-y-2 px-5 py-10 text-center"><MessageCircleIcon class="mx-auto size-7 text-muted-foreground" /><h3 class="font-semibold">{search || status !== "ALL" ? "조건에 맞는 대화가 없어요" : "첫 대화를 기다리고 있어요"}</h3><p class="text-muted-foreground text-sm">{channel === "MINE" ? "연습 화면에서 현재 시점에 메모를 남겨 주세요." : "일정, 준비 사항, 연습 의견을 공연팀과 나눌 수 있어요."}</p>{#if channel === "MINE"}<Button href={`/app/p/${pid}/live`} class="mt-3 min-h-11">연습하며 메모하기</Button>{/if}</div>{/each}
             {#if cursor}<div class="p-3"><Button variant="outline" class="min-h-11 w-full" disabled={loadingMore} onclick={() => reload(pid, channel, undefined, true)}>{loadingMore ? "불러오는 중…" : "이전 대화 더 보기"}</Button></div>{/if}
           {/if}
         </div>
         {#if canWrite}
           <form class="shrink-0 space-y-3 border-t bg-card p-4" onsubmit={submit}>
             {#if needsTitle}<label class="grid gap-1 text-sm font-medium">제목<input class="bg-background min-h-11 rounded-lg border px-3 font-normal" bind:value={subject} required maxlength="120" disabled={saving} /></label>{/if}
-            <label class="grid gap-2 text-sm font-medium">{needsTitle ? "내용" : "팀에 메시지 보내기"}<textarea class="bg-background min-h-20 w-full rounded-xl border p-3 font-normal" rows="2" bind:value={body} maxlength="4000" placeholder={channel === "MATERIAL" ? "자료 설명과 링크를 입력해 주세요." : "준비 사항이나 연습 의견을 남겨 주세요."} disabled={saving}></textarea></label>
-            <div class="flex items-center justify-between gap-3"><p class="text-muted-foreground text-xs">{channel === "ALL" ? "# 팀 대화" : `# ${channelTitle}`} · 팀 공유 · {body.length}/4,000</p><Button type="submit" class="min-h-11 shrink-0" disabled={saving || !body.trim() || (needsTitle && !subject.trim())}><SendIcon class="size-4" />{saving ? "보내는 중…" : "보내기"}</Button></div>
+            <label class="grid gap-2 text-sm font-medium">{needsTitle ? "내용" : "공연팀에 메시지 보내기"}<textarea class="bg-background min-h-20 w-full rounded-xl border p-3 font-normal" rows="2" bind:value={body} maxlength="4000" placeholder={channel === "MATERIAL" ? "자료 설명과 링크를 입력해 주세요." : "준비 사항이나 연습 의견을 남겨 주세요."} disabled={saving}></textarea></label>
+            <div class="flex items-center justify-between gap-3"><p class="text-muted-foreground text-xs">{channel === "ALL" ? "# 팀 대화" : `# ${channelTitle}`} · 공연팀 공유 · {body.length}/4,000</p><Button type="submit" class="min-h-11 shrink-0" disabled={saving || !body.trim() || (needsTitle && !subject.trim())}><SendIcon class="size-4" />{saving ? "보내는 중…" : "보내기"}</Button></div>
           </form>
         {:else if channel === "NOTICE"}<p class="text-muted-foreground border-t p-4 text-xs">공지는 제작진이 작성해요. 답글로 의견을 남길 수 있어요.</p>{/if}
       </section>
-      {#if postId && user}<CommunityThread {pid} {postId} userId={user.id} canModerate={isStaff} onDirty={(value) => threadDirty = value} />{/if}
+      {#if postId && user}<CommunityThread {pid} {postId} userId={user.id} listUrl={channelUrl(channel)} canModerate={isStaff} onDirty={(value) => threadDirty = value} />{/if}
     </div>
   </div>
 </div>

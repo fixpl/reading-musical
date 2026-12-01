@@ -1,5 +1,5 @@
 import { BadRequestException } from "@nestjs/common";
-import { ProductionRole } from "@prisma/client";
+import { Prisma, ProductionRole } from "@prisma/client";
 import { validate } from "class-validator";
 import { plainToInstance } from "class-transformer";
 import type { RequestUser } from "../common/types/request-user";
@@ -13,6 +13,7 @@ const USER_ID = "11111111-1111-4111-8111-111111111111";
 
 function build(options: { existing: { id: string } | null; anotherProducer: boolean }) {
   const tx = {
+    $queryRaw: jest.fn().mockResolvedValue([{ id: "p1" }]),
     membership: {
       findUnique: jest.fn().mockResolvedValue(options.existing),
       upsert: jest.fn().mockResolvedValue({ id: "m1", userId: USER_ID }),
@@ -54,7 +55,10 @@ describe("ProductionMembersService.addMembers", () => {
     const { service, tx, prisma } = build({ existing: { id: "m1" }, anotherProducer: true });
     await expect(service.addMembers("p1", dto([ProductionRole.ACTOR]), admin)).resolves.toEqual({ count: 1 });
     expect(tx.membershipRole.deleteMany).toHaveBeenCalled();
-    expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), { timeout: 20000 });
+    expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+      timeout: 20000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted
+    });
+    expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.membershipRole.findFirst.mock.invocationCallOrder[0]);
   });
 
   it("does not check producers for brand-new members", async () => {
@@ -62,6 +66,56 @@ describe("ProductionMembersService.addMembers", () => {
     await service.addMembers("p1", dto([ProductionRole.ACTOR]), admin);
     expect(tx.membershipRole.findFirst).not.toHaveBeenCalled();
   });
+});
+
+it("serializes simultaneous role changes and removals on the same production before checking the last producer", async () => {
+  const producers = new Set(["m1", "m2"]);
+  const production = { id: "p1", title: "공연", organizationId: null };
+  let lockTail = Promise.resolve();
+  const query = jest.fn();
+  const prisma = { $transaction: jest.fn(async (run) => {
+    let release: (() => void) | undefined;
+    try {
+      return await run({
+        $queryRaw: async (sql: TemplateStringsArray, ...values: unknown[]) => {
+          query(sql.join("?"), values);
+          const before = lockTail;
+          lockTail = new Promise<void>((resolve) => { release = resolve; });
+          await before;
+          return [{ id: production.id }];
+        },
+        membership: {
+          findUnique: async ({ where: { id } }: { where: { id: string } }) => ({
+            id, productionId: production.id, production, primaryRole: ProductionRole.PRODUCER,
+            roles: [{ role: ProductionRole.PRODUCER }], user: { id: `user-${id}`, email: "member@example.test", name: "기획자" }
+          }),
+          update: jest.fn(), delete: jest.fn()
+        },
+        membershipRole: {
+          findFirst: async ({ where }: { where: { membership: { id: { not: string } } } }) =>
+            [...producers].find((id) => id !== where.membership.id.not) ?? null,
+          deleteMany: async ({ where }: { where: { membershipId: string } }) => { producers.delete(where.membershipId); },
+          createMany: jest.fn()
+        },
+        runSheetItem: { updateMany: jest.fn() }, checklistAssignment: { deleteMany: jest.fn() },
+        attendance: { deleteMany: jest.fn() }, castAssignment: { deleteMany: jest.fn() },
+        staffAssignment: { deleteMany: jest.fn() }, activityLog: { create: jest.fn() }
+      });
+    } finally { release?.(); }
+  }) };
+  const mail = { queueEmail: jest.fn().mockResolvedValue({ id: "mail", status: "QUEUED" }), fromEmail: jest.fn() };
+  const notifications = { createNotification: jest.fn().mockResolvedValue({ id: "notification" }) };
+  const productionNotifications = new ProductionNotificationsService(prisma as never, { get: jest.fn() } as never, mail as never, notifications as never);
+  const service = new ProductionMembersService(prisma as never, new ProductionAccessService(prisma as never), mail as never, notifications as never, productionNotifications);
+  const outcomes = await Promise.allSettled([
+    service.updateMember("p1", "m1", { roles: [ProductionRole.ACTOR] }, admin),
+    service.removeMember("p1", "m2", admin)
+  ]);
+  expect(query).toHaveBeenCalledTimes(2);
+  expect(query).toHaveBeenCalledWith(expect.stringMatching(/FROM productions WHERE id = \?.*FOR NO KEY UPDATE/), ["p1"]);
+  expect(outcomes.map((item) => item.status)).toEqual(["fulfilled", "rejected"]);
+  expect(outcomes[1]).toMatchObject({ reason: expect.objectContaining({ message: "마지막 기획자 권한은 해제할 수 없어요" }) });
+  expect([...producers]).toEqual(["m2"]);
 });
 
 describe("AddMembersDto", () => {

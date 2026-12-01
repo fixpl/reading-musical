@@ -4,6 +4,8 @@ import { Prisma } from "@prisma/client";
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { mailReadiness } from "../mail/mail-dispatch-policy";
 import { PrismaService } from "../prisma/prisma.service";
+import { registrationCatalog } from "../site/registration-catalog";
+import { SiteService } from "../site/site.service";
 import { RequestRegistrationEmailDto, VerifyRegistrationEmailDto } from "./dto";
 
 const CODE_LIFETIME_MS = 10 * 60_000;
@@ -19,7 +21,11 @@ const invalidProof = () => new UnauthorizedException({ code: "REGISTRATION_EMAIL
 
 @Injectable()
 export class RegistrationEmailService {
-  constructor(private readonly prisma: PrismaService, private readonly config: ConfigService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly config: ConfigService,
+    private readonly site: SiteService
+  ) {}
 
   async request(dto: RequestRegistrationEmailDto) {
     if (!mailReadiness(this.config).ready) {
@@ -28,6 +34,13 @@ export class RegistrationEmailService {
     // 설정 오류는 challenge를 무효화하거나 메일을 쌓기 전에 확인한다.
     const secret = this.signingSecret();
     return this.prisma.$transaction(async (tx) => {
+      const { ready } = registrationCatalog(await this.site.currentDocuments(tx));
+      if (!ready.signup) {
+        throw new ServiceUnavailableException({
+          code: "POLICY_NOT_READY",
+          message: "회원가입에 필요한 문서를 준비 중이에요. 잠시 후 다시 시도해 주세요."
+        });
+      }
       await this.lockEmail(tx, dto.email);
       const now = new Date();
       const latest = await tx.registrationEmailChallenge.findFirst({

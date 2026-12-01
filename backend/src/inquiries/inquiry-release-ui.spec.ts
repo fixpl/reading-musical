@@ -11,7 +11,7 @@ describe("release inquiry UI safety contracts", () => {
   });
   it("keeps a successful one-time-code verification usable if loading the detail fails", () => {
     expect(lookup).toContain('accessToken = result.accessToken; sessionExpiresAt = Date.parse(result.sessionExpiresAt); challengeId = ""; code = "";');
-    expect(lookup).toContain("신청 내용 다시 불러오기");
+    expect(lookup).toContain("다시 불러오기");
     expect(lookup).toContain("error.status === 401 && accessToken) clearSession()");
   });
   it("preserves a challenge after a code typo without clearing a valid authenticated session on network failure", () => {
