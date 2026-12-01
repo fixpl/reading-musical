@@ -75,7 +75,7 @@
           {#if showcase?.hasDraftChanges}<Badge variant="outline" class="border-primary/30 text-primary">수정한 초안 있음</Badge>{/if}
         {/if}
       </div>
-      <Card.Title class="line-clamp-2 break-words text-base leading-6"><a href={`/app/p/${production.id}`} class="hover:underline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring">{production.title}</a></Card.Title>
+      <Card.Title class="line-clamp-2 break-words text-sm leading-6"><a href={`/app/p/${production.id}`} class="hover:underline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring">{production.title}</a></Card.Title>
       <Card.Description class="mt-2 space-y-1 text-xs leading-5"><span class="block break-words">{production.venue?.trim() || "장소 미정"}</span><span class="block">{dates}</span></Card.Description>
       <p class="text-muted-foreground mt-2 text-2xs">등록 {formatRelative(production.createdAt)}</p>
     </div>

@@ -21,7 +21,7 @@
 <section aria-labelledby={`${id}-title`} class={cn("bg-card grid min-w-0 gap-4 rounded-xl border p-4 sm:p-5", className)}>
   <header class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
     <div class="grid min-w-0 gap-1">
-      <h2 id={`${id}-title`} class="text-base font-semibold">{title}</h2>
+      <h2 id={`${id}-title`} class="text-sm font-semibold">{title}</h2>
       {#if description}<p class="text-muted-foreground text-sm leading-6">{description}</p>{/if}
     </div>
     {@render status?.()}

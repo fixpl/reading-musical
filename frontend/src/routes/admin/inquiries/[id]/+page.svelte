@@ -173,7 +173,7 @@
   {#if loading}<Skeleton class="h-72 w-full" />{:else if inquiry}
     <div class="grid items-start gap-6 lg:grid-cols-[minmax(0,320px)_1fr]">
       <aside class="space-y-4 rounded-xl border p-5">
-        <div class="flex flex-wrap items-center gap-2"><h2 class="text-base font-semibold">신청 내용</h2><Badge variant="secondary">{INQUIRY_LABELS[inquiry.status]}</Badge></div>
+        <div class="flex flex-wrap items-center gap-2"><h2 class="text-sm font-semibold">신청 내용</h2><Badge variant="secondary">{INQUIRY_LABELS[inquiry.status]}</Badge></div>
         <p class="whitespace-pre-wrap rounded-lg bg-muted/30 p-4 text-sm leading-7">{inquiry.message}</p>
         <dl class="grid gap-4 text-sm">{#each [["접수 일시", koreanDate(inquiry.createdAt)], ["희망 시기", inquiry.preferredTiming || "미정"], ["관람 대상", inquiry.audience || "미정"], ["담당 운영자", inquiry.handledBy?.name || "미배정"], ["접수번호", inquiry.id]] as [label, value] (label)}<div><dt class="text-xs text-muted-foreground">{label}</dt><dd class="mt-1">{value}</dd></div>{/each}</dl>
         <details><summary class="min-h-11 cursor-pointer py-3 text-sm font-medium">접수 경로 보기</summary><dl class="grid gap-2 text-xs leading-6">{#each [["접수 경로", inquiry.source?.channel || "기존 접수"], ["사이트 내 페이지", inquiry.source?.page || "확인되지 않음"], ["캠페인", inquiry.source?.campaign || "없음"], ["이전 사이트", inquiry.source?.referrerHost || "확인되지 않음"]] as [label, value] (label)}<div><dt class="text-muted-foreground">{label}</dt><dd>{value}</dd></div>{/each}</dl></details>
@@ -228,7 +228,7 @@
           <div class="space-y-5 rounded-xl border p-5">
             {@render alertBox("production")}
             {#if inquiry.production}
-              <h2 class="text-base font-semibold">{inquiry.production.title}</h2>
+              <h2 class="text-sm font-semibold">{inquiry.production.title}</h2>
               {#if inquiry.production.deletedAt}
                 <Badge variant="outline">휴지통에 있는 공연</Badge><p class="text-sm">신청 원본은 그대로 남아 있어요. 공연 휴지통에서 복구할 수 있어요.</p>
                 <Button href={ADMIN_PRODUCTION_TRASH} variant="outline" size="touch">공연 관리</Button>

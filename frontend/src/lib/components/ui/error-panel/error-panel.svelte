@@ -37,7 +37,7 @@
 	{...restProps}
 >
 	{#if title}
-		<p class="text-base font-semibold">{title}</p>
+		<p class="text-sm font-semibold">{title}</p>
 	{/if}
 	<p class={title ? "text-muted-foreground max-w-md text-sm leading-6" : "text-destructive max-w-md text-sm leading-6"}>{message}</p>
 	{#if onRetry}

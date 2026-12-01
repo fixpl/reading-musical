@@ -59,7 +59,7 @@
   {#if site}
     <section class="rounded-xl border bg-card p-4 sm:p-5" aria-labelledby="intake-status">
       <div class="flex flex-wrap items-center gap-2">
-        <h2 id="intake-status" class="text-base font-semibold">공연 신청 접수</h2>
+        <h2 id="intake-status" class="text-sm font-semibold">공연 신청 접수</h2>
         <Badge variant={site.ready.inquiry ? "secondary" : "outline"}>{site.ready.inquiry ? "접수 중" : "접수 준비 필요"}</Badge>
       </div>
       {#if !site.ready.inquiry}

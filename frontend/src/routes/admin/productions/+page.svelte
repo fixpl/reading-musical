@@ -588,7 +588,7 @@
 {#if showTrash}
   <Card.Root class="border-dashed">
     <Card.Header class="pb-3">
-      <Card.Title class="text-base">휴지통에 있는 공연</Card.Title>
+      <Card.Title>휴지통에 있는 공연</Card.Title>
     </Card.Header>
     <Card.Content>
       {#if trashLoading}

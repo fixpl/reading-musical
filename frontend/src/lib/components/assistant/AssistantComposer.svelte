@@ -134,7 +134,7 @@
       maxlength={MAX_ASSISTANT_DRAFT_LENGTH} disabled={disabled} readonly={recording}
       enterkeyhint={coarse ? "enter" : "send"} aria-describedby="assistant-input-status"
       aria-invalid={invalidLength || undefined} placeholder="궁금한 일을 적어 주세요"
-      class={["min-h-0 resize-none rounded-2xl border-0 py-4 ps-3 text-base leading-6 focus-visible:ring-0 md:text-base [field-sizing:fixed]", supported ? "pe-36" : "pe-24"]}
+      class={["min-h-0 resize-none rounded-2xl border-0 py-4 ps-3 text-base leading-6 focus-visible:ring-0 md:text-sm [field-sizing:fixed]", supported ? "pe-36" : "pe-24"]}
       oninput={(event) => { if (!recording) { message = ""; onValue(event.currentTarget.value); } }}
       onkeydown={keydown} oncompositionstart={() => { composing = true; }}
       oncompositionend={() => { composing = false; compositionEnded = Date.now(); }} />

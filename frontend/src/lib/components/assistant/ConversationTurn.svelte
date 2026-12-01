@@ -51,12 +51,12 @@
 </script>
 
 <article class="grid min-w-0 gap-3 border-t pt-4" aria-label="업무 대화">
-  <p class="assistant-prose ms-6 w-fit max-w-[94%] justify-self-end whitespace-pre-wrap rounded-xl bg-muted px-3 py-2 text-base">{turn.question}</p>
+  <p class="assistant-prose ms-6 w-fit max-w-[94%] justify-self-end whitespace-pre-wrap rounded-xl bg-muted px-3 py-2 text-sm">{turn.question}</p>
   <h3 class="sr-only">AI 도우미 답변</h3>
   {#if turn.answer}
     <div class="flex min-w-0 items-start gap-2">
       <Sparkles aria-hidden="true" class="mt-1 size-4 shrink-0 text-muted-foreground" />
-      <p class="assistant-prose min-w-0 whitespace-pre-wrap text-base leading-7">{turn.answer.answer}</p>
+      <p class="assistant-prose min-w-0 whitespace-pre-wrap text-sm leading-7">{turn.answer.answer}</p>
     </div>
     <AssistantProductionResult answer={turn.answer} asked={turn.question} {session} {busy} alreadySaved={turn.scheduleSaved}
       {onAsk} {onEdit} {onScheduleReview} {onScheduleSaved} />
@@ -80,7 +80,7 @@
       </ul>
     {/if}
     {#if turn.answer.guidance}
-      <section class="assistant-prose grid gap-2 text-base" aria-label={turn.answer.guidance.title}>
+      <section class="assistant-prose grid gap-2 text-sm" aria-label={turn.answer.guidance.title}>
         {#if turn.answer.guidance.source?.kind === "OPERATOR_MANUAL"}
           <p class="text-sm text-muted-foreground">프로그램·운영 사용 안내{turn.answer.guidance.source.publishedAt ? ` · 운영 안내 ${new Date(turn.answer.guidance.source.publishedAt).toLocaleDateString("ko-KR", { timeZone: "Asia/Seoul" })} 게시` : ""}</p>
         {/if}
@@ -91,7 +91,7 @@
               <p class="font-medium">{item.label}</p>
               {#if turn.answer.guidance.source?.kind === "OPERATOR_MANUAL"}<p class="text-sm text-muted-foreground">{item.source?.kind === "OPERATOR_MANUAL" ? "게시한 운영 안내" : "기본 사용 안내"}</p>{/if}
               {#if turn.answer.guidance.presentation === "concise"}
-                <details><summary class="min-h-11 cursor-pointer py-2 text-base font-medium">안내 순서 보기</summary><p class="whitespace-pre-line pb-2 leading-7">{guidanceDetail(item)}</p></details>
+                <details><summary class="min-h-11 cursor-pointer py-2 text-sm font-medium">안내 순서 보기</summary><p class="whitespace-pre-line pb-2 leading-7">{guidanceDetail(item)}</p></details>
               {:else}
                 <p class="whitespace-pre-line leading-7">{guidanceDetail(item)}</p>
               {/if}
