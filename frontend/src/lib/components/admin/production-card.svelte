@@ -63,7 +63,7 @@
         <img src={posterUrl} alt={`${production.title} 포스터`} class="h-full w-full object-cover" loading="lazy" onerror={() => { if (posterUrl) failedPoster = posterUrl; }} />
       {:else}
         <ImageIcon class="size-6" aria-hidden="true" />
-        <span class="px-1 text-[11px] leading-4">{showcasesLoading ? "확인 중" : showcasesError ? "조회 실패" : posterFailed ? "포스터 확인" : "포스터 추가"}</span>
+        <span class="px-1 text-2xs leading-4">{showcasesLoading ? "확인 중" : showcasesError ? "조회 실패" : posterFailed ? "포스터 확인" : "포스터 추가"}</span>
       {/if}
     </a>
     <div class="min-w-0">
@@ -77,7 +77,7 @@
       </div>
       <Card.Title class="line-clamp-2 break-words text-base leading-6"><a href={`/app/p/${production.id}`} class="hover:underline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring">{production.title}</a></Card.Title>
       <Card.Description class="mt-2 space-y-1 text-xs leading-5"><span class="block break-words">{production.venue?.trim() || "장소 미정"}</span><span class="block">{dates}</span></Card.Description>
-      <p class="text-muted-foreground mt-2 text-[11px]">등록 {formatRelative(production.createdAt)}</p>
+      <p class="text-muted-foreground mt-2 text-2xs">등록 {formatRelative(production.createdAt)}</p>
     </div>
   </Card.Header>
   <Card.Content class="grid gap-3 p-4 pt-0 sm:p-5 sm:pt-0">

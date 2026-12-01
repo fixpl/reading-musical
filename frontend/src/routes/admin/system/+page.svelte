@@ -92,7 +92,7 @@
 <AdminPage>
   <PageHeader title="시스템 점검">
     {#snippet actions()}
-      <Button href="/admin/system/ai" variant="outline" size="touch">AI 연결 설정</Button>
+      <Button href="/admin/system/ai" variant="outline" size="touch">AI 설정</Button>
       <Button size="touch" disabled={loading} onclick={() => load(true)}>{loading ? "점검 중…" : "다시 점검"}</Button>
     {/snippet}
   </PageHeader>

@@ -156,7 +156,7 @@
 {/snippet}
 <AdminPage>
   <a href={`/admin/inquiries${listSearch}`} class="text-muted-foreground inline-flex min-h-11 items-center text-sm hover:underline">신청 목록으로</a>
-  <PageHeader title={inquiry?.orgName || "공연 신청"} description={inquiry ? `${inquiry.contactName} · ${inquiry.email}${inquiry.phone ? ` · ${inquiry.phone}` : ""}` : "신청 내용을 확인하고 답변이나 운영 메모를 남겨 주세요."}>
+  <PageHeader title={inquiry?.orgName || "공연 신청"} description={inquiry ? `${inquiry.contactName} · ${inquiry.email}${inquiry.phone ? ` · ${inquiry.phone}` : ""}` : undefined}>
     {#snippet actions()}
       {#if !conflict}<Button type="button" size="touch" variant="outline" disabled={busy || loading} onclick={reload}>최신 내용 불러오기</Button>{/if}
     {/snippet}

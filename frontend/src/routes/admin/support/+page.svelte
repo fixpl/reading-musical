@@ -70,7 +70,7 @@
 </script>
 <ConfirmDialog bind:this={confirmation} />
 <AdminPage>
-  <PageHeader title="고객센터 문의" description="접수된 문의를 확인하고 답변과 처리 상태를 저장해요. 공연 신청은 ‘공연 신청’ 메뉴에서 확인해 주세요.">{#snippet actions()}<Button href="/admin/inquiries" variant="outline">공연 신청</Button>{/snippet}</PageHeader>
+  <PageHeader title="고객센터 문의">{#snippet actions()}<Button href="/admin/inquiries" variant="outline">공연 신청</Button>{/snippet}</PageHeader>
   <div class="flex flex-wrap items-end gap-4"><div class="grid w-48 gap-2"><Label for="support-filter">상태</Label><Select.Root type="single" value={filter || "all"} disabled={loading} onValueChange={(value) => { filter = value === "all" ? "" : value; void load(1); }}><Select.Trigger id="support-filter" class="min-h-11 w-full">{filter ? SUPPORT_STATUSES[filter] : "전체"}</Select.Trigger><Select.Content><Select.Item value="all" label="전체" />{#each Object.entries(SUPPORT_STATUSES) as [value, label] (value)}<Select.Item {value} {label} />{/each}</Select.Content></Select.Root></div><div class="grid min-w-0 flex-1 gap-2 sm:max-w-xs"><Label for="support-search">불러온 목록에서 찾기</Label><Input id="support-search" type="search" class="min-h-11" bind:value={keyword} maxlength={100} placeholder="제목·이름·이메일" /></div><Button type="button" variant="outline" disabled={loading} onclick={() => load(page)}>목록 새로고침</Button><span class="py-2 text-sm text-muted-foreground">총 {total.toLocaleString()}건</span></div>
   {#if listError}<ErrorPanel title="문의 목록을 불러오지 못했어요" message={listError} onRetry={() => load(page)} />{#if items.length}<p class="text-muted-foreground text-xs">아래는 이전에 불러온 문의 목록이에요.</p>{/if}{/if}
   {#if feedback}<p role={saveFailed ? 'alert' : 'status'} class="rounded-lg border p-4 text-sm leading-6">{feedback}</p>{/if}

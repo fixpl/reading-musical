@@ -224,7 +224,7 @@
 
 <ConfirmDialog bind:this={confirmation} />
 <AdminPage>
-  <PageHeader title="사이트·약관 설정" description="사이트에 표시할 기본정보를 관리해요. 약관은 초안을 저장하고 내용을 확인한 뒤 공개해 주세요." />
+  <PageHeader title="사이트·약관 설정" />
   <Tabs.Root bind:value={() => tab, changeTab}>
     <Tabs.List aria-label="사이트 설정 항목" class="h-auto flex-wrap">
       <Tabs.Trigger id="site-info-tab" class="min-h-11" value="site" disabled={saving}>사이트 정보{#if siteDirty}<span class="size-1.5 rounded-full bg-primary" aria-label="저장하지 않은 변경 있음"></span>{/if}</Tabs.Trigger>

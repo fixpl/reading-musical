@@ -111,7 +111,7 @@
 </script>
 
 <AdminPage>
-  <PageHeader title="회원" description="회원의 프로필과 일정을 확인해요. 배정은 공연의 ‘멤버·역할 관리’에서 해요.">
+  <PageHeader title="회원" description="배정은 공연의 ‘멤버·역할 관리’에서 해요.">
     {#snippet actions()}<Button href="/admin/productions" variant="outline" size="touch">공연에서 배정하기</Button>{/snippet}
   </PageHeader>
 
@@ -163,7 +163,7 @@
               </Table.Cell>
               <Table.Cell class="hidden px-4 py-3 @2xl:table-cell">{PROFILE_TYPE_LABELS[member.profileType] ?? member.profileType}</Table.Cell>
               <Table.Cell class="text-muted-foreground hidden px-4 py-3 text-xs @4xl:table-cell">
-                {#if member.memberships.length === 0}<span class="rounded bg-amber-500/15 px-1.5 py-0.5 font-medium text-amber-700 dark:text-amber-300">배정 대기</span>
+                {#if member.memberships.length === 0}<span class="rounded bg-warning/10 px-1.5 py-0.5 font-medium text-warning">배정 대기</span>
                 {:else}<span class="block truncate">{member.memberships.map((m) => m.production.title).join(", ")}</span><span class="text-xs">{member.memberships.length}개 공연</span>{/if}
               </Table.Cell>
               <Table.Cell class="hidden px-4 py-3 @lg:table-cell"><Badge variant={member.profileComplete ? "secondary" : "outline"}>{member.profileComplete ? "완성" : "미완성"}</Badge></Table.Cell>

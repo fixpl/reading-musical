@@ -69,6 +69,6 @@
         </li>
       {/each}
     </ul>
-  {:else if !error}<p class="pb-3 text-muted-foreground">저장한 초안이 없어요.</p>{/if}
+  {:else if !error}<p class="pb-3 text-muted-foreground">없음</p>{/if}
 </details>
 <ConfirmDialog bind:this={confirmation} />

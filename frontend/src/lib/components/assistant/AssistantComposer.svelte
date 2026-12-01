@@ -127,18 +127,18 @@
   }
 </script>
 
-<form onsubmit={(event) => { event.preventDefault(); submit(); }} class="grid min-w-0" aria-busy={disabled}>
-  <div class="relative min-w-0 rounded-2xl border bg-background focus-within:border-ring">
-    <label for="production-question" class="sr-only">확인할 공연 업무</label>
+<form onsubmit={(event) => { event.preventDefault(); submit(); }} class="assistant-composer grid min-w-0" aria-busy={disabled}>
+  <div class="assistant-input-box relative min-w-0 rounded-2xl border bg-background focus-within:border-ring">
+    <label for="production-question" class="sr-only">운영 업무나 사용 방법 질문</label>
     <Textarea id="production-question" bind:ref value={shownValue} rows={1}
       maxlength={MAX_ASSISTANT_DRAFT_LENGTH} disabled={disabled} readonly={recording}
       enterkeyhint={coarse ? "enter" : "send"} aria-describedby="assistant-input-status"
-      aria-invalid={invalidLength || undefined} placeholder="질문을 입력해 주세요"
-      class={["min-h-0 resize-none rounded-2xl border-0 py-4 ps-3 text-base leading-6 focus-visible:ring-0 md:text-base [field-sizing:fixed]", supported ? "pe-28" : "pe-16"]}
+      aria-invalid={invalidLength || undefined} placeholder="궁금한 일을 적어 주세요"
+      class={["min-h-0 resize-none rounded-2xl border-0 py-4 ps-3 text-base leading-6 focus-visible:ring-0 md:text-base [field-sizing:fixed]", supported ? "pe-36" : "pe-24"]}
       oninput={(event) => { if (!recording) { message = ""; onValue(event.currentTarget.value); } }}
       onkeydown={keydown} oncompositionstart={() => { composing = true; }}
       oncompositionend={() => { composing = false; compositionEnded = Date.now(); }} />
-    <div class="absolute end-1.5 bottom-1.5 flex gap-1">
+    <div class="assistant-input-actions absolute end-1.5 bottom-1.5 flex gap-1">
       {#if supported}
         <Button type="button" variant="ghost" size="icon-touch" class="rounded-full"
           aria-label={recording ? "음성 입력 취소" : "음성 입력 시작"}
@@ -149,8 +149,8 @@
       {#if pending}
         <Button type="button" variant="secondary" size="icon-touch" class="rounded-full" aria-label={stopping ? "답변 중단 중" : "답변 생성 중단"} disabled={stopping} onclick={onCancel}><Square aria-hidden="true" /></Button>
       {:else}
-        <Button type="submit" size="icon-touch" class="rounded-full" aria-label="질문 보내기"
-          disabled={disabled || recording || value.trim().length < 2 || invalidLength}><ArrowUp aria-hidden="true" /></Button>
+        <Button type="submit" size="touch" class="rounded-full px-3" aria-label="질문 보내기"
+          disabled={disabled || recording || value.trim().length < 2 || invalidLength}><ArrowUp aria-hidden="true" />보내기</Button>
       {/if}
     </div>
   </div>
@@ -162,3 +162,11 @@
     {:else if settled}{settled}{/if}
   </p>
 </form>
+
+<style>
+  .assistant-composer { container-type: inline-size; }
+  @container (max-width: 23rem) {
+    .assistant-input-box :global(textarea) { padding-inline-end: 0.75rem; }
+    .assistant-input-actions { position: static; flex-wrap: wrap; justify-content: flex-end; padding: 0 0.375rem 0.375rem; }
+  }
+</style>

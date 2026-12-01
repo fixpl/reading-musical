@@ -97,7 +97,7 @@
 </script>
 
 <AdminPage>
-  <PageHeader title="활동 기록" description="누가 언제 무엇을 바꿨는지 최근 순으로 확인해요. 회원 정보 수정, 공연 휴지통 이동, 초대 기록을 찾을 수 있어요." />
+  <PageHeader title="활동 기록" />
 
   <form class="bg-card grid gap-3 rounded-xl border p-3 sm:p-4 md:grid-cols-[minmax(0,1.4fr)_repeat(2,minmax(0,1fr))]" role="search" aria-label="활동 기록 검색" onsubmit={(event) => { event.preventDefault(); clearTimeout(timer); setParams({ q: queryInput.trim() }); }}>
     <div class="grid min-w-0 gap-1 md:col-span-1">

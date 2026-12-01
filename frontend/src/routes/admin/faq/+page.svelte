@@ -204,7 +204,7 @@
 
 <ConfirmDialog bind:this={confirmation} />
 <AdminPage>
-  <PageHeader title="자주 묻는 질문 관리" description="분류를 만든 뒤 질문과 답변을 등록해요. 공개 여부와 표시 순서도 설정할 수 있어요.">{#snippet actions()}<Button href="/faq" target="_blank" rel="noopener noreferrer" variant="outline">공개된 질문 보기</Button>{/snippet}</PageHeader>
+  <PageHeader title="자주 묻는 질문 관리">{#snippet actions()}<Button href="/faq" target="_blank" rel="noopener noreferrer" variant="outline">공개된 질문 보기</Button>{/snippet}</PageHeader>
   {#if listError}<ErrorPanel title="질문 목록을 불러오지 못했어요" message={listError} onRetry={() => { void load(); }} />{#if loaded}<p class="text-muted-foreground text-xs">아래는 이전에 불러온 내용이에요.</p>{/if}{/if}
   <p role="status" class="sr-only">{feedback}</p>
   <Tabs.Root bind:value={view}>

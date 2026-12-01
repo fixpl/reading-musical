@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { NativeSelect } from "$lib/components/ui/native-select";
+  import { onDestroy, untrack } from "svelte";
+  import { beforeNavigate } from "$app/navigation";
   import { page } from "$app/stores";
   import { adminListSearch } from "$lib/domain/admin-list-search";
   import { toast } from "svelte-sonner";
@@ -16,6 +18,7 @@
   import { ConfirmDialog, type ConfirmAsk } from "$lib/components/ui/confirm-dialog";
   import { EmptyState } from "$lib/components/ui/empty-state";
   import { apiRequest } from "$lib/api/client";
+  import { captureSession, isCurrentSession, type ClientSession } from "$lib/api/session";
   import {
     EVENT_TYPE_LABELS,
     GENDER_LABELS,
@@ -94,6 +97,8 @@
 
   let statusOpen = $state(false);
   let loadSeq = 0;
+  let disposed = false;
+  const viewSession = captureSession();
   let attendanceSavingId = $state<string | null>(null);
 
   // 개인 일정 등록 (운영자 대리)
@@ -174,7 +179,14 @@
   // 회원이 바뀌면 다시 불러온다. 스켈레톤은 처음(또는 다른 회원)일 때만 띄워 스크롤 위치를 지킨다.
   $effect(() => {
     void memberId;
-    untrack(() => void load());
+    untrack(() => { resetPassword(); void load(); });
+  });
+  onDestroy(() => { disposed = true; loadSeq += 1; resetPassword(); });
+  beforeNavigate(({ cancel }) => {
+    if (passwordSaving && isCurrentSession(viewSession)) {
+      cancel();
+      toast.info("비밀번호를 변경하고 있어요. 잠시 기다려 주세요.");
+    }
   });
 
   async function load() {
@@ -293,8 +305,23 @@
   let manualPassword = $state("");
   let passwordSaving = $state(false);
   let issuedPassword = $state("");
+  let passwordVersion = 0;
+
+  function resetPassword() {
+    passwordVersion += 1;
+    passwordOpen = false;
+    passwordSaving = false;
+    manualPassword = "";
+    issuedPassword = "";
+  }
+
+  function currentPasswordRequest(id: string, version: number, session: ClientSession) {
+    return !disposed && id === memberId && overview?.user.id === id && version === passwordVersion && isCurrentSession(session);
+  }
 
   function openPassword(mode: "generate" | "manual") {
+    if (passwordSaving || !overview || overview.user.id !== memberId) return;
+    resetPassword();
     passwordMode = mode;
     manualPassword = "";
     issuedPassword = "";
@@ -303,23 +330,27 @@
 
   async function submitPassword(event: SubmitEvent) {
     event.preventDefault();
-    if (!overview) return;
+    if (!overview || overview.user.id !== memberId || passwordSaving || !passwordOpen) return;
+    const id = memberId, version = ++passwordVersion, session = captureSession();
     passwordSaving = true;
     try {
-      const result = await apiRequest<{ password: string }>(`/admin/users/${overview.user.id}/password`, {
-        method: "POST",
+      const result = await apiRequest<{ password: string }>(`/admin/users/${id}/password`, {
+        method: "POST", session,
         body: JSON.stringify({ password: passwordMode === "manual" ? manualPassword.trim() : undefined })
       });
+      if (!currentPasswordRequest(id, version, session)) return;
+      manualPassword = "";
       issuedPassword = result.password;
       toast.success("비밀번호를 변경했어요. 이 회원의 기존 로그인은 모두 종료돼요.");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "비밀번호를 변경하지 못했어요. 다시 시도해 주세요.");
+      if (currentPasswordRequest(id, version, session)) toast.error(error instanceof Error ? error.message : "비밀번호를 변경하지 못했어요. 다시 시도해 주세요.");
     } finally {
-      passwordSaving = false;
+      if (currentPasswordRequest(id, version, session)) passwordSaving = false;
     }
   }
 
   async function copyPassword() {
+    if (!passwordOpen || !issuedPassword || overview?.user.id !== memberId) return;
     try {
       await navigator.clipboard.writeText(issuedPassword);
       toast.success("비밀번호를 복사했어요.");
@@ -411,22 +442,22 @@
                 <Input id="formAddress" bind:value={formAddress} class="min-h-11" />
               </FormField>
               <FormField label="성별" for="formGender">
-                <select id="formGender" class="border-input bg-background min-h-11 rounded-lg border px-2 text-sm" bind:value={formGender}>
+                <NativeSelect id="formGender" bind:value={formGender}>
                   {#each Object.entries(GENDER_LABELS) as [value, label] (value)}
                     <option {value}>{label}</option>
                   {/each}
-                </select>
+                </NativeSelect>
               </FormField>
               <FormField label="직군" for="formProfileType">
-                <select
+                <NativeSelect
                   id="formProfileType"
-                  class="border-input bg-background min-h-11 rounded-lg border px-2 text-sm"
+                 
                   bind:value={formProfileType}
                 >
                   {#each Object.entries(PROFILE_TYPE_LABELS) as [value, label] (value)}
                     <option {value}>{label}</option>
                   {/each}
-                </select>
+                </NativeSelect>
               </FormField>
               <FormField label="전문 분야" for="formSpecialties">
                 <Input id="formSpecialties" bind:value={formSpecialties} placeholder="쉼표로 구분" class="min-h-11" />
@@ -576,8 +607,8 @@
                   {/if}
                 </p>
               </div>
-              <select
-                class="border-input bg-background min-h-11 shrink-0 rounded-lg border px-2 text-xs"
+              <NativeSelect
+                class="shrink-0"
                 aria-label={`${event.title} 참석 응답`}
                 value={event.myStatus ?? "INVITED"}
                 disabled={!event.myAttendanceId || attendanceSavingId !== null}
@@ -588,7 +619,7 @@
                 <option value="DECLINED">불참</option>
                 <option value="TENTATIVE">미정</option>
                 <option value="INVITED">미응답</option>
-              </select>
+              </NativeSelect>
             </div>
           {/each}
         {/if}
@@ -610,8 +641,8 @@
           <p class="text-muted-foreground text-sm">등록된 개인 일정이 없어요.</p>
         {:else}
           {#each overview.availabilities as block (block.id)}
-            <div class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-red-500/10 px-3.5 py-2.5">
-              <span class="text-sm font-semibold text-red-500">{block.title ?? "개인 일정"}</span>
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-destructive/10 px-3.5 py-2.5">
+              <span class="text-sm font-semibold text-destructive">{block.title ?? "개인 일정"}</span>
               <span class="text-muted-foreground text-sm">
                 {formatDate(block.startAt)} {timeText(block.startAt)}–{timeText(block.endAt)}
               </span>
@@ -676,15 +707,15 @@
 
   <MemberStatusDialog member={statusOpen ? user : null} onclose={() => (statusOpen = false)} onchanged={load} />
 
-  <Dialog.Root bind:open={passwordOpen}>
+  <Dialog.Root open={passwordOpen} onOpenChange={(open) => { if (!open && !passwordSaving) resetPassword(); }}>
     <Dialog.Content
       class="sm:max-w-md"
-      showCloseButton={!issuedPassword}
+      showCloseButton={!issuedPassword && !passwordSaving}
       onEscapeKeydown={(event) => {
-        if (issuedPassword) event.preventDefault();
+        if (issuedPassword || passwordSaving) event.preventDefault();
       }}
       onInteractOutside={(event) => {
-        if (issuedPassword) event.preventDefault();
+        if (issuedPassword || passwordSaving) event.preventDefault();
       }}
     >
       <Dialog.Header>
@@ -705,7 +736,7 @@
           <p class="text-muted-foreground text-xs">이 창을 닫으면 다시 확인할 수 없어요. 지금 복사해 전달해 주세요.</p>
         </div>
         <Dialog.Footer>
-          <Button size="touch" onclick={() => (passwordOpen = false)}>닫기</Button>
+          <Button size="touch" onclick={resetPassword}>닫기</Button>
         </Dialog.Footer>
       {:else}
         <form class="grid gap-4" onsubmit={submitPassword}>
@@ -718,6 +749,9 @@
                 bind:value={manualPassword}
                 placeholder="영문 + 숫자 포함 8자 이상"
                 autocomplete="off"
+                disabled={passwordSaving}
+                minlength={8}
+                maxlength={128}
               class="min-h-11" />
             </div>
           {:else}
@@ -726,7 +760,7 @@
             </p>
           {/if}
           <Dialog.Footer class="gap-2">
-            <Button size="touch" type="button" variant="ghost" onclick={() => (passwordOpen = false)} disabled={passwordSaving}
+            <Button size="touch" type="button" variant="ghost" onclick={resetPassword} disabled={passwordSaving}
               >취소</Button
             >
             <Button size="touch" type="submit" disabled={passwordSaving || (passwordMode === "manual" && !manualPassword.trim())}>

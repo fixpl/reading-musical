@@ -58,7 +58,7 @@
   </div>
   {#if error && !editing}<p role="alert" class="text-sm text-destructive">{error}</p>{/if}
   {#if loading}<p role="status" class="text-sm text-muted-foreground">대화 목록을 불러오고 있어요.</p>{/if}
-  {#if !loading && !rows.length}<p class="text-sm text-muted-foreground">아직 저장된 대화가 없어요. 새 대화를 시작해 주세요.</p>{/if}
+  {#if !loading && !rows.length}<p class="text-sm text-muted-foreground">저장된 대화가 없어요.</p>{/if}
   <ul class="divide-y">
     {#each rows as row (row.id)}
       <li class="flex min-w-0 items-start gap-1 py-2">

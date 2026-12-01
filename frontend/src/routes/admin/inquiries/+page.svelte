@@ -55,7 +55,7 @@
   }
 </script>
 <AdminPage>
-  <PageHeader title="공연 신청" description="접수된 공연 신청을 열어 답변하거나 공연을 만들 수 있어요.">{#snippet actions()}<Button href="/inquiries/new" target="_blank" rel="noopener noreferrer" variant="outline" size="touch">신청 화면 보기</Button>{/snippet}</PageHeader>
+  <PageHeader title="공연 신청">{#snippet actions()}<Button href="/inquiries/new" target="_blank" rel="noopener noreferrer" variant="outline" size="touch">신청 화면 보기</Button>{/snippet}</PageHeader>
   {#if site}
     <section class="rounded-xl border bg-card p-4 sm:p-5" aria-labelledby="intake-status">
       <div class="flex flex-wrap items-center gap-2">

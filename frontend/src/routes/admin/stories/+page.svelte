@@ -74,7 +74,7 @@
 </script>
 
 <AdminPage>
-  <PageHeader title="공연 이야기" description="지난 무대의 사진과 글을 관객에게 전해요.">
+  <PageHeader title="공연 이야기">
     {#snippet actions()}
       <Button href="/stories" variant="outline" size="touch">공개 목록 <ArrowUpRight /></Button>
       <Button href={`/admin/stories/new${returnSearch}`} size="touch"><Plus /> 이야기 쓰기</Button>

@@ -26,9 +26,18 @@
     onChanged: () => void;
   } = $props();
 
+  // 정상 조회한 자료는 알릴 필요가 없다. 확인하지 못한 것만 보여 준다.
+  const failedReceipts = $derived((turn.answer?.run?.receipts ?? []).filter((receipt) => receipt.outcome !== "ok"));
   let copied = $state(false);
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => () => clearTimeout(copyTimer));
+
+  function guidanceDetail(item: AssistantGuidanceItem) {
+    const source = turn.answer?.guidance?.source?.kind;
+    const lines = item.detail.split("\n");
+    if ((source === "PROGRAM_MANUAL" || source === "OPERATOR_MANUAL") && lines.length > 1 && turn.answer?.answer.includes(lines[0])) return lines.slice(1).join("\n");
+    return item.detail;
+  }
 
   async function copyAnswer() {
     if (!turn.answer) return;
@@ -42,13 +51,12 @@
 </script>
 
 <article class="grid min-w-0 gap-3 border-t pt-4" aria-label="업무 대화">
-  {#if turn.contextLabel}<p class="text-xs text-muted-foreground">{turn.contextLabel}</p>{/if}
-  <p class="ms-6 w-fit max-w-[94%] justify-self-end whitespace-pre-wrap rounded-xl bg-muted px-3 py-2 text-sm">{turn.question}</p>
+  <p class="assistant-prose ms-6 w-fit max-w-[94%] justify-self-end whitespace-pre-wrap rounded-xl bg-muted px-3 py-2 text-base">{turn.question}</p>
   <h3 class="sr-only">AI 도우미 답변</h3>
   {#if turn.answer}
     <div class="flex min-w-0 items-start gap-2">
       <Sparkles aria-hidden="true" class="mt-1 size-4 shrink-0 text-muted-foreground" />
-      <p class="min-w-0 whitespace-pre-wrap text-sm leading-6">{turn.answer.answer}</p>
+      <p class="assistant-prose min-w-0 whitespace-pre-wrap text-base leading-7">{turn.answer.answer}</p>
     </div>
     <AssistantProductionResult answer={turn.answer} asked={turn.question} {session} {busy} alreadySaved={turn.scheduleSaved}
       {onAsk} {onEdit} {onScheduleReview} {onScheduleSaved} />
@@ -72,18 +80,21 @@
       </ul>
     {/if}
     {#if turn.answer.guidance}
-      <section class="grid gap-2 text-sm" aria-label={turn.answer.guidance.title}>
-        {#if turn.answer.guidance.source?.kind === "PROGRAM_MANUAL"}
-          <p class="text-xs text-muted-foreground">사용 안내</p>
-        {:else if turn.answer.guidance.source?.kind === "OPERATIONS"}
-          <p class="text-xs text-muted-foreground">현재 기록을 조회한 업무 안내</p>
+      <section class="assistant-prose grid gap-2 text-base" aria-label={turn.answer.guidance.title}>
+        {#if turn.answer.guidance.source?.kind === "OPERATOR_MANUAL"}
+          <p class="text-sm text-muted-foreground">프로그램·운영 사용 안내{turn.answer.guidance.source.publishedAt ? ` · 운영 안내 ${new Date(turn.answer.guidance.source.publishedAt).toLocaleDateString("ko-KR", { timeZone: "Asia/Seoul" })} 게시` : ""}</p>
         {/if}
-        <h4 class="font-medium">{turn.answer.guidance.title}</h4>
+        {#if !["PROGRAM_MANUAL", "OPERATOR_MANUAL"].includes(turn.answer.guidance.source?.kind ?? "")}<h4 class="font-medium">{turn.answer.guidance.title}</h4>{/if}
         <ul class="grid gap-2">
           {#each turn.answer.guidance.items as item, index (index)}
             <li class="grid min-w-0 gap-1 rounded-lg border p-3">
               <p class="font-medium">{item.label}</p>
-              <p class="whitespace-pre-line text-muted-foreground">{item.detail}</p>
+              {#if turn.answer.guidance.source?.kind === "OPERATOR_MANUAL"}<p class="text-sm text-muted-foreground">{item.source?.kind === "OPERATOR_MANUAL" ? "게시한 운영 안내" : "기본 사용 안내"}</p>{/if}
+              {#if turn.answer.guidance.presentation === "concise"}
+                <details><summary class="min-h-11 cursor-pointer py-2 text-base font-medium">안내 순서 보기</summary><p class="whitespace-pre-line pb-2 leading-7">{guidanceDetail(item)}</p></details>
+              {:else}
+                <p class="whitespace-pre-line leading-7">{guidanceDetail(item)}</p>
+              {/if}
               <div class="flex flex-wrap gap-2">
                 {#if item.href}<Button href={item.href} size="touch" variant="outline">해당 화면 열기</Button>{/if}
                 {#if item.question}<Button size="touch" variant="outline" disabled={busy} onclick={() => onGuidance(item)}>이 일 물어보기</Button>{/if}
@@ -94,16 +105,10 @@
         </ul>
       </section>
     {/if}
-    {#if turn.answer.run?.receipts?.length}
-      <details class="text-xs text-muted-foreground">
-        <summary class="cursor-pointer py-2">확인한 자료</summary>
-        <ul class="grid gap-1 pb-2">
-          {#each turn.answer.run.receipts as receipt, index (index)}
-            <li>{receipt.label || "자료 확인"} · {receipt.outcome === "ok" ? "조회·검토 완료" : "확인하지 못했어요"}</li>
-          {/each}
-        </ul>
-      </details>
+    {#if failedReceipts.length}
+      <p role="status" class="text-xs text-muted-foreground">확인하지 못한 자료: {failedReceipts.map((receipt) => receipt.label || "자료").join(", ")}</p>
     {/if}
+    {#if turn.answer.run?.operatorManual && !turn.answer.guidance}<p class="text-xs text-muted-foreground">{new Date(turn.answer.run.operatorManual.publishedAt).toLocaleDateString("ko-KR", { timeZone: "Asia/Seoul" })} 게시한 운영 안내를 참고했어요.</p>{/if}
     {#if turn.answer.work?.draft}<AssistantWorkCard suggestion={turn.answer.work.draft} clientRequestId={turn.id} {session} {onChanged} />{/if}
     <div class="flex items-center">
       <Button variant="ghost" size="icon-touch" aria-label="답변 복사" onclick={copyAnswer}>

@@ -32,12 +32,14 @@ export type Briefing = { title: string; productionTitle: string | null; items: B
 export type AssistantGuidanceItem = {
   label: string; detail: string; href?: string; question?: string;
   eventId?: string; inquiryId?: string; draftId?: string;
+  source?: { kind: "PROGRAM_MANUAL" | "OPERATOR_MANUAL"; version?: string; publishedAt?: string };
 };
 export type ChatAnswer = ProductionAssistantAnswer & {
   work?: { items: WorkReadItem[]; draft?: WorkSuggestion | null };
-  guidance?: { title: string; items: AssistantGuidanceItem[]; source?: { kind: "PROGRAM_MANUAL" | "OPERATIONS"; version?: string } };
+  guidance?: { title: string; items: AssistantGuidanceItem[]; presentation?: "guided" | "concise"; source?: { kind: "PROGRAM_MANUAL" | "OPERATOR_MANUAL" | "OPERATIONS"; version?: string; publishedAt?: string; builtinVersion?: string } };
   run?: {
     id: string; skill: string; model: string; calls: string[];
+    operatorManual?: { version: string; publishedAt: string };
     receipts?: { name: string; label?: string; outcome: string; ms: number }[];
   } | null;
 };

@@ -4,10 +4,13 @@
   import { ApiError, apiRequest } from "$lib/api/client";
   import { captureSession, isCurrentSession } from "$lib/api/session";
   import AdminPage from "$lib/components/admin/AdminPage.svelte";
+  import AiSettingsNav from "$lib/components/admin/ai-settings-nav.svelte";
+  import SettingsSection from "$lib/components/admin/settings-section.svelte";
   import { Button } from "$lib/components/ui/button";
   import { useAssistantPanel } from "$lib/components/assistant/panel.svelte";
   import { ConfirmDialog } from "$lib/components/ui/confirm-dialog";
   import { ErrorPanel } from "$lib/components/ui/error-panel";
+  import { FormField } from "$lib/components/ui/form-field";
   import { Input } from "$lib/components/ui/input";
   import { LoadingBlock } from "$lib/components/ui/loading-block";
   import { PageHeader } from "$lib/components/ui/page-header";
@@ -22,7 +25,7 @@
     revision: string | null;
     updatedAt: string | null;
   };
-  type Probe = { ok: boolean; latencyMs: number | null; error: string | null };
+  type Probe = { ok: boolean; latencyMs: number | null; error: string | null; checks?: { response: boolean; tools: boolean; structured: boolean } };
 
   const path = "/admin/ai-connection";
   const session = captureSession();
@@ -141,23 +144,22 @@
 </script>
 
 <AdminPage narrow>
-  <PageHeader title="AI 연결 설정" description="대본 분석과 AI 도우미에서 사용할 모델을 관리해요.">
-    {#snippet actions()}<Button href="/admin/system" variant="outline" size="touch">시스템 점검</Button>{/snippet}
-  </PageHeader>
+  <AiSettingsNav />
+  <PageHeader title="AI 연결 설정" />
 
   {#if !connection}
     {#if busy}<LoadingBlock lines={5} />
     {:else}<ErrorPanel title="AI 설정을 불러오지 못했어요" message={error} onRetry={() => load()} />{/if}
   {:else}
-    <section aria-labelledby="current-ai" class="bg-card grid min-w-0 gap-4 rounded-xl border p-4 sm:p-5">
-      <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <h2 id="current-ai" class="text-base font-semibold">현재 사용 중인 연결</h2>
-        <StatusBadge tone={connection.source === "none" ? "warning" : "neutral"}>
-          {connection.source === "admin" ? "관리자 설정 사용 중" : connection.source === "environment" ? "서버 기본 설정 사용 중" : "연결 정보 없음"}
+    {@const current = connection}
+    <SettingsSection id="current-ai" title="현재 사용 중인 연결">
+      {#snippet status()}
+        <StatusBadge tone={current.source === "none" ? "warning" : "neutral"}>
+          {current.source === "admin" ? "관리자 설정 사용 중" : current.source === "environment" ? "서버 기본 설정 사용 중" : "연결 정보 없음"}
         </StatusBadge>
-      </div>
+      {/snippet}
       {#if connection.hasApiKey}
-        <dl class="grid min-w-0 gap-2 border-t pt-3 text-sm [overflow-wrap:anywhere] sm:gap-3">
+        <dl class="grid min-w-0 gap-2 text-sm [overflow-wrap:anywhere] sm:gap-3">
           <div class="grid grid-cols-[5rem_minmax(0,1fr)] gap-2"><dt class="text-muted-foreground">모델 ID</dt><dd class="font-medium">{connection.model}</dd></div>
           <div class="grid grid-cols-[5rem_minmax(0,1fr)] gap-2"><dt class="text-muted-foreground">연결 주소</dt><dd>{connection.baseUrl}</dd></div>
           {#if connection.updatedAt}
@@ -167,84 +169,85 @@
       {:else}
         <p class="text-muted-foreground text-sm leading-6">아래에서 공급자 정보를 입력하고 응답을 확인해 주세요.</p>
       {/if}
-    </section>
+    </SettingsSection>
 
-    <form aria-label="AI 연결 정보" aria-busy={busy !== null} class="bg-card min-w-0 space-y-5 rounded-xl border p-4 sm:p-5"
+    <form aria-label="AI 연결 정보" aria-busy={busy !== null} class="grid min-w-0 gap-6"
       onsubmit={(event) => { event.preventDefault(); void submit("save"); }}>
-      <div class="space-y-1">
-        <h2 class="text-base font-semibold">연결 정보 입력</h2>
-        <p class="text-muted-foreground text-sm leading-6">OpenAI 호환 API를 연결할 수 있어요. 공연 정보와 대본을 맡길 수 있는 공급자를 사용해 주세요.</p>
-      </div>
+      <SettingsSection id="provider" title="공급자" description="OpenAI 호환 API를 연결할 수 있어요. 공연 정보와 대본을 맡길 수 있는 공급자를 사용해 주세요.">
+        <FormField label="연결 주소 (필수)" for="ai-base-url" hint="공급자가 안내한 공개 HTTPS 기본 주소를 입력해 주세요. 요청 경로는 서버에서 붙여요.">
+          <Input id="ai-base-url" type="url" inputmode="url" bind:value={baseUrl} oninput={clearResult} maxlength={512} required
+            class="h-11 min-w-0 text-base" placeholder="https://provider.example/v1" autocomplete="off" spellcheck="false"
+            aria-describedby="ai-base-url-hint" disabled={busy !== null} />
+        </FormField>
+        <FormField label="모델 ID (필수)" for="ai-model" hint="공급자 화면에 표시된 모델 ID를 그대로 입력해 주세요. AI 도우미와 큐시트 자동 연결에는 도구 호출을 지원하는 모델이 필요해요.">
+          <Input id="ai-model" bind:value={model} oninput={clearResult} maxlength={200} required
+            class="h-11 min-w-0 text-base" autocomplete="off" spellcheck="false" aria-describedby="ai-model-hint" disabled={busy !== null} />
+        </FormField>
+      </SettingsSection>
 
-      <div class="grid gap-1.5">
-        <label for="ai-base-url" class="text-sm font-medium">연결 주소 (필수)</label>
-        <Input id="ai-base-url" type="url" inputmode="url" bind:value={baseUrl} oninput={clearResult} maxlength={512} required
-          class="h-11 min-w-0 text-base" placeholder="https://provider.example/v1" autocomplete="off" spellcheck="false"
-          aria-describedby="ai-base-url-help" disabled={busy !== null} />
-        <p id="ai-base-url-help" class="text-muted-foreground text-xs leading-5">공급자가 안내한 공개 HTTPS 기본 주소를 입력해 주세요. 요청 경로는 서버에서 붙여요.</p>
-      </div>
+      <SettingsSection id="credential" title="인증">
+        <FormField label={`API 키${needsApiKey ? " (필수)" : ""}`} for="ai-api-key"
+          hint={`${needsApiKey ? "이 공급자에서 발급한 키를 입력해 주세요." : "키를 바꿀 때만 입력해 주세요."} 키는 암호화해 저장하고 입력란은 비워 둬요.`}>
+          <Input id="ai-api-key" type="password" bind:value={apiKey} oninput={clearResult} maxlength={2048} required={needsApiKey}
+            class="h-11 min-w-0 text-base" autocomplete="new-password" autocapitalize="off" spellcheck="false"
+            aria-describedby="ai-api-key-hint" disabled={busy !== null} />
+        </FormField>
+      </SettingsSection>
 
-      <div class="grid gap-1.5">
-        <label for="ai-model" class="text-sm font-medium">모델 ID (필수)</label>
-        <Input id="ai-model" bind:value={model} oninput={clearResult} maxlength={200} required
-          class="h-11 min-w-0 text-base" autocomplete="off" spellcheck="false" aria-describedby="ai-model-help" disabled={busy !== null} />
-        <p id="ai-model-help" class="text-muted-foreground text-xs leading-5">공급자 화면에 표시된 모델 ID를 그대로 입력해 주세요. AI 도우미와 큐시트 자동 연결에는 도구 호출을 지원하는 모델이 필요해요.</p>
-      </div>
-
-      <div class="grid gap-1.5">
-        <label for="ai-api-key" class="text-sm font-medium">API 키{needsApiKey ? " (필수)" : ""}</label>
-        <Input id="ai-api-key" type="password" bind:value={apiKey} oninput={clearResult} maxlength={2048} required={needsApiKey}
-          class="h-11 min-w-0 text-base" autocomplete="new-password" autocapitalize="off" spellcheck="false"
-          aria-describedby="ai-api-key-help" disabled={busy !== null} />
-        <p id="ai-api-key-help" class="text-muted-foreground text-xs leading-5">
-          {needsApiKey ? "이 공급자에서 발급한 키를 입력해 주세요." : "키를 바꿀 때만 입력해 주세요."}
-          키는 암호화해 저장하고 입력란은 비워 둬요.
-        </p>
-      </div>
-
-      {#if error}
-        <p role="alert" class="text-destructive text-sm [overflow-wrap:anywhere]">{error}</p>
-        {#if conflict}<Button type="button" variant="outline" size="touch" disabled={busy !== null} onclick={() => load(true)}>최신 설정 불러오기</Button>{/if}
-      {/if}
-      {#if feedback}
-        <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border p-3">
-          <p role="status" class="text-sm leading-6">{feedback}</p>
-          {#if connection.source === "admin" && !dirty}
-            <Button variant="outline" size="touch" onclick={(event) => assistant.show(event.currentTarget)}>AI 도우미 열기</Button>
-          {/if}
-        </div>
-      {/if}
-      <div class="grid min-w-0 gap-3 border-t pt-4">
-        <div class="grid gap-1 [overflow-wrap:anywhere]">
-          <h3 class="text-sm font-medium">입력값 연결 확인</h3>
+      <SettingsSection id="check" title="연결 확인">
+        <div class="grid gap-1 text-sm [overflow-wrap:anywhere]">
           {#if busy === "test"}
-            <p role="status" class="text-muted-foreground text-sm">입력한 모델의 응답을 기다리고 있어요.</p>
+            <p role="status" class="text-muted-foreground">모델의 응답과 업무 기능을 확인하고 있어요. 최대 45초 정도 걸릴 수 있어요.</p>
           {:else if probe?.ok}
-            <p role="status" class="text-success text-sm font-medium">입력한 모델이 응답했어요 ({((probe.latencyMs ?? 0) / 1000).toFixed(1)}초).{dirty ? " 이 연결을 사용하려면 저장해 주세요." : ""}</p>
+            <p role="status" class="text-success font-medium">모델 응답과 업무 기능을 확인했어요 ({((probe.latencyMs ?? 0) / 1000).toFixed(1)}초).{dirty ? " 이 연결을 사용하려면 저장해 주세요." : ""}</p>
           {:else if probe}
-            <p role="alert" class="text-destructive text-sm">{probe.error || "모델이 응답하지 않았어요. 연결 정보를 확인해 주세요."}</p>
+            <p role="alert" class="text-destructive">{probe.error || "모델이 응답하지 않았어요. 연결 정보를 확인해 주세요."}</p>
           {:else}
-            <p class="text-muted-foreground text-sm leading-6">설정을 바꾸기 전에 짧은 요청으로 모델 응답을 확인할 수 있어요.</p>
+            <p class="text-muted-foreground leading-6">실제 공연 자료를 보내지 않고 모델 응답, 업무 도구 호출, 답변 형식을 확인해요. 확인 요청은 공급자의 사용량에 포함될 수 있어요.</p>
+          {/if}
+          {#if probe?.checks}
+            <ul class="mt-2 grid gap-1" aria-label="모델 기능 점검 결과">
+              <li>모델 응답: {probe.checks.response ? "확인했어요" : "확인하지 못했어요"}</li>
+              <li>업무 도구 호출: {probe.checks.tools ? "확인했어요" : "확인하지 못했어요"}</li>
+              <li>답변 형식: {probe.checks.structured ? "확인했어요" : "확인하지 못했어요"}</li>
+            </ul>
           {/if}
         </div>
-        <div class="flex flex-col gap-2 sm:flex-row sm:justify-end">
-          <Button type="button" variant="outline" size="touch" disabled={!ready || busy !== null || conflict} onclick={() => submit("test")}>
-            {busy === "test" ? "연결 확인 중…" : "연결 확인"}
-          </Button>
-          <Button type="submit" size="touch" disabled={!dirty || !ready || busy !== null || conflict}>
-            {busy === "save" ? "저장 중…" : "AI 설정 저장"}
-          </Button>
-        </div>
-      </div>
+
+        {#if error}
+          <p role="alert" class="text-destructive text-sm [overflow-wrap:anywhere]">{error}</p>
+          {#if conflict}<div><Button type="button" variant="outline" size="touch" disabled={busy !== null} onclick={() => load(true)}>최신 설정 불러오기</Button></div>{/if}
+        {/if}
+        {#if feedback}
+          <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border p-3">
+            <p role="status" class="text-sm leading-6">{feedback}</p>
+            {#if connection.source === "admin" && !dirty}
+              <Button type="button" variant="outline" size="touch" onclick={(event) => assistant.show(event.currentTarget)}>AI 도우미 열기</Button>
+            {/if}
+          </div>
+        {/if}
+
+        {#snippet footer()}
+          <div class="flex flex-col gap-2 sm:flex-row sm:justify-end">
+            <Button type="button" variant="outline" size="touch" disabled={!ready || busy !== null || conflict} onclick={() => submit("test")}>
+              {busy === "test" ? "연결 확인 중…" : "연결 확인"}
+            </Button>
+            <Button type="submit" size="touch" disabled={!dirty || !ready || busy !== null || conflict}>
+              {busy === "save" ? "저장 중…" : "AI 설정 저장"}
+            </Button>
+          </div>
+        {/snippet}
+      </SettingsSection>
     </form>
 
     {#if connection.source === "admin"}
-      <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4 sm:p-5">
-        <p class="text-muted-foreground text-sm leading-6">서버 기본 설정의 연결을 다시 쓰려면 저장한 관리자 설정을 삭제할 수 있어요.</p>
-        <Button variant="outline" size="touch" disabled={busy !== null || conflict} onclick={restore}>
-          {busy === "restore" ? "되돌리는 중…" : "서버 기본 설정으로 되돌리기"}
-        </Button>
-      </div>
+      <SettingsSection id="restore" title="서버 기본 설정" description="서버 기본 설정의 연결을 다시 쓰려면 저장한 관리자 설정을 삭제할 수 있어요.">
+        <div>
+          <Button type="button" variant="outline" size="touch" disabled={busy !== null || conflict} onclick={restore}>
+            {busy === "restore" ? "되돌리는 중…" : "서버 기본 설정으로 되돌리기"}
+          </Button>
+        </div>
+      </SettingsSection>
     {/if}
   {/if}
 </AdminPage>

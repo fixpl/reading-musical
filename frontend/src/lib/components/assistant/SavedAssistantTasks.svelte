@@ -83,8 +83,6 @@
         </li>
       {/each}
     </ul>
-  {:else if !error}
-    <p class="pb-2 text-muted-foreground">다음에 이어서 할 일을 이 화면과 함께 저장해 둘 수 있어요.</p>
   {/if}
   {#if error}<p role="alert" class="text-destructive">{error} <button class="min-h-11 underline" onclick={load}>다시 불러오기</button></p>{/if}
   {#if notice}<p role="status" class="text-muted-foreground">{notice}</p>{/if}

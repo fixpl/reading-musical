@@ -125,7 +125,7 @@
       if (send && record.status !== "CONFIRMED") {
         record = await confirmDraft(record, session);
         reviewing = false; onChanged();
-      } else if (!send) message = "초안을 저장했어요. ‘저장한 초안’에서 다시 열 수 있어요.";
+      } else if (!send) message = "초안을 저장했어요.";
     } catch (failure) { await handleFailure(failure); }
     finally { busy = false; }
   }

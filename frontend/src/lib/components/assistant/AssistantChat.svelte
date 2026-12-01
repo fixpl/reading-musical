@@ -1,8 +1,6 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import { page } from "$app/state";
-  import History from "@lucide/svelte/icons/history";
-  import SquarePen from "@lucide/svelte/icons/square-pen";
   import Sparkles from "@lucide/svelte/icons/sparkles";
   import X from "@lucide/svelte/icons/x";
   import { getPreview, loadBriefing, readDraft, type AssistantContext, type AssistantGuidanceItem, type Briefing, type BriefingItem, type WorkDraft, type WorkReadItem, type WorkSuggestion } from "$lib/api/assistant-work";
@@ -53,7 +51,9 @@
   const questionOrigins = new Map<string, ConversationQuestionOrigin>();
   const currentTarget = $derived(selectedScope === pageScope ? selected : null);
   const inputScope = $derived([session.owner, conversations.selectedId ?? "new", pageScope, currentTarget?.eventId, currentTarget?.inquiryId].join("|"));
-  const examples = ["공연 준비에서 남은 일을 알려 줘", "리허설 참석 미응답자를 찾아 줘", "AI 도우미가 할 수 있는 일을 알려 줘", "이 화면 사용 방법 알려 줘"];
+  const examples = $derived(productionId
+    ? ["이 공연에서 먼저 할 일을 알려 줘", "리허설 참석 미응답자를 찾아 줘", "이 화면 사용 방법 알려 줘"]
+    : ["공연을 처음 만들려면 뭘 해야 해?", "지금 먼저 할 일을 알려 줘", "AI 도우미가 할 수 있는 일을 알려 줘"]);
 
   onMount(() => {
     conversations.onSubmitted = (conversationId, request, originPage) => {
@@ -107,7 +107,11 @@
     if (nearBottom) newAnswer = false;
   }
   function scrollToLatest() {
-    if (transcript) transcript.scrollTop = transcript.scrollHeight;
+    if (transcript) {
+      transcript.scrollTop = transcript.scrollHeight;
+      const chat = transcript.closest<HTMLElement>(".assistant-chat");
+      if (chat && chat.scrollHeight > chat.clientHeight + 1) transcript.scrollIntoView({ block: "nearest" });
+    }
     nearBottom = true;
     newAnswer = false;
   }
@@ -232,23 +236,26 @@
   {/if}
 {/snippet}
 
-<div class="flex h-full min-h-0 min-w-0 flex-col [overflow-wrap:anywhere]">
+<div class="assistant-chat flex h-full min-h-0 min-w-0 flex-col [overflow-wrap:anywhere]" class:large-text={panel.largeText}>
   <header class="flex min-h-14 shrink-0 items-center gap-1 border-b ps-4 pe-2">
     <div class="min-w-0 flex-1">
       <h2 class="flex items-center gap-2 font-semibold"><Sparkles class="size-4 shrink-0 text-primary" aria-hidden="true" />AI 도우미</h2>
-      <p class="truncate text-xs text-muted-foreground">{conversations.active?.conversation.title || "새 대화"}</p>
+      {#if conversations.active?.conversation.title}<p class="truncate text-xs text-muted-foreground">{conversations.active.conversation.title}</p>{/if}
     </div>
-    <Button id="assistant-conversation-list" variant={listOpened ? "secondary" : "ghost"} size="icon-touch" aria-label="대화 목록" aria-expanded={listOpened} aria-controls="assistant-conversations" onclick={() => listOpened = !listOpened}><History aria-hidden="true" /></Button>
-    <Button variant="ghost" size="icon-touch" aria-label="새 대화" disabled={conversations.creating || conversations.loading} onclick={() => { void newConversation(); }}><SquarePen aria-hidden="true" /></Button>
     <Button variant="ghost" size="icon-touch" aria-label="AI 도우미 닫기" onclick={() => panel.close()}><X aria-hidden="true" /></Button>
   </header>
+  <div class="flex shrink-0 flex-wrap items-center gap-1 border-b bg-muted/30 px-2 py-1.5" aria-label="대화 도구">
+    <Button id="assistant-conversation-list" variant={listOpened ? "secondary" : "ghost"} size="touch" class="px-2.5" aria-label="대화 목록" aria-expanded={listOpened} aria-controls="assistant-conversations" onclick={() => listOpened = !listOpened}>이전 대화</Button>
+    <Button variant="ghost" size="touch" class="px-2.5" disabled={conversations.creating || conversations.loading} onclick={() => { void newConversation(); }}>새 대화</Button>
+    <Button variant={panel.largeText ? "secondary" : "ghost"} size="touch" class="ms-auto px-2.5" aria-pressed={panel.largeText} onclick={() => panel.toggleTextSize()}>큰 글씨</Button>
+  </div>
   {#if conversations.error}
     <div role="alert" class="shrink-0 border-b px-3 py-2 text-sm text-destructive">
       {conversations.error}
       <Button type="button" variant="link" size="sm" onclick={() => { conversations.error = ""; conversations.kick(); }}>다시 확인</Button>
     </div>
   {/if}
-  <div class="relative min-h-0 min-w-0 flex-1">
+  <div class="chat-messages relative min-h-0 min-w-0 flex-1">
     <div id="assistant-conversations" hidden={!listOpened} class="h-full overflow-y-auto overscroll-contain">
       <ConversationList rows={conversations.rows} selectedId={conversations.selectedId} loading={conversations.listing} more={Boolean(conversations.nextCursor)}
         onSelect={(row) => { void chooseConversation(row); }} onMore={() => { void conversations.more(); }}
@@ -274,8 +281,7 @@
         {/each}
         {#if !conversations.loading && !conversations.active?.turns.length}
           <div class="grid justify-items-center gap-4 py-4 text-center">
-            <Sparkles class="size-8 text-primary" aria-hidden="true" />
-            <p class="text-lg font-semibold">무엇을 도와드릴까요?</p>
+            <p class="text-xl font-semibold">무엇을 도와드릴까요?</p>
             {#if briefingError || refreshing || brief}
               <div class="grid w-full gap-1">
                 {#if brief?.items.length}<p class="text-start text-xs font-medium text-muted-foreground">{brief.title || "현재 화면에서 할 일"}</p>{/if}
@@ -284,7 +290,7 @@
             {/if}
             <div class="grid w-full gap-2">
               {#each examples as example (example)}
-                <Button size="sm" variant="outline" class="h-auto min-h-10 w-full justify-start whitespace-normal text-start" disabled={conversations.busy} onclick={() => { conversations.setQuestion(example); input?.focus(); }}>{example}</Button>
+                <Button size="touch" variant="outline" class="h-auto min-h-12 w-full justify-start whitespace-normal py-3 text-start text-base leading-6" disabled={conversations.busy || conversations.loading || Boolean(conversations.question.trim())} onclick={() => { void send(example, null); }}>{example}</Button>
               {/each}
             </div>
             <div class="grid w-full gap-2 text-start">
@@ -323,3 +329,12 @@
       onCancel={() => { void conversations.cancel(); }} />
   </div>
 </div>
+
+<style>
+  .assistant-chat :global(.assistant-prose) { font-size: 1rem; line-height: 1.8; }
+  .assistant-chat.large-text :global(.assistant-prose) { font-size: 1.125rem; line-height: 1.8; }
+  @container assistant-panel (max-height: 40rem) {
+    .assistant-chat { overflow-y: auto; overscroll-behavior-y: contain; }
+    .chat-messages { min-height: 12rem; flex-shrink: 0; }
+  }
+</style>

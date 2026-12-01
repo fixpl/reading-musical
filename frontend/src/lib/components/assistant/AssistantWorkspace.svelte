@@ -55,14 +55,17 @@
 
   beforeNavigate(({ from }) => {
     stopRestoring();
-    if (mainViewport && from) contentPositions.set(from.url.href, { top: mainViewport.scrollTop, left: mainViewport.scrollLeft });
+    const fromUrl = from?.url;
+    if (mainViewport && fromUrl) contentPositions.set(fromUrl.href, { top: mainViewport.scrollTop, left: mainViewport.scrollLeft });
   });
   afterNavigate(({ from, to, type }) => {
     stopRestoring();
-    if (!mainViewport || !to || to.url.hash) return;
-    const saved = type === "popstate" ? contentPositions.get(to.url.href) : undefined;
+    const toUrl = to?.url;
+    if (!mainViewport || !toUrl || toUrl.hash) return;
+    const saved = type === "popstate" ? contentPositions.get(toUrl.href) : undefined;
     if (saved) restorePosition(saved);
-    else if (!from || from.url.pathname !== to.url.pathname) mainViewport.scrollTo({ top: 0, left: 0, behavior: "instant" });
+    // 직접 진입 후 주소만 갱신되는 탐색에는 이전 URL이 없을 수 있다.
+    else if (from?.url?.pathname !== toUrl.pathname) mainViewport.scrollTo({ top: 0, left: 0, behavior: "instant" });
   });
 
   onMount(() => {
@@ -129,8 +132,9 @@
 </div>
 
 <style>
+  #production-assistant { container-type: size; container-name: assistant-panel; }
   .assistant-workspace { height: var(--assistant-viewport-height, 100dvh); }
-  .assistant-dock { width: clamp(20rem, 25vw, 29rem); }
+  .assistant-dock { width: clamp(22rem, 30vw, 32rem); }
   .assistant-workspace:has(:global(.manual-fullscreen), :global([aria-label="진행 모드"]), :global(:fullscreen)) .assistant-dock,
   :global(html:fullscreen) .assistant-dock { display: none; }
 </style>

@@ -35,7 +35,9 @@
     ["/admin/productions", "공연 관리"],
     ["/admin/activity", "활동 기록"],
     ["/admin/assistant", "AI 도우미"],
-    ["/admin/system/ai", "AI 연결 설정"],
+    ["/admin/system/assistant", "AI 설정"],
+    ["/admin/system/ai", "AI 설정"],
+    ["/admin/system/prompts", "AI 설정"],
     ["/admin/system", "시스템 점검"]
   ];
 

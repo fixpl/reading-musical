@@ -150,8 +150,10 @@
         {@const range = [answer.evidence.scope === "all" ? "전체 공연" : answer.evidence.scope === "archived" ? "보관 공연" : "보관하지 않은 공연", filters[answer.evidence.filter], answer.evidence.query,
           answer.evidence.from || answer.evidence.to ? `${answer.evidence.from ?? ""}~${answer.evidence.to ?? ""}` : ""].filter(Boolean)}
         <div class="grid gap-2 border-t pt-4">
-          <h3 class="font-semibold">조회한 공연</h3>
-          <p class="text-muted-foreground break-words text-sm">{range.join(" · ")} · {answer.evidence.total}개{answer.evidence.total > answer.evidence.items.length ? ` 중 ${answer.evidence.items.length}개 표시` : ""}</p>
+          <h3 class="sr-only">조회한 공연</h3>
+          {#if answer.evidence.total > answer.evidence.items.length}
+            <p class="text-muted-foreground break-words text-sm">{range.join(" · ")} · {answer.evidence.total}개 중 {answer.evidence.items.length}개 표시</p>
+          {/if}
           {#if answer.evidence.items.length}
             <ul class="divide-y">
               {#each answer.evidence.items as production (production.id)}
@@ -197,7 +199,6 @@
             <dt class="text-muted-foreground">공연일</dt><dd>{answer.draft.startDate || "미정"}</dd>
             {#if answer.draft.synopsis}<dt class="text-muted-foreground">한 줄 소개</dt><dd class="[overflow-wrap:anywhere]">{answer.draft.synopsis}</dd>{/if}
           </dl>
-          <p class="text-muted-foreground text-sm">등록 화면에서 이름, 날짜, 장소를 확인한 뒤 저장해 주세요.</p>
           <Button type="button" size="touch" class="w-fit" disabled={busy || saving} onclick={openRegistration}>등록 화면에서 초안 열기</Button>
         </div>
       {/if}

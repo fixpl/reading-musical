@@ -575,7 +575,7 @@
 
 <ConfirmDialog bind:this={confirmation} />
 <AdminPage>
-<PageHeader title={showTrash ? "공연 휴지통" : "공연 관리"} description={showTrash ? "휴지통으로 옮긴 공연을 확인하고 복구할 수 있어요." : "공연별 등록 현황을 확인하고, 필요한 항목부터 준비해 주세요."}>
+<PageHeader title={showTrash ? "공연 휴지통" : "공연 관리"}>
   {#snippet actions()}
     {#if !showTrash}
       <Button class="min-h-11" onclick={() => setCreationOpen(true)}>
@@ -589,7 +589,6 @@
   <Card.Root class="border-dashed">
     <Card.Header class="pb-3">
       <Card.Title class="text-base">휴지통에 있는 공연</Card.Title>
-      <Card.Description>휴지통에 있는 공연의 대본, 영상, 멤버 배정을 확인하고 복구할 수 있어요.</Card.Description>
     </Card.Header>
     <Card.Content>
       {#if trashLoading}
@@ -697,7 +696,6 @@
         <details class="min-w-0 rounded-xl border" bind:open={createDetailsOpen}>
           <summary class="min-h-11 cursor-pointer rounded-xl px-3 py-3 text-sm font-medium">장소·공연일·소개 추가 <span class="text-muted-foreground font-normal">(선택)</span></summary>
           <div class="grid min-w-0 gap-4 border-t px-3 py-4">
-            <p class="text-muted-foreground text-xs leading-6">아직 정해지지 않았다면 비워 두어도 괜찮아요. 공연 기본정보에서 언제든 추가할 수 있어요.</p>
             <div class="grid min-w-0 gap-3 sm:grid-cols-2">
               <FormField label="장소" for="npVenue"><Input id="npVenue" class="min-h-11" bind:value={createVenue} maxlength={120} placeholder="예: 합정 소극장" disabled={creating || Boolean(createdProductionId)} /></FormField>
               <FormField label="공연 시작일" for="npDate"><Input id="npDate" class="min-h-11" type="date" bind:value={createDate} disabled={creating || Boolean(createdProductionId)} /></FormField>
