@@ -259,6 +259,7 @@ CI는 임시 PostgreSQL의 migration 검증 뒤 같은 `check/test/build`를 실
 | 버튼 | 기본(=`touch`) 44px, `sm` 36px(촘촘한 도구 화면), `xs` 28px(보조 동작). 한 화면의 주 동작은 같은 크기를 씁니다. 아이콘 버튼은 `icon` 44px, `icon-sm` 36px |
 | 입력·선택 | `Input`·`NativeSelect`·`SelectTrigger` 기본 44px. 화면에서 `<select>`를 직접 꾸미지 않고 `NativeSelect`를 씁니다 |
 | 글자 | 11px(`text-2xs`)·12px(`text-xs`)·14px(`text-sm`)·16px(`text-base`) 단계만 씁니다. `text-[13px]` 같은 임의 크기와 11px보다 작은 글자는 쓰지 않습니다 |
+| 글자 위계 | 사이드바(14px)에 맞춥니다. 페이지 제목 16px 굵게, 구역·카드 제목 14px 굵게, 본문·목록·채팅 14px, 보조 12px. 입력은 모바일 16px(확대 방지)·데스크톱 14px입니다. KPI 숫자만 더 크게 써요 |
 | 색 | 상태는 `destructive`·`warning`·`success`·`primary` 토큰만 씁니다. `red-500`·`amber-300` 같은 팔레트 색은 큐 트랙, 랜딩 데모, 대본 형광펜, 영상 자리 표시처럼 색이 내용인 곳만 예외입니다 |
 | 설정 화면 | `SettingsSection`으로 묶고 `FormField`로 라벨·도움말·오류를 같은 모양으로 둡니다 |
 

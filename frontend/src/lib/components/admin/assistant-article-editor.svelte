@@ -26,22 +26,22 @@
     </Button>
   </div>
   <FormField label="제목 (필수)" for={`article-title-${article.id}`}>
-    <Input id={`article-title-${article.id}`} bind:value={article.title} maxlength={100} required class="h-11 text-base" placeholder="예: 첫 리허설 준비물" />
+    <Input id={`article-title-${article.id}`} bind:value={article.title} maxlength={100} required class="h-11" placeholder="예: 첫 리허설 준비물" />
   </FormField>
   <FormField label="이 안내를 찾을 말 (필수)" for={`article-keywords-${article.id}`} hint="질문에 자주 쓸 말을 쉼표로 구분해 주세요. 12개까지 넣을 수 있어요.">
-    <Input id={`article-keywords-${article.id}`} bind:value={article.keywordText} maxlength={500} required class="h-11 text-base"
+    <Input id={`article-keywords-${article.id}`} bind:value={article.keywordText} maxlength={500} required class="h-11"
       aria-describedby={`article-keywords-${article.id}-hint`} placeholder="예: 리허설 준비물, 첫 연습, 준비물" />
   </FormField>
   <FormField label="먼저 알려 줄 내용 (필수)" for={`article-summary-${article.id}`}>
-    <Textarea id={`article-summary-${article.id}`} bind:value={article.summary} maxlength={500} required rows={2} class="text-base md:text-base" />
+    <Textarea id={`article-summary-${article.id}`} bind:value={article.summary} maxlength={500} required rows={2} class="" />
   </FormField>
   <FormField label="안내 순서 (필수)" for={`article-steps-${article.id}`} hint="한 줄에 한 단계씩 적어 주세요. 12줄까지 넣을 수 있어요.">
-    <Textarea id={`article-steps-${article.id}`} bind:value={article.stepsText} maxlength={6012} required rows={4} class="min-h-28 text-base md:text-base"
+    <Textarea id={`article-steps-${article.id}`} bind:value={article.stepsText} maxlength={6012} required rows={4} class="min-h-28"
       aria-describedby={`article-steps-${article.id}-hint`} />
   </FormField>
   <FormField label="함께 열어 줄 화면" for={`article-destination-${article.id}`}>
     <NativeSelect id={`article-destination-${article.id}`} value={destinationIndex} onchange={(event) => chooseDestination(event.currentTarget.value)}
-      class="bg-background focus-visible:outline-ring min-h-11 w-full rounded-lg border px-3 text-base focus-visible:outline-2">
+      class="bg-background focus-visible:outline-ring min-h-11 w-full rounded-lg border px-3 text-base md:text-sm focus-visible:outline-2">
       {#each ASSISTANT_DESTINATIONS as destination, position (position)}
         <option value={position}>{destination.production ? "현재 공연의 " : ""}{destination.label}</option>
       {/each}

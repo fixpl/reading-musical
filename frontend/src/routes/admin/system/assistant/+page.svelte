@@ -152,16 +152,16 @@
       <fieldset disabled={busy !== null} class="grid min-w-0 gap-6 disabled:opacity-70">
         <SettingsSection id="response-style" title="어떻게 안내할까요?" description="운영자·관리자만 대화할 수 있어요. 일반 회원에게는 채팅이 보이지 않아요.">
           <FormField label="기관 이름" for="assistant-org" hint="도우미가 운영 안내를 설명할 때 참고할 이름이에요.">
-            <Input id="assistant-org" bind:value={draft.organizationName} maxlength={80} class="h-11 text-base" autocomplete="organization" aria-describedby="assistant-org-hint" />
+            <Input id="assistant-org" bind:value={draft.organizationName} maxlength={80} class="h-11" autocomplete="organization" aria-describedby="assistant-org-hint" />
           </FormField>
           <FormField label="응답 방식" for="assistant-style">
-            <NativeSelect id="assistant-style" bind:value={draft.responseStyle} class="w-full text-base">
+            <NativeSelect id="assistant-style" bind:value={draft.responseStyle} class="w-full">
               <option value="guided">차근차근 안내 — 할 일과 화면을 순서대로</option>
               <option value="concise">핵심부터 안내 — 지금 필요한 내용만 짧게</option>
             </NativeSelect>
           </FormField>
           <FormField label="응대 참고사항" for="assistant-instructions" hint="안내 말투와 기관 업무의 주의사항을 적어 주세요. 실제 일정이나 인원은 현재 기록을 확인해요. 저장·발송 전 확인 절차와 접근 권한은 바뀌지 않아요.">
-            <Textarea id="assistant-instructions" bind:value={draft.instructions} maxlength={2000} rows={4} class="min-h-32 text-base md:text-base"
+            <Textarea id="assistant-instructions" bind:value={draft.instructions} maxlength={2000} rows={4} class="min-h-32"
               aria-describedby="assistant-instructions-hint" placeholder="예: 화면의 메뉴 이름을 그대로 쓰고, 한 번에 한 가지씩 안내해 주세요." />
           </FormField>
         </SettingsSection>
@@ -169,7 +169,7 @@
         <section class="grid gap-4" aria-labelledby="manual-articles-title">
           <div class="flex flex-wrap items-start justify-between gap-3">
             <div class="grid gap-1">
-              <h2 id="manual-articles-title" class="text-base font-semibold">우리 기관의 운영 안내</h2>
+              <h2 id="manual-articles-title" class="text-sm font-semibold">우리 기관의 운영 안내</h2>
               <p class="text-muted-foreground text-sm leading-6">공연 준비물, 신청 상담 절차처럼 반복해서 알려 줄 내용을 적어 주세요.</p>
             </div>
             <Button type="button" variant="outline" size="touch" disabled={draft.articles.length >= MAX_ARTICLES} onclick={addArticle}><Plus aria-hidden="true" class="size-4" />안내 추가</Button>

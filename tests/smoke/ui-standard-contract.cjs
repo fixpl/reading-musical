@@ -18,7 +18,7 @@ test('page and state components exist with the standard props', () => {
   assert.match(ui('status-badge', 'index.ts'), /StatusBadge/);
 
   const header = ui('page-header', 'page-header.svelte');
-  assert.match(header, /<h1 class="text-xl[^"]*sm:text-2xl/);
+  assert.match(header, /<h1 class="text-base font-semibold/);
   assert.match(header, /actions/);
 
   const container = ui('page-container', 'page-container.svelte');

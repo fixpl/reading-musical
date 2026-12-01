@@ -24,7 +24,7 @@
 	{...restProps}
 >
 	<div class="min-w-0 flex-1">
-		<h1 class="text-xl font-semibold leading-snug tracking-tight sm:text-2xl">{title}</h1>
+		<h1 class="text-base font-semibold leading-snug tracking-tight">{title}</h1>
 		{#if description}
 			<p class="text-muted-foreground mt-1 max-w-2xl text-sm leading-6">{description}</p>
 		{/if}

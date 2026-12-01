@@ -388,7 +388,7 @@
       {user.name.slice(0, 2)}
     </span>
     <div class="min-w-0">
-      <h1 class="text-lg font-bold tracking-tight">{user.name}</h1>
+      <h1 class="text-base font-semibold tracking-tight">{user.name}</h1>
       <div class="mt-1 flex flex-wrap items-center gap-1.5" aria-label="회원 상태">
         {#if user.platformRole !== "MEMBER"}
           <Badge variant="outline">{PLATFORM_ROLE_LABELS[user.platformRole] ?? "운영자"}</Badge>
@@ -417,7 +417,7 @@
   <div class="grid gap-4 lg:grid-cols-2">
     <Card.Root>
       <Card.Header class="flex-row items-center justify-between space-y-0">
-        <Card.Title class="text-base">기본 정보</Card.Title>
+        <Card.Title>기본 정보</Card.Title>
         {#if !editingProfile}
           <Button variant="outline" size="touch" onclick={openProfileEdit}>
             <PencilIcon class="size-3.5" />
@@ -529,7 +529,7 @@
 
     <Card.Root>
       <Card.Header>
-        <Card.Title class="text-base">계정 · 보안</Card.Title>
+        <Card.Title>계정 · 보안</Card.Title>
         <Card.Description>회원이 비밀번호를 잊었거나 로그인할 수 없을 때 운영자가 직접 재설정할 수 있어요.</Card.Description>
       </Card.Header>
       <Card.Content class="flex flex-wrap gap-2">
@@ -543,7 +543,7 @@
 
     <Card.Root>
       <Card.Header>
-        <Card.Title class="text-base">참여 공연 {overview.memberships.length}</Card.Title>
+        <Card.Title>참여 공연 {overview.memberships.length}</Card.Title>
       </Card.Header>
       <Card.Content class="grid gap-2">
         {#if overview.memberships.length === 0}
@@ -585,7 +585,7 @@
 
     <Card.Root class="lg:col-span-2">
       <Card.Header>
-        <Card.Title class="text-base">다가오는 일정 {overview.upcomingEvents.length}</Card.Title>
+        <Card.Title>다가오는 일정 {overview.upcomingEvents.length}</Card.Title>
         <Card.Description>이 회원이 참석 응답을 받는 일정이에요.</Card.Description>
       </Card.Header>
       <Card.Content class="grid gap-2">
@@ -630,7 +630,7 @@
       <Card.Header>
         <div class="flex items-center justify-between">
           <div>
-            <Card.Title class="text-base">개인 일정 {overview.availabilities.length}</Card.Title>
+            <Card.Title>개인 일정 {overview.availabilities.length}</Card.Title>
             <Card.Description>공연 일정 배정 시 시간 충돌로 확인되는 개인 일정이에요.</Card.Description>
           </div>
           <Button variant="outline" size="touch" onclick={() => (blockOpen = true)}>개인 일정 등록</Button>

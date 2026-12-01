@@ -114,7 +114,7 @@
       {#each checks as check (check.title)}
         <section class="grid min-w-0 gap-2 px-4 py-4 sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-5 sm:px-5">
           <div class="flex min-w-0 flex-wrap items-center justify-between gap-2 sm:content-start sm:justify-start">
-            <h2 class="text-base font-semibold leading-6">{check.title}</h2>
+            <h2 class="text-sm font-semibold leading-6">{check.title}</h2>
             <StatusBadge tone={check.tone}>{check.status}</StatusBadge>
           </div>
           {#if check.fields.some((field) => field.value) || check.note}

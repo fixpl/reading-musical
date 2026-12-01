@@ -176,12 +176,12 @@
       <SettingsSection id="provider" title="공급자" description="OpenAI 호환 API를 연결할 수 있어요. 공연 정보와 대본을 맡길 수 있는 공급자를 사용해 주세요.">
         <FormField label="연결 주소 (필수)" for="ai-base-url" hint="공급자가 안내한 공개 HTTPS 기본 주소를 입력해 주세요. 요청 경로는 서버에서 붙여요.">
           <Input id="ai-base-url" type="url" inputmode="url" bind:value={baseUrl} oninput={clearResult} maxlength={512} required
-            class="h-11 min-w-0 text-base" placeholder="https://provider.example/v1" autocomplete="off" spellcheck="false"
+            class="h-11 min-w-0" placeholder="https://provider.example/v1" autocomplete="off" spellcheck="false"
             aria-describedby="ai-base-url-hint" disabled={busy !== null} />
         </FormField>
         <FormField label="모델 ID (필수)" for="ai-model" hint="공급자 화면에 표시된 모델 ID를 그대로 입력해 주세요. AI 도우미와 큐시트 자동 연결에는 도구 호출을 지원하는 모델이 필요해요.">
           <Input id="ai-model" bind:value={model} oninput={clearResult} maxlength={200} required
-            class="h-11 min-w-0 text-base" autocomplete="off" spellcheck="false" aria-describedby="ai-model-hint" disabled={busy !== null} />
+            class="h-11 min-w-0" autocomplete="off" spellcheck="false" aria-describedby="ai-model-hint" disabled={busy !== null} />
         </FormField>
       </SettingsSection>
 
@@ -189,7 +189,7 @@
         <FormField label={`API 키${needsApiKey ? " (필수)" : ""}`} for="ai-api-key"
           hint={`${needsApiKey ? "이 공급자에서 발급한 키를 입력해 주세요." : "키를 바꿀 때만 입력해 주세요."} 키는 암호화해 저장하고 입력란은 비워 둬요.`}>
           <Input id="ai-api-key" type="password" bind:value={apiKey} oninput={clearResult} maxlength={2048} required={needsApiKey}
-            class="h-11 min-w-0 text-base" autocomplete="new-password" autocapitalize="off" spellcheck="false"
+            class="h-11 min-w-0" autocomplete="new-password" autocapitalize="off" spellcheck="false"
             aria-describedby="ai-api-key-hint" disabled={busy !== null} />
         </FormField>
       </SettingsSection>

@@ -281,7 +281,7 @@
         {/each}
         {#if !conversations.loading && !conversations.active?.turns.length}
           <div class="grid justify-items-center gap-4 py-4 text-center">
-            <p class="text-xl font-semibold">무엇을 도와드릴까요?</p>
+            <p class="text-base font-semibold">무엇을 도와드릴까요?</p>
             {#if briefingError || refreshing || brief}
               <div class="grid w-full gap-1">
                 {#if brief?.items.length}<p class="text-start text-xs font-medium text-muted-foreground">{brief.title || "현재 화면에서 할 일"}</p>{/if}
@@ -290,7 +290,7 @@
             {/if}
             <div class="grid w-full gap-2">
               {#each examples as example (example)}
-                <Button size="touch" variant="outline" class="h-auto min-h-12 w-full justify-start whitespace-normal py-3 text-start text-base leading-6" disabled={conversations.busy || conversations.loading || Boolean(conversations.question.trim())} onclick={() => { void send(example, null); }}>{example}</Button>
+                <Button size="touch" variant="outline" class="h-auto min-h-12 w-full justify-start whitespace-normal py-3 text-start text-sm leading-6" disabled={conversations.busy || conversations.loading || Boolean(conversations.question.trim())} onclick={() => { void send(example, null); }}>{example}</Button>
               {/each}
             </div>
             <div class="grid w-full gap-2 text-start">
@@ -331,7 +331,7 @@
 </div>
 
 <style>
-  .assistant-chat :global(.assistant-prose) { font-size: 1rem; line-height: 1.8; }
+  .assistant-chat :global(.assistant-prose) { font-size: 0.875rem; line-height: 1.75; }
   .assistant-chat.large-text :global(.assistant-prose) { font-size: 1.125rem; line-height: 1.8; }
   @container assistant-panel (max-height: 40rem) {
     .assistant-chat { overflow-y: auto; overscroll-behavior-y: contain; }

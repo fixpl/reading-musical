@@ -124,7 +124,7 @@
     {/if}
 
     <section aria-labelledby="inq-title" class="min-w-0">
-      <div class="flex flex-wrap items-center justify-between gap-2"><h2 id="inq-title" class="text-base font-semibold">답변을 기다리는 공연 신청</h2><Button variant="ghost" href="/admin/inquiries" class="min-h-11">공연 신청 전체 보기</Button></div>
+      <div class="flex flex-wrap items-center justify-between gap-2"><h2 id="inq-title" class="text-sm font-semibold">답변을 기다리는 공연 신청</h2><Button variant="ghost" href="/admin/inquiries" class="min-h-11">공연 신청 전체 보기</Button></div>
       {#if errors.inquiries}<ErrorPanel class="mt-3" message={`${errors.inquiries}${data.inquiries ? " 아래는 이전에 불러온 내용이에요." : ""}`} onRetry={load} />{/if}
       {#if data.inquiries}
         <ul class="bg-card mt-3 divide-y overflow-hidden rounded-xl border">
@@ -141,7 +141,7 @@
 
     <section id="production-registration" aria-labelledby="prod-title" class="min-w-0 scroll-mt-24">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="prod-title" class="text-base font-semibold">공연별 다음 할 일</h2>
+        <h2 id="prod-title" class="text-sm font-semibold">공연별 다음 할 일</h2>
         <Button variant="outline" href="/admin/productions" class="min-h-11">전체 공연 보기</Button>
       </div>
       {#if errors.readiness}<ErrorPanel class="mt-4" message={`${errors.readiness}${data.readiness ? " 아래는 이전에 불러온 내용이에요." : ""}`} onRetry={load} />{/if}
@@ -159,7 +159,7 @@
               <li class="min-w-0 px-4 sm:px-5">
                 <div class="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 py-3">
                   <div class="min-w-0 flex-1 basis-full sm:basis-0">
-                    <a href={`/app/p/${show.id}`} class="inline-flex min-h-9 items-center font-semibold underline-offset-4 hover:underline [overflow-wrap:anywhere]">{show.title}</a>
+                    <a href={`/app/p/${show.id}`} class="inline-flex min-h-9 items-center text-sm font-semibold underline-offset-4 hover:underline [overflow-wrap:anywhere]">{show.title}</a>
                     <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                       <Badge variant="outline">{PHASE_LABELS[show.currentPhase] ?? show.currentPhase}</Badge>
                       {#if show.nextEventAt}<span class="text-muted-foreground text-xs">다음 일정 {formatDateTime(show.nextEventAt)}</span>
@@ -178,7 +178,7 @@
     </section>
 
     <section aria-labelledby="phase-title" class="min-w-0">
-      <div class="flex min-h-11 items-center justify-between gap-3"><h2 id="phase-title" class="text-base font-semibold">공연 진행 단계</h2>{#if data.readiness}<span class="text-muted-foreground text-xs">전체 {data.readiness.length}편</span>{/if}</div>
+      <div class="flex min-h-11 items-center justify-between gap-3"><h2 id="phase-title" class="text-sm font-semibold">공연 진행 단계</h2>{#if data.readiness}<span class="text-muted-foreground text-xs">전체 {data.readiness.length}편</span>{/if}</div>
       <div class="bg-card mt-3 rounded-xl border px-4 py-5">
         {#if !data.readiness}<p class="text-muted-foreground text-sm">공연 정보를 불러오지 못해 집계할 수 없어요.</p>
         {:else if data.readiness.length}<OperationsChart items={phaseCounts} />{:else}<p class="text-muted-foreground text-sm">아직 집계할 공연이 없어요.</p>{/if}
