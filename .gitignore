@@ -57,6 +57,7 @@ tests/smoke/*
 !tests/smoke/guest-reading-lifecycle-contract.cjs
 !tests/smoke/confirm-dialog-contract.cjs
 !tests/smoke/ui-standard-contract.cjs
+!tests/smoke/script-outline-contract.cjs
 !tests/smoke/assistant-speech-input-contract.cjs
 !tests/smoke/assistant-conversation-state-contract.cjs
 !tests/smoke/assistant-work-recovery-contract.cjs
