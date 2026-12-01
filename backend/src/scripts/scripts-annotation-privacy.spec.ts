@@ -1,4 +1,6 @@
 import "reflect-metadata";
+import { ScriptEntityLookupService } from "./script-entity-lookup.service";
+import { ScriptSnapshotService } from "./script-snapshot.service";
 import { ScriptsService } from "./scripts.service";
 import type { RequestUser } from "../common/types/request-user";
 
@@ -18,7 +20,7 @@ describe("개인 대본 주석의 읽기 범위", () => {
         !where.OR || where.OR.some((condition: { isShared?: boolean; authorId?: string }) =>
           condition.isShared === note.isShared || condition.authorId === note.authorId))) }
     };
-    const service = new ScriptsService(prisma as never, {} as never, {} as never, {} as never);
+    const service = new ScriptsService(prisma as never, new ScriptEntityLookupService(prisma as never), new ScriptSnapshotService(prisma as never), {} as never);
     jest.spyOn(service as never, "assertMembership").mockResolvedValue(undefined as never);
     jest.spyOn(service as never, "hasAnyRole").mockResolvedValue(true as never);
     const viewer: RequestUser = { id: "viewer", email: "viewer@example.test", name: "참여자", platformRole };

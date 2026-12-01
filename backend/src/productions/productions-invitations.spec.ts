@@ -1,6 +1,8 @@
 import { BadRequestException, ForbiddenException, NotFoundException } from "@nestjs/common";
 import type { RequestUser } from "../common/types/request-user";
-import { ProductionsService } from "./productions.service";
+import { ProductionAccessService } from "./production-access.service";
+import { ProductionMembersService } from "./production-members.service";
+import { ProductionNotificationsService } from "./production-notifications.service";
 
 const DAY = 24 * 60 * 60 * 1000;
 const admin = { id: "admin", email: "admin@x.io", platformRole: "SUPER_ADMIN", name: "운영자" } as RequestUser;
@@ -65,11 +67,12 @@ function build(options: { invitation?: InvitationRow | null; production?: { id: 
   };
   const notifications = { createNotification: jest.fn().mockResolvedValue({}) };
   const config = { get: jest.fn().mockReturnValue("https://app.example.com/") };
-  const service = new ProductionsService(prisma as never, config as never, mail as never, notifications as never, {} as never);
+  const productionNotifications = new ProductionNotificationsService(prisma as never, config as never, mail as never, notifications as never);
+  const service = new ProductionMembersService(prisma as never, new ProductionAccessService(prisma as never), mail as never, notifications as never, productionNotifications);
   return { service, prisma, tx, mail, notifications };
 }
 
-describe("ProductionsService invitations", () => {
+describe("ProductionMembersService invitations", () => {
   describe("createInvitation", () => {
     it("normalizes the email, creates a ~72h invitation and queues a mail with the invite link", async () => {
       const { service, prisma, mail } = build();

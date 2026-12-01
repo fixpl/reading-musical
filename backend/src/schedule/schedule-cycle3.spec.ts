@@ -6,6 +6,8 @@ import { validate } from "class-validator";
 import { PRODUCTION_ROLES_KEY } from "../common/decorators/production-roles.decorator";
 import { CreateAvailabilityDto, CreateScheduleEventDto, DeleteScheduleEventDto, UpsertAttendanceDto } from "./dto";
 import { ProductionScheduleController } from "./schedule.controller";
+import { foldIcsLine } from "./schedule-ics.util";
+import { ScheduleNotificationsService } from "./schedule-notifications.service";
 import { ScheduleService } from "./schedule.service";
 
 function fixture() {
@@ -31,15 +33,16 @@ function fixture() {
     attendance: { findMany: jest.fn().mockResolvedValue([]) },
     availability: { findMany: jest.fn().mockResolvedValue([]) }
   };
-  const service = new ScheduleService(prisma as never, {} as never, {} as never);
+  const scheduleNotifications = new ScheduleNotificationsService(prisma as never, {} as never, {} as never);
+  const service = new ScheduleService(prisma as never, scheduleNotifications);
   const internal = service as any;
   jest.spyOn(internal, "assertEvent").mockResolvedValue(event);
   jest.spyOn(internal, "assertEditPermission").mockResolvedValue(undefined);
   jest.spyOn(internal, "assertMembershipIds").mockResolvedValue(undefined);
   const conflicts = jest.spyOn(internal, "findConflicts").mockResolvedValue([]);
-  const notify = jest.spyOn(internal, "createScheduleEventNotifications").mockResolvedValue(undefined);
-  jest.spyOn(internal, "handleForcedAttendances").mockResolvedValue(undefined);
-  return { service, internal, actor, event, prisma, tx, conflicts, notify };
+  const notify = jest.spyOn(scheduleNotifications, "createScheduleEventNotifications").mockResolvedValue(undefined as never);
+  jest.spyOn(scheduleNotifications, "handleForcedAttendances").mockResolvedValue(undefined as never);
+  return { service, internal, actor, event, prisma, tx, conflicts, notify, scheduleNotifications };
 }
 
 describe("schedule cycle 3 regressions", () => {
@@ -94,7 +97,8 @@ describe("schedule cycle 3 regressions", () => {
   });
 
   it("asks for a new response in notifications and mail only when time changed", () => {
-    const { internal, actor, event } = fixture();
+    const { scheduleNotifications, actor, event } = fixture();
+    const internal = scheduleNotifications as any;
     expect(internal.scheduleNotificationPayload(event, actor, "updated", undefined, true).message).toContain("다시 응답해 주세요");
     expect(internal.scheduleEmailBody(event, actor, "updated", "배우", undefined, true)).toContain("다시 응답해 주세요");
     expect(internal.scheduleNotificationPayload(event, actor, "updated").message).not.toContain("다시 응답");
@@ -102,8 +106,8 @@ describe("schedule cycle 3 regressions", () => {
   });
 
   it("excludes soft-deleted productions from reminder candidates", async () => {
-    const { service, prisma } = fixture();
-    await service.sendAttendanceReminders({ now: new Date("2026-10-23T00:00:00Z") });
+    const { scheduleNotifications, prisma } = fixture();
+    await scheduleNotifications.sendAttendanceReminders({ now: new Date("2026-10-23T00:00:00Z") });
     expect(prisma.attendance.findMany.mock.calls[0][0].where.event.production).toEqual({ deletedAt: null });
   });
 
@@ -152,9 +156,8 @@ describe("schedule cycle 3 regressions", () => {
   });
 
   it("folds Korean and emoji ICS content within 75 UTF-8 octets without splitting characters", () => {
-    const { internal } = fixture();
     const original = `SUMMARY:${"한글🎭".repeat(40)}`;
-    const lines = internal.foldIcsLine(original) as string[];
+    const lines = foldIcsLine(original);
     expect(lines.length).toBeGreaterThan(1);
     expect(lines.every((line) => Buffer.byteLength(line, "utf8") <= 75)).toBe(true);
     expect(lines.slice(1).every((line) => line.startsWith(" "))).toBe(true);
@@ -162,7 +165,8 @@ describe("schedule cycle 3 regressions", () => {
   });
 
   it("uses the same Korean event labels in mail, reminders and ICS exports", async () => {
-    const { service, internal, actor, event, prisma } = fixture();
+    const { service, scheduleNotifications, actor, event, prisma } = fixture();
+    const internal = scheduleNotifications as any;
     event.type = EventType.MUSIC_PRACTICE;
     const attendance = { ...event.attendances[0], event };
     prisma.attendance.findMany.mockResolvedValue([attendance] as never);

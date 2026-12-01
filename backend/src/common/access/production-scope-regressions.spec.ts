@@ -2,6 +2,7 @@ import { ForbiddenException } from "@nestjs/common";
 import { ProductionRole, StaffDiscipline } from "@prisma/client";
 import type { RequestUser } from "../types/request-user";
 import { ChecklistService } from "../../checklist/checklist.service";
+import { RunSheetAuditService } from "../../run-sheets/run-sheet-audit.service";
 import { RunSheetsService } from "../../run-sheets/run-sheets.service";
 import { MusicService } from "../../music/music.service";
 import { ReadingSessionsService } from "../../reading-sessions/reading-sessions.service";
@@ -58,7 +59,7 @@ function fixture(options: { role?: ProductionRole; discipline?: StaffDiscipline;
   return {
     prisma, member, checklistItem, runSheetItem,
     checklist: new ChecklistService(prisma as never, notifications as never),
-    runSheets: new RunSheetsService(prisma as never, {} as never),
+    runSheets: new RunSheetsService(prisma as never, {} as never, new RunSheetAuditService(prisma as never)),
     music: new MusicService(prisma as never, notifications as never, {} as never),
     reading: new ReadingSessionsService(prisma as never, {} as never, notifications as never, {} as never)
   };

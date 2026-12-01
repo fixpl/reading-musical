@@ -1,4 +1,7 @@
 import "reflect-metadata";
+import { ScriptEntityLookupService } from "./script-entity-lookup.service";
+import { ScriptSnapshotService } from "./script-snapshot.service";
+import { ScriptImportService } from "./script-import.service";
 import { ScriptsService } from "./scripts.service";
 import type { RequestUser } from "../common/types/request-user";
 
@@ -18,7 +21,7 @@ test("a stale line save cannot overwrite the current text; a current save return
     $transaction: jest.fn()
   };
   tx.$transaction.mockImplementation(work => work(tx));
-  const service = new ScriptsService(tx as never, {} as never, {} as never, {} as never);
+  const service = new ScriptsService(tx as never, new ScriptEntityLookupService(tx as never), new ScriptSnapshotService(tx as never), {} as never);
   await expect(service.updateBlock("show", "line", { text: "오래된 편집", expectedUpdatedAt: "2026-10-09T00:00:01.000Z" }, admin)).rejects.toMatchObject({ status: 409 });
   expect(current.text).toBe("다른 사람이 저장한 글");
   expect(tx.sceneBlock.findUniqueOrThrow).not.toHaveBeenCalled();
@@ -44,9 +47,11 @@ function importService(claimCount: number) {
     },
     $transaction: jest.fn().mockImplementation(async (work, options) => work(tx))
   };
-  const service = new ScriptsService(prisma as never, {} as never, {} as never, {} as never);
+  const entities = new ScriptEntityLookupService(prisma as never);
+  const snapshot = new ScriptSnapshotService(prisma as never);
+  const service = new ScriptImportService(prisma as never, {} as never, entities, snapshot, {} as never);
   jest.spyOn(service as never, "assertMembership").mockResolvedValue(undefined as never);
-  jest.spyOn(service as never, "assertScript").mockResolvedValue(undefined as never);
+  jest.spyOn(entities, "assertScript").mockResolvedValue(undefined as never);
   return { service, tx, prisma };
 }
 
@@ -76,9 +81,11 @@ test("reordering blocks runs in a transaction with the longer timeout", async ()
     sceneBlock: { findMany: jest.fn().mockResolvedValue([{ id: "a" }, { id: "b" }]), update: jest.fn().mockResolvedValue({}) }
   };
   const prisma = { sceneBlock: { findMany: tx.sceneBlock.findMany }, $transaction: jest.fn().mockImplementation(async (work) => work(tx)) };
-  const service = new ScriptsService(prisma as never, {} as never, {} as never, {} as never);
+  const entities = new ScriptEntityLookupService(prisma as never);
+  const snapshot = new ScriptSnapshotService(prisma as never);
+  const service = new ScriptsService(prisma as never, entities, snapshot, {} as never);
   jest.spyOn(service as never, "assertMembership").mockResolvedValue(undefined as never);
-  jest.spyOn(service as never, "assertScene").mockResolvedValue(undefined as never);
+  jest.spyOn(entities, "assertScene").mockResolvedValue(undefined as never);
   await expect(service.reorderBlocks("show", "scene", { blockIds: ["b", "a"] }, admin)).resolves.toEqual({ blockIds: ["b", "a"] });
   expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), { timeout: 30000 });
 });
@@ -90,10 +97,12 @@ test.each(["act", "scene"] as const)("adding an %s locks the production before c
     scene: { aggregate: jest.fn().mockResolvedValue({ _max: { order: 3 } }), create: jest.fn().mockResolvedValue({ id: "new", order: 4 }) }
   };
   const prisma = { $transaction: jest.fn().mockImplementation(async (work) => work(tx)) };
-  const service = new ScriptsService(prisma as never, {} as never, {} as never, {} as never);
+  const entities = new ScriptEntityLookupService(prisma as never);
+  const snapshot = new ScriptSnapshotService(prisma as never);
+  const service = new ScriptsService(prisma as never, entities, snapshot, {} as never);
   jest.spyOn(service as never, "assertMembership").mockResolvedValue(undefined as never);
-  jest.spyOn(service as never, "assertScript").mockResolvedValue({ id: "script" } as never);
-  jest.spyOn(service as never, "assertAct").mockResolvedValue({ id: "act" } as never);
+  jest.spyOn(entities, "assertScript").mockResolvedValue({ id: "script" } as never);
+  jest.spyOn(entities, "assertAct").mockResolvedValue({ id: "act" } as never);
   const result = model === "act"
     ? await service.createAct("show", "script", { title: "다음 막" }, admin)
     : await service.createScene("show", "act", { title: "다음 장면" }, admin);
@@ -114,9 +123,11 @@ test("deleting a block renumbers the remaining blocks using the longer transacti
     annotation: { count: jest.fn().mockResolvedValue(0) }, musicCue: { count: jest.fn().mockResolvedValue(0) },
     $transaction: jest.fn().mockImplementation(async (work) => work(tx))
   };
-  const service = new ScriptsService(prisma as never, {} as never, {} as never, {} as never);
+  const entities = new ScriptEntityLookupService(prisma as never);
+  const snapshot = new ScriptSnapshotService(prisma as never);
+  const service = new ScriptsService(prisma as never, entities, snapshot, {} as never);
   jest.spyOn(service as never, "assertMembership").mockResolvedValue(undefined as never);
-  jest.spyOn(service as never, "assertBlock").mockResolvedValue({ id: "removed", sceneId: "scene" } as never);
+  jest.spyOn(entities, "assertBlock").mockResolvedValue({ id: "removed", sceneId: "scene" } as never);
   await service.deleteBlock("show", "removed", false, admin);
   expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), { timeout: 30000 });
   expect(tx.sceneBlock.update).toHaveBeenCalledWith({ where: { id: "remaining" }, data: { order: 1 } });

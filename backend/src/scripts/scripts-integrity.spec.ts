@@ -1,4 +1,8 @@
 import "reflect-metadata";
+import { ScriptEntityLookupService } from "./script-entity-lookup.service";
+import { ScriptSnapshotService } from "./script-snapshot.service";
+import { ScriptImportService } from "./script-import.service";
+import { ScriptNotificationsService } from "./script-notifications.service";
 import { ScriptsService } from "./scripts.service";
 import type { RequestUser } from "../common/types/request-user";
 
@@ -6,10 +10,15 @@ const admin: RequestUser = { id: "admin", email: "admin@example.test", name: "�
 const metadata = { id: true, label: true, createdAt: true, authorId: true };
 const snapshot = { id: "script", title: "대본", acts: [{ id: "act", order: 1, title: "1막", scenes: [{ id: "scene", order: 1, title: "1장", summary: null, blocks: [] }] }] };
 
-function serviceFor(prisma: object) {
-  const service = new ScriptsService(prisma as never, {} as never, {} as never, {} as never);
+function servicesFor(prisma: object, assets?: object) {
+  const entities = new ScriptEntityLookupService(prisma as never);
+  const snapshotService = new ScriptSnapshotService(prisma as never);
+  const notifications = new ScriptNotificationsService(prisma as never, {} as never, {} as never);
+  const service = new ScriptsService(prisma as never, entities, snapshotService, notifications);
+  const importer = new ScriptImportService(prisma as never, assets as never, entities, snapshotService, notifications);
   jest.spyOn(service as never, "assertMembership").mockResolvedValue(undefined as never);
-  return service;
+  jest.spyOn(importer as never, "assertMembership").mockResolvedValue(undefined as never);
+  return { service, importer, entities, snapshotService, notifications };
 }
 
 test("version snapshots select only restorable script content, excluding annotations and nested versions", async () => {
@@ -17,8 +26,8 @@ test("version snapshots select only restorable script content, excluding annotat
     script: { findFirst: jest.fn().mockResolvedValue({ id: "script" }), findUniqueOrThrow: jest.fn().mockResolvedValue(snapshot) },
     scriptVersion: { create: jest.fn().mockResolvedValue({ id: "version", label: "초안" }) }
   };
-  const service = serviceFor(prisma);
-  jest.spyOn(service as never, "notifyScriptChange").mockResolvedValue(undefined as never);
+  const { service, notifications } = servicesFor(prisma);
+  jest.spyOn(notifications, "notifyScriptChange").mockResolvedValue(undefined as never);
   await service.createVersion("show", "script", { label: "초안" }, admin);
   const query = prisma.script.findUniqueOrThrow.mock.calls[0][0];
   expect(query).not.toHaveProperty("include");
@@ -32,7 +41,7 @@ test("script list and detail select version metadata without exposing version sn
   const prisma = {
     script: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn().mockResolvedValue(snapshot) }
   };
-  const service = serviceFor(prisma);
+  const { service } = servicesFor(prisma);
   jest.spyOn(service as never, "hasAnyRole").mockResolvedValue(false as never);
   await service.listScripts("show", admin);
   await service.getScript("show", "script", admin);
@@ -50,8 +59,8 @@ describe("deleted scripts cannot be reached through edit and annotation lookups"
   ] as const;
   test.each(cases)("%s requires an active script", async (method, model, expectedWhere) => {
     const findFirst = jest.fn().mockImplementation(async ({ where }) => JSON.stringify(where).includes('"deletedAt":null') ? null : { id: "item" });
-    const service = serviceFor({ [model]: { findFirst } });
-    const internals = service as unknown as Record<string, (...args: string[]) => Promise<unknown>>;
+    const { entities } = servicesFor({ [model]: { findFirst } });
+    const internals = entities as unknown as Record<string, (...args: string[]) => Promise<unknown>>;
     await expect(internals[method]("show", "item", "note")).rejects.toMatchObject({ status: 404 });
     expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expectedWhere }));
   });
@@ -62,7 +71,7 @@ test("version restore also scopes the version and current script to active scrip
     script: { findFirst: jest.fn().mockResolvedValueOnce({ id: "script" }).mockResolvedValueOnce(null) },
     scriptVersion: { findFirst: jest.fn().mockResolvedValue({ id: "version", snapshot }) }
   };
-  const service = serviceFor(prisma);
+  const { service } = servicesFor(prisma);
   await expect(service.restoreVersion("show", "script", "version", {}, admin)).rejects.toMatchObject({ status: 404 });
   expect(prisma.scriptVersion.findFirst).toHaveBeenCalledWith({ where: { id: "version", scriptId: "script", script: { productionId: "show", deletedAt: null } } });
   expect(prisma.script.findFirst.mock.calls[1][0].where).toEqual({ id: "script", productionId: "show", deletedAt: null });
@@ -70,11 +79,11 @@ test("version restore also scopes the version and current script to active scrip
 
 test("import parser recognizes directions, notes and lyrics before speaker prefixes", async () => {
   const prisma = { script: { findFirst: jest.fn().mockResolvedValue({ id: "script" }) }, scriptImport: { create: jest.fn().mockResolvedValue({ id: "import", status: "DRAFT" }) } };
-  const service = serviceFor(prisma);
-  jest.spyOn(service as never, "resolveImportSource").mockResolvedValue({
+  const { importer } = servicesFor(prisma);
+  jest.spyOn(importer as never, "resolveImportSource").mockResolvedValue({
     assetId: "asset", sourceType: "PASTE", rawText: "메모: 소품 확인\nNOTE: 조명 확인\n※ 음악: 작게\n[장면 전환: 암전]\n(조명: 밝게)\n♪ 민지: 노래해\n민지: 안녕하세요"
   } as never);
-  const result = await service.createImport("show", "script", { rawText: "사용자 입력" }, admin);
+  const result = await importer.createImport("show", "script", { rawText: "사용자 입력" }, admin);
   expect(result.blocks.map(({ type, text, speakerName }) => ({ type, text, speakerName }))).toEqual([
     { type: "NOTE", text: "소품 확인", speakerName: undefined },
     { type: "NOTE", text: "조명 확인", speakerName: undefined },
@@ -89,9 +98,8 @@ test("import parser recognizes directions, notes and lyrics before speaker prefi
 test("uploaded import text exceeding 200000 characters is rejected before parsing or persisting a draft", async () => {
   const prisma = { script: { findFirst: jest.fn().mockResolvedValue({ id: "script" }) }, scriptImport: { create: jest.fn() } };
   const assets = { readMockObject: jest.fn().mockResolvedValue({ asset: { id: "asset", productionId: "show", kind: "DOCUMENT", mime: "text/plain" }, body: Buffer.from("가".repeat(200001)) }) };
-  const service = new ScriptsService(prisma as never, assets as never, {} as never, {} as never);
-  jest.spyOn(service as never, "assertMembership").mockResolvedValue(undefined as never);
-  await expect(service.createImport("show", "script", { assetId: "asset" }, admin)).rejects.toMatchObject({ status: 400 });
+  const { importer } = servicesFor(prisma, assets);
+  await expect(importer.createImport("show", "script", { assetId: "asset" }, admin)).rejects.toMatchObject({ status: 400 });
   expect(prisma.scriptImport.create).not.toHaveBeenCalled();
 });
 
@@ -108,9 +116,9 @@ function restoreService(timing: object) {
     role: { findMany: jest.fn().mockResolvedValue([]) },
     $transaction: jest.fn().mockImplementation(async (work) => work(tx))
   };
-  const service = serviceFor(prisma);
-  jest.spyOn(service as never, "getRestoreImpact").mockResolvedValue({ removing: { acts: 0, scenes: 0, blocks: 0 }, sceneLinks: { total: 0 }, blockAnchors: { total: 0 } } as never);
-  jest.spyOn(service as never, "notifyScriptChange").mockResolvedValue(undefined as never);
+  const { service, snapshotService, notifications } = servicesFor(prisma);
+  jest.spyOn(snapshotService, "getRestoreImpact").mockResolvedValue({ removing: { acts: 0, scenes: 0, blocks: 0 }, sceneLinks: { total: 0 }, blockAnchors: { total: 0 } } as never);
+  jest.spyOn(notifications, "notifyScriptChange").mockResolvedValue(undefined as never);
   return { service, prisma, tx };
 }
 

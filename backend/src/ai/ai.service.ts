@@ -3,6 +3,7 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  Logger,
   ServiceUnavailableException
 } from "@nestjs/common";
 import OpenAI from "openai";
@@ -81,6 +82,8 @@ export const MAX_EXTRACTED_TEXT_CHARS = 200_000;
 
 @Injectable()
 export class AiService {
+  private readonly logger = new Logger(AiService.name);
+
   constructor(private readonly prisma: PrismaService, private readonly llmConfig?: LlmConfigService, private readonly composition?: CompositionService, private readonly prompts?: PromptConfigService) {}
 
   private statusCache: { at: number; revision: string | null; value: { available: boolean; slow: boolean; reason: string | null; latencyMs: number | null } } | null = null;
@@ -685,7 +688,7 @@ export class AiService {
     if (error instanceof LlmBusyError) return new ServiceUnavailableException(`AI 호출에 실패했습니다. ${error.message}`);
     if (error instanceof OpenAI.APIError) {
       // Do not log provider messages: they may contain script text or credentials.
-      console.error("[ai] provider error status", error.status);
+      this.logger.error(`provider error status ${error.status}`);
       const detail = llmConnectionIssue(error);
       if (detail) return new ServiceUnavailableException(`AI 호출에 실패했습니다. ${detail}`);
       if (error instanceof OpenAI.APIConnectionTimeoutError) return new ServiceUnavailableException("AI 호출에 실패했습니다. 설정된 응답 시간이 지났어요. 잠시 후 다시 시도해 주세요.");

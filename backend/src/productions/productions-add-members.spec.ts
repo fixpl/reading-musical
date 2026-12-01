@@ -4,7 +4,9 @@ import { validate } from "class-validator";
 import { plainToInstance } from "class-transformer";
 import type { RequestUser } from "../common/types/request-user";
 import { AddMembersDto } from "./dto";
-import { ProductionsService } from "./productions.service";
+import { ProductionAccessService } from "./production-access.service";
+import { ProductionMembersService } from "./production-members.service";
+import { ProductionNotificationsService } from "./production-notifications.service";
 
 const admin = { id: "admin", platformRole: "SUPER_ADMIN", name: "운영자" } as RequestUser;
 const USER_ID = "11111111-1111-4111-8111-111111111111";
@@ -32,14 +34,17 @@ function build(options: { existing: { id: string } | null; anotherProducer: bool
       return fn(tx);
     })
   };
-  const service = new ProductionsService(prisma as never, {} as never, { queueEmail: jest.fn(), fromEmail: jest.fn() } as never, { createNotifications: jest.fn() } as never, {} as never);
+  const mail = { queueEmail: jest.fn(), fromEmail: jest.fn() };
+  const notifications = { createNotifications: jest.fn() };
+  const productionNotifications = new ProductionNotificationsService(prisma as never, {} as never, mail as never, notifications as never);
+  const service = new ProductionMembersService(prisma as never, new ProductionAccessService(prisma as never), mail as never, notifications as never, productionNotifications);
   return { service, tx, prisma };
 }
 
 const dto = (roles: ProductionRole[]) =>
   ({ userIds: [USER_ID], roles, primaryRole: roles[0], sendNotification: false }) as AddMembersDto;
 
-describe("ProductionsService.addMembers", () => {
+describe("ProductionMembersService.addMembers", () => {
   it("rejects stripping the last producer from an existing member", async () => {
     const { service, tx } = build({ existing: { id: "m1" }, anotherProducer: false });
     await expect(service.addMembers("p1", dto([ProductionRole.ACTOR]), admin)).rejects.toThrow(BadRequestException);
@@ -100,7 +105,8 @@ it("serializes simultaneous role changes and removals on the same production bef
   }) };
   const mail = { queueEmail: jest.fn().mockResolvedValue({ id: "mail", status: "QUEUED" }), fromEmail: jest.fn() };
   const notifications = { createNotification: jest.fn().mockResolvedValue({ id: "notification" }) };
-  const service = new ProductionsService(prisma as never, { get: jest.fn() } as never, mail as never, notifications as never, {} as never);
+  const productionNotifications = new ProductionNotificationsService(prisma as never, { get: jest.fn() } as never, mail as never, notifications as never);
+  const service = new ProductionMembersService(prisma as never, new ProductionAccessService(prisma as never), mail as never, notifications as never, productionNotifications);
   const outcomes = await Promise.allSettled([
     service.updateMember("p1", "m1", { roles: [ProductionRole.ACTOR] }, admin),
     service.removeMember("p1", "m2", admin)

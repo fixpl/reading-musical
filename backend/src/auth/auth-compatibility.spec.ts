@@ -9,7 +9,9 @@ import type { Request, Response } from "express";
 import { createHash } from "node:crypto";
 import { JwtAuthGuard } from "../common/guards/jwt-auth.guard";
 import type { RequestUser } from "../common/types/request-user";
-import { ProductionsService } from "../productions/productions.service";
+import { ProductionAccessService } from "../productions/production-access.service";
+import { ProductionMembersService } from "../productions/production-members.service";
+import { ProductionNotificationsService } from "../productions/production-notifications.service";
 import { AuthController } from "./auth.controller";
 import { AuthService } from "./auth.service";
 import { ChangePasswordDto, RegisterDto, ResetPasswordDto } from "./dto";
@@ -449,7 +451,7 @@ function invitationService() {
     $transaction: jest.fn(async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx))
   };
   const notifications = { createNotification: jest.fn().mockResolvedValue({}) };
-  const service = new ProductionsService(prisma as never, {} as never, {} as never, notifications as never, {} as never);
+  const service = new ProductionMembersService(prisma as never, new ProductionAccessService(prisma as never), {} as never, notifications as never, {} as ProductionNotificationsService);
   return { service, tx, notifications };
 }
 

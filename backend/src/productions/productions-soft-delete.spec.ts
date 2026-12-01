@@ -1,3 +1,5 @@
+import { ProductionAccessService } from "./production-access.service";
+import { ProductionActivityLogService } from "./production-activity-log.service";
 import type { RequestUser } from "../common/types/request-user";
 import { Prisma } from "@prisma/client";
 import { ProductionsService } from "./productions.service";
@@ -19,9 +21,11 @@ function build(deletedAt: Date | null) {
   };
   prisma.$transaction.mockImplementation((operation) => operation(prisma));
   const gateway = { disconnectGuestAccess: jest.fn() };
-  const service = new ProductionsService(prisma as never, {} as never, {} as never, {} as never, gateway as never);
-  jest.spyOn(service as never, "getProductionAccess").mockResolvedValue(undefined as never);
-  jest.spyOn(service as never, "logActivity").mockResolvedValue(undefined as never);
+  const access = new ProductionAccessService(prisma as never);
+  const activityLog = new ProductionActivityLogService(prisma as never);
+  jest.spyOn(access, "getAccess").mockResolvedValue(undefined as never);
+  jest.spyOn(activityLog, "log").mockResolvedValue(undefined as never);
+  const service = new ProductionsService(prisma as never, access, activityLog, {} as never, gateway as never);
   return { service, prisma, gateway };
 }
 

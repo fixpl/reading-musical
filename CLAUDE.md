@@ -10,6 +10,7 @@
   - 권한: `common/guards/roles.guard.ts`, `common/decorators/production-roles.decorator.ts`, `common/access/is-production-admin.ts`, 삭제 공연 차단 `productions/production-availability.guard.ts`.
   - 레이트리밋: `common/decorators/rate-limit.decorator.ts` + `common/guards/rate-limit.guard.ts`.
   - 큰 서비스: productions · schedule · scripts · admin · reading-sessions · run-sheets · dashboard · ai.
+  - productions·schedule·scripts는 책임별 서비스로 나뉘어 있다: `production-access/-members/-directory/-readiness/-notifications`, `schedule-notifications`(알림·리마인드)·`schedule-ics.util`, `script-import/-snapshot/-entity-lookup/-notifications`. 공통 권한 검사는 `common/access/assert-production-membership.ts`. 새 기능은 핵심 서비스에 다시 쌓지 말고 알맞은 분할 서비스에 둔다.
 - `frontend/` SvelteKit 2 + Svelte 5 runes, shadcn-svelte(`lib/components/ui`).
   - 사용자 화면 `/app`(공연별 `/app/p/[pid]/...`), 운영 콘솔 `/admin`(SUPER_ADMIN). 옛 라우트는 `hooks.server.ts`가 308 처리 — **삭제된 라우트 링크를 되살리지 않는다.**
   - API 호출은 반드시 `lib/api/client.ts`(`apiRequest`) 경유. frontend에서 backend/Prisma import 금지.

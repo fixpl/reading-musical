@@ -1,7 +1,10 @@
+import { ProductionAccessService } from "./production-access.service";
 import { HEADERS_METADATA } from "@nestjs/common/constants";
 import type { PlatformRole, ProductionRole } from "@prisma/client";
 import type { RequestUser } from "../common/types/request-user";
 import { ProductionsController } from "./productions.controller";
+import { ProductionDirectoryService } from "./production-directory.service";
+import { ProductionReadinessService } from "./production-readiness.service";
 import { ProductionsService } from "./productions.service";
 import { ScheduleService } from "../schedule/schedule.service";
 
@@ -18,8 +21,13 @@ function setup(roles: ProductionRole[] = ["ACTOR"]) {
       findMany: jest.fn().mockResolvedValue([])
     }
   };
-  const service = new ProductionsService(prisma as never, {} as never, {} as never, {} as never, {} as never);
-  return { prisma, service };
+  const service = new ProductionsService(prisma as never, new ProductionAccessService(prisma as never), {} as never, {} as never, {} as never);
+  const access = new ProductionAccessService(prisma as never);
+  return {
+    prisma, service,
+    directory: new ProductionDirectoryService(prisma as never, access),
+    readiness: new ProductionReadinessService(prisma as never, access)
+  };
 }
 const person = (id: string) => ({
   id: `membership-${id}`, userId: id, primaryRole: "ACTOR", roles: [{ role: "ACTOR" }],
@@ -74,7 +82,7 @@ describe("공연 기능 권한 응답", () => {
       scene: { findMany: jest.fn().mockResolvedValue([]) }, musicCue: { findMany: jest.fn().mockResolvedValue([]) },
       stageSceneNote: { findMany: jest.fn().mockResolvedValue([]) }
     };
-    const schedule = new ScheduleService(scheduleDb as never, {} as never, {} as never);
+    const schedule = new ScheduleService(scheduleDb as never, {} as never);
     const [production, workspace, capabilities] = await Promise.all([
       f.service.findOne("production", viewer), schedule.getWorkspace("production", viewer), f.service.getCapabilities("production", viewer)
     ]);
@@ -87,7 +95,7 @@ describe("공연 기능 권한 응답", () => {
 describe("공연팀 개인정보 응답", () => {
   test("일반 참여자는 타인 프로필 JSON과 참석 기록을 받지 않고 본인의 직무·참석 정보만 받는다", async () => {
     const f = setup(); f.prisma.membership.findMany.mockResolvedValue([person("viewer"), person("other")] as never);
-    const result = await f.service.listPeople("production", viewer);
+    const result = await f.directory.listPeople("production", viewer);
     const self = result.people.find((item) => item.user.id === "viewer")!;
     const other = result.people.find((item) => item.user.id === "other")!;
     expect(self.user.profileDetails).toEqual({ specialties: ["노래"], voiceRange: "A3-C5" });
@@ -103,7 +111,7 @@ describe("공연팀 개인정보 응답", () => {
 
   test.each(["PRODUCER", "DIRECTOR", "STAGE_MANAGER"] as const)("%s도 임의 프로필 JSON을 받지 않고 허용된 직무·참석 정보만 받는다", async (role) => {
     const f = setup([role]); f.prisma.membership.findMany.mockResolvedValue([person("other")] as never);
-    const other = (await f.service.listPeople("production", viewer)).people[0];
+    const other = (await f.directory.listPeople("production", viewer)).people[0];
     expect(other.user).toMatchObject({ phone: "010-private", email: "other@example.test", contactVisible: true,
       profileDetails: { specialties: ["노래"], voiceRange: "A3-C5" } });
     expect(other.attendanceSummary).toEqual({ DECLINED: 1 }); expect(other.recentAttendances).toHaveLength(1);
@@ -112,16 +120,16 @@ describe("공연팀 개인정보 응답", () => {
   test("타 조직 ORG_ADMIN은 공연의 ACTOR 역할만으로 연락처나 참석정보를 읽지 못한다", async () => {
     const f = setup(); f.prisma.user.findUnique.mockResolvedValue({ status: "ACTIVE", platformRole: "ORG_ADMIN", organizationId: "org-viewer" });
     f.prisma.membership.findMany.mockResolvedValue([person("other")] as never);
-    const other = (await f.service.listPeople("production", { ...viewer, platformRole: "ORG_ADMIN" })).people[0];
+    const other = (await f.directory.listPeople("production", { ...viewer, platformRole: "ORG_ADMIN" })).people[0];
     expect(other.user.contactVisible).toBe(false); expect(other.recentAttendances).toEqual([]);
   });
 
   test("공연에 접근할 수 없으면 개인정보나 준비 상태를 조회하지 않는다", async () => {
     const f = setup(); f.prisma.membership.findUnique.mockResolvedValue(null as never);
-    await expect(f.service.listPeople("production", viewer)).rejects.toMatchObject({ status: 404 });
+    await expect(f.directory.listPeople("production", viewer)).rejects.toMatchObject({ status: 404 });
     expect(f.prisma.membership.findMany).not.toHaveBeenCalled();
     f.prisma.production.findUnique.mockClear();
-    await expect(f.service.getReadiness("production", viewer)).rejects.toMatchObject({ status: 404 });
+    await expect(f.readiness.getReadiness("production", viewer)).rejects.toMatchObject({ status: 404 });
     expect(f.prisma.production.findUnique).toHaveBeenCalledTimes(1);
     expect(f.prisma.production.findUnique).not.toHaveBeenCalledWith(expect.objectContaining({ include: expect.anything() }));
   });

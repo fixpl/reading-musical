@@ -1,3 +1,4 @@
+import { ProductionAccessService } from "./production-access.service";
 import type { RequestUser } from "../common/types/request-user";
 import { ProductionsService } from "./productions.service";
 
@@ -12,7 +13,7 @@ function build() {
       { id: "m1", productionId: "p-other", primaryRole: "STAFF", roles: [{ role: "STAFF" }, { role: "ACTOR" }] }
     ]) }
   };
-  return { prisma, service: new ProductionsService(prisma as never, {} as never, {} as never, {} as never, {} as never) };
+  return { prisma, service: new ProductionsService(prisma as never, new ProductionAccessService(prisma as never), {} as never, {} as never, {} as never) };
 }
 
 describe("ProductionsService organization and participation list", () => {
@@ -22,7 +23,7 @@ describe("ProductionsService organization and participation list", () => {
       user: { findUnique: jest.fn().mockResolvedValue({ organizationId: null }) },
       membership: { findUnique: jest.fn().mockResolvedValue(null) }
     };
-    const service = new ProductionsService(prisma as never, {} as never, {} as never, {} as never, {} as never);
+    const service = new ProductionsService(prisma as never, new ProductionAccessService(prisma as never), {} as never, {} as never, {} as never);
     await expect(service.findOne("p1", user)).rejects.toThrow("찾을 수 없어요");
   });
   it("unions own-organization productions with foreign productions having a membership", async () => {

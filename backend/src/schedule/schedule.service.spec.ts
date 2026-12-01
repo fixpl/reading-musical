@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { plainToInstance } from "class-transformer";
 import { validate } from "class-validator";
 import { CreateScheduleEventDto, UpsertAttendanceDto } from "./dto";
+import { ScheduleNotificationsService } from "./schedule-notifications.service";
 import { ScheduleService } from "./schedule.service";
 
 // Offline tests: mock database queries, but execute the real schedule service.
@@ -16,11 +17,12 @@ function fixture() {
     notification: { findFirst: jest.fn().mockResolvedValue(null) },
     emailDelivery: { findFirst: jest.fn().mockResolvedValue(null) }
   };
-  const service = new ScheduleService(prisma as never, {} as never, {} as never);
+  const notificationsService = new ScheduleNotificationsService(prisma as never, {} as never, {} as never);
+  const service = new ScheduleService(prisma as never, notificationsService);
   // Private methods are exercised deliberately to inspect the exact Prisma boundary.
   const internal = service as any;
   const range = { startAt: new Date("2026-09-08T10:00:00+09:00"), endAt: new Date("2026-09-08T11:00:00+09:00") };
-  return { prisma, service, internal, range };
+  return { prisma, service, internal, notificationsService, range };
 }
 
 describe("schedule conflict and permission regressions", () => {
@@ -87,7 +89,8 @@ describe("schedule conflict and permission regressions", () => {
   });
 
   it("deduplicates reminders by attendance and current start time", async () => {
-    const { prisma, internal, range } = fixture();
+    const { prisma, notificationsService, range } = fixture();
+    const internal = notificationsService as any;
     const attendance = { id: "a", event: { productionId: "p", ...range }, membership: { user: { id: "u" } } };
     await internal.hasAttendanceReminder(attendance);
     const key = `attendance:a:${range.startAt.toISOString()}`;
@@ -105,7 +108,7 @@ describe("schedule conflict and permission regressions", () => {
   });
 
   it("saves bulk attendance in one transaction so a failing row leaves nothing behind", async () => {
-    const { prisma, internal, service, range } = fixture();
+    const { prisma, internal, service, range, notificationsService } = fixture();
     const tx = {
       $queryRaw: jest.fn().mockResolvedValue([{ id: "e" }]),
       attendance: { upsert: jest.fn().mockResolvedValueOnce({ id: "a1" }).mockRejectedValueOnce(new Error("db down")) }
@@ -117,7 +120,7 @@ describe("schedule conflict and permission regressions", () => {
     jest.spyOn(internal, "assertEditPermission").mockResolvedValue(undefined);
     jest.spyOn(internal, "assertMembershipIds").mockResolvedValue(undefined);
     jest.spyOn(internal, "findConflicts").mockResolvedValue([]);
-    const forced = jest.spyOn(internal, "handleForcedAttendances").mockResolvedValue(undefined);
+    const forced = jest.spyOn(notificationsService, "handleForcedAttendances").mockResolvedValue(undefined as never);
     await expect(service.upsertAttendance("p", "e", { membershipIds: ["m1", "m2"] } as never, { id: "u" } as never)).rejects.toThrow("db down");
     expect(transaction).toHaveBeenCalledTimes(1);
     expect(transaction.mock.calls[0][1]).toEqual({ timeout: 20000, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
