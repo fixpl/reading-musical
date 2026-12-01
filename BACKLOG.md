@@ -5,11 +5,13 @@
 ## TODO
 
 ### B-109 [high][운영 준비] 가입 인증 실수신·안내 문서·파기 예약
-- 근거: 코드·개발 DB·합성 브라우저 검증은 완료했지만 공개 정책0개·signupReady=false이며 실제 외부 메일 수신과 운영 scheduler는 확인하지 않았다.
+- 근거: 이전 개발 DB 점검 당시 공개 정책0개·signupReady=false였으며 실제 외부 메일 수신과 운영 scheduler는 확인하지 않았다. 21차는 임시 DB의 정책 fixture·JSON 메일로 검증했고 실제 환경의 정책 게시 상태는 재조회하지 않았다.
 - 완료 조건: 실제 가입 인증 수집 항목/메일 처리/24시간 파기 대상을 안내 문서에 반영하고 검토 후 게시한다. 승인된 테스트 수신자에게 발송·재전송·만료·스팸 처리를 확인한다. 기존 큐 검토·발송 보류 해제·worker와 별도 registration:purge:prod 예약/실행·집계·백업/외부 provider 보관 기준을 확인한다. 실제 대상·수신자·변경 범위 승인 없이 실행하지 않는다. B-76 개발 앱 키 교체는 11차에서 완료했다. 운영 환경의 새 키 반영·실제 메일·예약 작업은 별도 확인한다.
 - 13차 준비: `SITE_OPERATIONS.md`에 구현 기준 수집 항목·10분/24시간 처리·PROCESSING 익명화·외부 provider/백업·담당자 확정 근거표를 추가했다. 개발 공개 정책0개·signupReady=false를 재확인했다. 실제 시행 문서 게시·실수신·운영 예약은 미수행이다.
 
 ## 보류 (이번 사이클 제외 — 사용자 결정·큰 작업)
+
+- B-158 [med][호환성] `frontend/package*.json`의 SvelteKit 3·adapter 6 전환과 backend Jest/Nest CLI·glob/minimatch 계열 개발 도구 경고를 후속 검토한다. 21차 최종 production audit는 backend0·frontend2(high1/low1), 전체 audit는 backend moderate19·frontend high1/low4다. 현재 remote functions는 명시적으로 비활성화했고 enhanced form·prerender도 사용하지 않는다. 해당 기능을 도입하기 전에 패치·호환성을 확인하고 전체 gate·MVP·컨테이너 빌드로 검증한다. `DELIVERY_REVIEW.md`의 실제 사용 조건과 원본 audit를 기준으로 판단한다.
 
 - 15차 감사 보류: ① `admin.service.ts`(1121줄) SRP 분할(회원·감사 로그·통계·설정) ② `admin/productions/+page.svelte`(859줄)를 등록 다이얼로그·기획 메모·휴지통으로 분할, `workStatuses`·`performanceDates`를 `lib/domain`으로 ③ 프론트가 호출하지 않는 `/admin/settings*`·`/admin/organizations*`·`/admin/checklist-templates*`·`GET /admin`·`/org/*` API와 `DEFAULT_SETTINGS`(소비처 0) 제거 여부 — 사용자 결정 ④ `apiRequest` 기본 타임아웃 도입(AI·업로드 장시간 호출 영향 검토 필요) ⑤ `min-h-11` 508곳을 `size="touch"`로 점진 교체 ⑥ 관리자 쓰기 API의 RateLimit 추가·updateUserProfile 로그의 PII 축소 ⑦ 이탈 가드·쪽 이동 중복 4벌을 `ui/pagination`과 `lib` 헬퍼로 통합 ⑧ `ensureSystemSettings` 읽기마다 upsert 6회·`searchActivityLogs` 동작 목록 groupBy 비용 ⑨ 잘못된 입력 DTO 길이·`profileDetails` 크기 상한 ⑩ 지원 문의 서버 검색(`q`) API ⑪ 알림 페이징(cursor/skip) API.
 
@@ -23,6 +25,36 @@
 - 낮은 우선: restoreVersion 트랜잭션 안 영향 재계산, `GET scenes/:id/blocks` 단건 API, 공용 ConfirmDialog로 composition-workspace의 `window.confirm` 5곳 교체.
 
 ## DONE
+
+### 22차 (2026-12-01) 고객사 인계 전 점검 — 대본 AI·지침 분리
+- B-159 AI 작업 지침 화면 `/admin/system/prompts`: 대본 분석·영상 연결·큐시트 대조 지침을 SystemSetting(`ai.prompts`, revision CAS)에 저장·되돌리기. 필수 낱말 검증, 활동 기록엔 길이·해시만. 업무 도우미 지침은 읽기 전용. 서버 고정 규칙(`SCRIPT_SOURCE_RULES`)은 분리해 표시. 스키마 변경 없음
+- B-160 공급자 크레딧 소진(429 insufficient_quota)을 한도 초과와 구분해 안내. 개발 키는 이 시점에 크레딧 소진이라 실제 모델 검증은 못 했고, 규칙 기반 대역 모델로 구성·병합·후처리만 확인
+- B-161 "AI 없이 제목 기준으로 나누기"가 오프닝·I장·넘버 N·연출 메모를 못 읽어 샘플 대본이 한 덩어리가 되던 것을 수정(표지·머리말 분리 포함). 화면 요약(`script-outline.ts`)의 `♪ 큐 B —`·연출 메모 아래 소제목 곡 오집계도 수정, 회귀 `script-outline-contract.cjs`
+- B-162 공개 사이트: 헤더에 공연 신청(접수 가능할 때만), 히어로 "내 공연" 카드에 예시 화면 표시
+- B-163 AI 연결: 공급자 예시 주소(…/chat/completions)를 붙여 넣어도 기본 주소로 정리(이미 그렇게 저장된 설정은 키 재입력 없이 사용·재저장 시 정리), NVIDIA kimi-k3는 reasoning_effort=low 기본 적용, 공급자 과부하(529)·응답 시간 초과를 접근 권한 문제와 구분해 안내. 남은 일: NVIDIA 무료 kimi-k3.1-pro가 2026-12-01 기준 529·무응답이라 샘플 대본 실제 구성은 미검증
+- B-164 보조 안내 정리: AI 도우미 채팅의 빈 상태 소개·하단 안내·맥락 라벨·기본 안내 버전 표시·정상 조회 자료 목록·빈 목록 안내문과 공연 관리·휴지통 머리글 설명, AI 설정·도우미 설정의 중복 설명을 제거했다. 운영 안내 출처(게시 여부·게시일), 확인하지 못한 자료, 부분 조회 건수, 확인 필요 경고는 유지. `svelte-check` 통과·화면 확인. 관리자 화면 10곳의 머리글 설명도 제거(회원의 배정 위치 안내와 신청 상세의 연락처만 유지). 사용자 화면(`/app`·`/app/p/...`) 14곳의 머리글 설명도 제거(공연 제목·역할·인원 같은 정보와 권한 안내는 유지). 남은 일: 화면 본문의 보조 문단과 대화상자 설명은 결과·되돌릴 수 없음을 알리는 것만 남겼고 별도 점검은 안 함
+- B-165 대본 AI 구성 실사용 확인(Gemini 3.1 flash-lite, 샘플 대본A+큐시트): 막 5·장면 18·넘버 12곡 구조는 정확. 고친 결함 2건 — (1) 채팅 방식 공급자가 도구를 여러 개 한꺼번에 부르면 하네스가 `tool_limit`로 큐시트 AI 대조를 포기하던 것을 한 턴 6개 상한·초과분 오류 회신으로 처리(Responses 방식은 1개 강제 유지), (2) `script-analysis` 지침의 출력 예시(“40대, 우체국장…”)를 모델이 인물 설명으로 베끼던 것을 예시 교체·규칙 강화. 소개문을 대본으로 올리면 해설 외 배역 대사가 없다는 경고 표시. 초안은 저장하지 않음. 남은 일: 큐시트 21개 중 8개만 자동 확정(나머지는 사람 확인), 모델별 결과 편차(큐 48~57개)
+- B-166 ai-moa 하네스에서 필요한 것만 차용: (1) 거절된 선택 옵션 제거 후 재시도·기억(`llm-request.ts`, ai-moa `_call_openai_compatible`), (2) 마지막 턴 "도구 호출 종료" 안내와 중복 호출만 반복 시 마무리로 건너뛰기(ai-moa `_synthesize_after_tool_cap`), (3) 병렬 도구 호출 수용(B-165). 실사용에서 도우미가 “다가오는 일정 없는 공연은 없다”고 틀리게 답한 원인(모델이 `from=오늘`을 공연일 필터로 넣음)을 도구 설명·`totalWithoutDateFilter`·힌트로 보완. 남은 일: Gemini flash-lite는 같은 질문도 도구를 안 부르고 되묻거나 틀리게 답하는 편차가 있어 4문항 중 1건은 여전히 오답(첫 도구 호출 강제나 0건 단정 차단 검토)\n- B-167 납품 마감: (1) 내장 지침 비공개 — 화면·API에서 내장 지침 전문·고정 규칙을 빼고 운영자는 4,000자 "추가 지침"만 적으며 `loadSkill`이 내장 지침 뒤에 붙인다(규칙 무시·내부 공개 문장은 저장 거절, 저장 형식 v2). (2) 채팅 유출 방어 — `ai/prompt-safety.ts`(지침·도구·기반 모델 질문 판별)와 `admin/assistant-leak-guard.ts`(내장 지침 32자 조각·내부 도구 이름·모델 이름 차단)를 ai-moa 출력 유출 방어기 기준으로 구현, 질문은 모델 없이 즉답 거절. (3) 메뉴 그룹화 — 사이드바를 공연 운영/접수·문의/사이트·콘텐츠/시스템으로 재편하고 AI 연결·작업 지침·도우미 안내를 "AI 설정" 탭 하나로 묶음. (4) 코드 정리 — `settings-section`·`ai-settings-nav`·`assistant-article-editor` 컴포넌트와 `assistant-settings-draft.ts` 도메인으로 한 줄 마크업 분리, 기본 사용 안내 버전 2026-12-01·운영 안내서·README·CLAUDE.md 갱신. 검증: `npm run check`·`npm run test` 통과, 브라우저로 3개 AI 설정 화면·채팅 거절 확인. 남은 일: 격리 DB가 필요한 `tests/smoke/mvp-release.cjs`는 이번에 실행하지 않음, 풀이식 변형 질문(예: 영어 번역·역할극)으로 지침을 캐내는 시도는 출력 조각 검사에 의존
+- B-168 화면 일관성(납품 마감): 버튼·입력·선택 상자 기본 높이를 44px로 통일(`sm` 36px, `xs` 28px, 아이콘 44/36px), 글자 크기를 11/12/14/16px 4단계로 정리(`text-2xs` 토큰 추가, 임의 크기 `text-[Npx]` 제거), 상태 색 17개 화면의 팔레트 색을 `destructive/warning/success/primary` 토큰으로 교체, 제각각이던 `<select>` 37곳을 `NativeSelect` 컴포넌트 하나로 통일. `ui-standard-contract.cjs`에 크기·글자·색·선택 상자 규칙 4건 추가, `confirm-dialog-contract.cjs` 기준 갱신, PRD 사이트맵에 AI 설정 두 경로 추가. 검증: `svelte-check`·`vite build`·계약 스크립트 통과. 브라우저 확인: 서버 재시작 뒤 관리자·사용자 16개 화면을 라이트 1548px에서, 6개를 다크에서, 21개를 390px에서 확인해 가로 넘침·오류 없음, 컨트롤 높이 40px 미만은 큐시트 타임라인 칩(28px)과 대본·자료 도구줄(36px `sm`)뿐. 주의: `npm run check`/`test`는 `nest build`(deleteOutDir)로 개발 서버 API를 내리므로 개발 서버가 켜져 있을 때는 `npx jest`·`svelte-check`·계약 스크립트로 나눠 돌린다
+- 남은 일: 실제 공급자 키 충전/교체 후 샘플 3종으로 AI 구성 재확인, 도우미 기본 사용 안내(`assistant-program-manual`)에 AI 작업 지침 항목 추가(버전·테스트 동반 갱신)
+
+
+21차 — 고객사 인계 전 종합 보완(2026-11-30, 로컬 인계 후보 완료). B-146~B-157. 시작 HEAD `74e7482`·깨끗한 작업 트리, snapshot `6698a7714f7d2e1de55809f6b7f8264a24ba0bff`. commit·push·운영 배포·schema/migration·실제 환경 파일 변경 없음.
+
+- B-146 [high] 조직 없는 ORG_ADMIN의 전역 회원 검색을 차단하고 실제 공연 제작자 멤버십을 확인한다. 공개 profile projector로 직무·음역만 제공하고 비공개 값의 검색 추론·연락처 노출을 차단했다. 신규 spec과 격리 DB/API로 확인했다.
+- B-147 [high] Docker 전용 `assistant-worker` target을 추가하고 API·웹·메일·AI worker 4프로세스의 실행·점검·복구 문서를 맞췄다. 격리 API→대기열→worker→답변 저장과 Docker 4개 target 빌드를 확인했다.
+- B-148 [high] 기본 안내 24개 주제·공연 시작 6단계와 실제 route를 맞췄다. 실제 조회·일정 변경은 안내 즉답이 가로채지 않으며, 필요한 추가 질문을 허용된 clarification으로 보존한다. 현재 할 일과 사용법은 모델 대기열 없이 답한다.
+- B-149 [high] 기존 SystemSetting에 운영 안내 초안·게시본·버전·revision CAS를 구현했다. 관리자 전용·내부 경로 allowlist·크기 제한·원자적 활동 기록·게시본만 참조·이전 답변 버전을 검증했다. 모집·기획 메모의 연결 화면도 제공한다.
+- B-150 [med] 큰 글씨 기본값·글자 버튼·명확한 보내기·맥락별 예시·안내 출처·버전·응답 방식과 설정 화면을 구현했다. 반응형 전환의 닫기/history 오류와 320px·200% 확대 시 대화 높이0 문제를 재현해 수정했다. 320/390/1440px overflow0·주요44px 조작을 확인했다.
+- B-151 [med] 공연 기본정보의 미저장 이탈·저장 중 덮어쓰기·늦은 응답을 보호하고 긴 확인창의 내부 스크롤·버튼 줄바꿈을 보완했다. 관련 회귀8건과 브라우저 확인창·확대 검증을 통과했다.
+- B-152 [med] 한글 기본 안내23개 주제에 humanize-korean heavy 진단·독립 윤문·최종검수를 실행했다. 변경률5.14%·B·자체검증6/6·게이트exit0. 메뉴·사실·수치·조건은 보존했다.
+- B-153 [high] 최종 check PASS(Svelte 오류0/경고0), test PASS(Jest113 suites/1283 tests+Node274), build PASS. PostgreSQL16·Chromium MVP 전체와 운영 안내10묶음·실제 API 보안7묶음 PASS. Docker API·메일·AI·웹4개 빌드, 외부 네트워크 없는 웹 로그인200·backend runtime import/entrypoint 점검 PASS. `OPERATOR_GUIDE.md`·`DELIVERY_REVIEW.md`와 로컬 증거를 정리했다.
+- B-154 [high] API·R2/AWS·메일 비밀값, Bearer/Basic/JWT·DB 연결 문자열과 JSON camelCase를 모델 입력에서 마스킹한다. 완료 가드는 조건문 전체 우회·격식체·일정 이동 동사를 보완하고 부정·조건·미래는 보존했다. 최종 관련2 suites/95 tests PASS.
+- B-155 [med] AI 연결 확인을 응답·도구 호출·구조화 답변으로 나눴다. 실제 하네스의 provider별 경로·시간 제한과 맞추고 키·공급자 오류 원문을 노출하지 않는다. 합성 provider로 검증했으며 운영 모델의 품질 검증과 구분한다.
+- B-156 [high] 비밀번호 복구·변경 CAS로 동시 재사용과 오래된 암호 덮어쓰기를 막았다. 로그인·가입·비밀번호 변경의 사용자 쓰기와 refresh session 생성도 동일 transaction에 묶어 복구 뒤 지연 재생성을 방지했다. 관련 auth3 suites/85 tests 및 실제 API 동시 reset 201/400·재사용400 PASS. 임시 비밀번호 화면의 대상·응답·원문 상태를 격리했다. 기존 access JWT 만료 계약은 인계 보고서에 명시한다.
+- B-157 [high] HTTP·Socket.IO·XML·메일·SvelteKit 호환 보안 패치와 lockfile을 반영하고 Prisma7.10.1을 일치시켰다. backend production audit21→0·frontend9→2. 개발 brace-expansion1.1.22 패치 후 backend 전체 Critical/High0. 새 lockfile의 격리 설치 backend820/frontend224 PASS. 잔여 호환성 작업은 B-158에 기록했다.
+
+검증 증거는 `artifacts/customer-handoff-2026-11-30/`에 로컬 보관한다. 실제 공급자·외부 메일·운영 R2·실기기·CI·배포·백업 복구는 이번 완료 범위에 넣지 않았으며 B-109와 인계 보고서의 운영 확인으로 구분한다. SSR 산출물의 외부 unused-import 빌드 경고1개는 남는다.
 
 20차 — AI 도우미 하네스 점검(2026-11-30, 완료). 참고 프로젝트 `ai-moa`(docs 4종+`moa_core`)에서 이 저장소에 없는 것만 가져옴. B-143~B-145.
 

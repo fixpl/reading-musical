@@ -127,7 +127,7 @@ test('여러 영상 중 첫 파일 대기 중 계정이 바뀌면 연결과 다�
   const app = setup(), upload = deferred(); app.setAccount('admin-a');
   let uploads = 0, links = 0, refreshes = 0;
   const handler = app.handlers(`${appDir}composition-video-batch.svelte`, ['linkAll'], {
-    pid: 'production', viewSession: app.session.captureSession(), disposed: false, working: false, busy: false, error: '',
+    pid: 'production', viewSession: app.session.captureSession(), disposed: false, working: false, busy: false, matching: false, collisions: false, error: '',
     queued: [1, 2].map(index => ({ file: file(), sectionId: `scene-${index}`, status: 'ready' })),
     uploadMediaFile: () => { uploads += 1; return upload.promise; }, slotForMime: () => 'BACKGROUND',
     linkMedia: async () => { links += 1; return '장면'; }, onDone: async () => { refreshes += 1; }, toast: silentToast
@@ -142,7 +142,7 @@ test('batch의 AbortError는 같은 owner에서도 다음 파일로 넘기지 �
   const app = setup(); app.setAccount('admin-a');
   let uploads = 0;
   const handler = app.handlers(`${appDir}composition-video-batch.svelte`, ['linkAll'], {
-    pid: 'production', viewSession: app.session.captureSession(), disposed: false, working: false, busy: false, error: '',
+    pid: 'production', viewSession: app.session.captureSession(), disposed: false, working: false, busy: false, matching: false, collisions: false, error: '',
     queued: [1, 2].map(index => ({ file: file(), sectionId: `scene-${index}`, status: 'ready' })),
     uploadMediaFile: async () => { uploads += 1; throw new DOMException('cancelled', 'AbortError'); },
     slotForMime: () => 'BACKGROUND', linkMedia: async () => '장면', onDone: async () => {}, toast: silentToast
@@ -154,7 +154,7 @@ test('같은 owner의 batch는 모든 파일을 연결하고 원래 session으�
   const app = setup(); app.setAccount('admin-a');
   const session = app.session.captureSession(); let uploads = 0, links = 0, refreshed = null;
   const handler = app.handlers(`${appDir}composition-video-batch.svelte`, ['linkAll'], {
-    pid: 'production', viewSession: session, disposed: false, working: false, busy: false, error: '',
+    pid: 'production', viewSession: session, disposed: false, working: false, busy: false, matching: false, collisions: false, error: '',
     queued: [1, 2].map(index => ({ file: file(), sectionId: `scene-${index}`, status: 'ready' })),
     uploadMediaFile: async (_pid, _file, original) => { assert.equal(original, session); uploads += 1; app.setAccount('admin-a', 2); return { assetId: 'asset', mime: 'image/png' }; },
     slotForMime: () => 'BACKGROUND', linkMedia: async (...args) => { assert.equal(args[5], session); links += 1; return '장면'; },

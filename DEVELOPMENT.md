@@ -164,13 +164,13 @@ LLM_EXTRA_BODY_JSON={"reasoning_effort":"low"}
 
 EXAONE 호출은 API 프로세스에서 한 번에 하나씩 처리하고, 새 호출은 최소 1초 간격으로 시작합니다. 분석이 진행 중이면 연결 점검은 새 요청을 보내지 않습니다. 공급자가 `429`를 반환하면 `Retry-After`와 설정된 재시도 횟수를 따릅니다. 전송 오류나 타임아웃이 난 호출은 공급자에서 아직 진행 중일 수 있어 자동 재전송하지 않습니다.
 
-AI 분석은 NDJSON 진행 응답이고 연결이 끊기면 공급자 요청을 취소합니다. 영속 작업 큐·재접속 복구는 현재 제공하지 않습니다. 실키 호출·요금·완료 시간은 오프라인 검사 대상이 아닙니다.
+대본 AI 분석은 NDJSON 진행 응답이고 연결이 끊기면 공급자 요청을 취소합니다. 대본 분석에는 영속 작업 큐·재접속 복구가 없습니다. 아래 관리자 AI 대화는 별도 영속 대기열을 사용합니다. 실키 호출·요금·완료 시간은 오프라인 검사 대상이 아닙니다.
 
 ### 대본·큐시트와 공연 도우미
 
 대본 분석은 `backend/src/ai/harness/skills/script-analysis/SKILL.md`를 읽어 기존 초안을 생성합니다. Word 큐시트는 서버에서 표로 읽고, 표와 대본이 명확히 일치하지 않는 항목에는 `cue-sheet-match` 스킬을 적용합니다. 운영 관리자 메뉴의 공연 도우미는 `production-operations` 스킬로 공연 준비 현황, 새 공연 초안, 기존 일정 변경을 다룹니다.
 
-큐시트 추가 대조와 공연 도우미는 기존 `LLM_API_KEY`, `LLM_BASE_URL=https://api.openai.com/v1`, `LLM_MODEL=gpt-6.1-terra`로 Responses API를 호출합니다. 공통 실행기는 `backend/src/ai/harness/responses-harness.ts`에 있습니다. 도구를 추가할 때 업무별 서비스에 입출력 범위와 설명을 등록하고, 기존 권한 검사를 거친 데이터만 반환합니다. 모델 호출은 요청마다 최대 네 번, 그중 도구 실행은 최대 세 번입니다. 대본·큐와 공연 등록은 검토 화면에서 사용자가 실행하는 기존 저장 경로를 사용합니다.
+큐시트 추가 대조와 공연 도우미는 관리자 AI 연결 설정 또는 서버의 `LLM_*` 설정을 사용합니다. 공급자에 맞는 Responses API 또는 Chat Completions API를 공통 실행기 `backend/src/ai/harness/responses-harness.ts`가 선택합니다. 도구를 추가할 때 업무별 서비스에 입출력 범위와 설명을 등록하고, 기존 권한 검사를 거친 데이터만 반환합니다. 모델 호출은 요청마다 최대 네 번, 그중 도구 실행은 최대 세 번입니다. 대본·큐와 공연 등록은 검토 화면에서 사용자가 실행하는 기존 저장 경로를 사용합니다.
 
 서버의 `ResponsesHarness` 로그에는 실행 ID, 모델, 스킬 원본과 전달 지침의 해시, 도구 이름·결과·소요 시간, 종료 사유를 기록합니다. 스킬 해시는 사용한 버전을 확인하는 값입니다. 분석 정확도는 합성 원문과 결과를 대조해 확인합니다.
 
@@ -178,7 +178,23 @@ AI 분석은 NDJSON 진행 응답이고 연결이 끊기면 공급자 요청을 
 
 운영 관리자가 **이 시간으로 변경하고 알리기**를 누르면 본인에게 발급된 10분 유효 확인 토큰을 검증하고 기존 `ScheduleService.updateEvent`로 저장합니다. 확인 시점에 일정이나 응답이 바뀌었거나 충돌이 생겼으면 새 미리보기를 보여 줍니다. 일정, 재응답 상태, 변경 이력(`schedule.assistant_time_changed`)은 같은 트랜잭션에 기록합니다. 운영 메뉴 **활동 기록**에서 ‘공연 도우미에서 일정을 변경했어요’를 찾을 수 있습니다. 기존 알림·메일 큐를 통해 참석자에게 시간 변경을 알리고, 재응답 안내는 초기화된 사람에게 표시합니다.
 
-현재 운영 기능에는 OpenAI JavaScript SDK의 Responses API와 앱의 도구 실행기를 사용합니다. 모델은 요청을 해석하고 읽기 도구를 선택하며, NestJS가 권한·확인·충돌 검사와 변경 이력을 처리합니다. 도구 결과에서 참석자 정보와 확인 토큰은 서버가 화면으로 직접 보냅니다. 여러 단계의 세션, 다른 에이전트 인계가 실제 운영 요구로 생기면 Agents SDK의 runner와 sessions를 비교합니다. Codex SDK는 개발·테스트 자동화에 활용할 수 있습니다. [Agents 실행 방식](https://developers.openai.com/api/docs/guides/agents#compare-agent-runtime-options), [Codex SDK](https://learn.chatgpt.com/docs/codex-sdk)
+현재 운영 기능에는 OpenAI JavaScript SDK와 앱의 도구 실행기를 사용합니다. 공급자 설정에 따라 Responses API 또는 Chat Completions API로 요청하며, 모델이 요청을 해석하고 읽기 도구를 선택합니다. NestJS가 권한·확인·충돌 검사와 변경 이력을 처리하고 참석자 정보와 확인 토큰은 서버가 화면으로 직접 보냅니다. 여러 단계의 세션, 다른 에이전트 인계가 실제 운영 요구로 생기면 Agents SDK의 runner와 sessions를 비교합니다. Codex SDK는 개발·테스트 자동화에 활용할 수 있습니다. [Agents 실행 방식](https://developers.openai.com/api/docs/guides/agents#compare-agent-runtime-options), [Codex SDK](https://learn.chatgpt.com/docs/codex-sdk)
+
+### AI 대화 worker와 로컬 격리 검증
+
+운영에는 **frontend·API·메일 worker·AI 대화 worker의 네 프로세스**가 필요합니다. frontend는 화면, API는 권한 검사·대화 저장·업무 확인, 메일 worker는 발송 대기열, `assistant-worker`는 AI 답변 대기열을 맡습니다. 세 backend 프로세스는 같은 source revision·Prisma schema·DB와 `LLM_CONFIG_ENCRYPTION_KEY` 등 암호화 Secret을 사용합니다. API의 `/health/ready` 성공만으로 두 worker 실행을 확인할 수는 없습니다.
+
+`dev.sh`는 API·frontend와 전용 AI 대화 worker를 함께 시작하고 종료합니다. 개발 모드에서는 컴파일된 의존 파일이 바뀌면 해당 worker를 재시작합니다. 메일·리마인더 worker는 자동 시작하지 않습니다. 이미 통합 실행기가 켜져 있다면 별도 AI worker를 중복 실행할 필요가 없습니다. 독립 실행이 필요한 분리 개발 환경에서는 빌드 후 `npm --prefix backend run assistant:worker:prod`를 사용합니다. 이 명령은 현재 설정의 DB 대기열을 읽고 AI 공급자를 호출할 수 있으므로 실행 전에 대상을 확인합니다.
+
+DB·외부 AI 호출 없이 권한·임대 복구·질문 처리를 검증하는 명령은 다음과 같습니다.
+
+```sh
+node scripts/verify-changed.mjs --files backend/src/admin/assistant-conversations.service.ts,backend/src/admin/assistant-conversations.service.spec.ts
+```
+
+전체 로컬 통합은 빌드 후 `node tests/smoke/mvp-release.cjs`로 확인합니다. 이 harness는 로컬 Docker socket을 확인한 뒤 임시 PostgreSQL과 API·화면·AI 대화 worker를 생성하고, 테스트 전용 공급자 응답으로 대화 저장·완료를 확인한 다음 자신이 만든 프로세스와 DB만 정리합니다. 실행 위치의 실제 `.env` 대신 격리된 환경을 전달합니다. Docker와 Playwright Chromium이 필요하며, 테스트 실행 자체가 운영 공급자 응답 품질·실제 메일 수신을 검증하지는 않습니다.
+
+대화 대기열의 복구·관측 절차는 [사이트 운영 가이드](SITE_OPERATIONS.md#ai-대화-대기열-운영과-복구)를 따릅니다.
 
 메일은 API 요청 중 직접 발송하지 않고 outbox에 저장합니다. 아래 worker는 자동 시작하지 않습니다. 개별 실행 시 통합 실행기의 환경 덮어쓰기를 상속하지 않으므로, **먼저 개발 DB와 메일 설정을 확인하세요.**
 
@@ -233,6 +249,18 @@ CI는 임시 PostgreSQL의 migration 검증 뒤 같은 `check/test/build`를 실
 | 일정 | 기존 일정에 새 팀원 추가와 기존 응답 보존, 개인/다른 공연 일정 충돌, 경계가 맞닿은 일정, 자정·월 경계·다일 일정, 참석/불참 변경 |
 | 시간표 | 원문 시간 보존, 시간 없는 항목 추정 표시, 2초 큐 유지, 시작/길이 저장 후 새로고침, 선택 대본·장면 반복 |
 | 실제 출력 | iOS/Android/PC 미디어 형식·권한·signed URL, 소리 켜기, 전체화면 자막/배경과 스태프 메모 미노출 |
+
+### 화면 디자인 기준
+
+화면이 어색하지 않도록 아래 기준을 지킵니다. 어기면 `tests/smoke/ui-standard-contract.cjs`가 실패합니다.
+
+| 항목 | 기준 |
+| --- | --- |
+| 버튼 | 기본(=`touch`) 44px, `sm` 36px(촘촘한 도구 화면), `xs` 28px(보조 동작). 한 화면의 주 동작은 같은 크기를 씁니다. 아이콘 버튼은 `icon` 44px, `icon-sm` 36px |
+| 입력·선택 | `Input`·`NativeSelect`·`SelectTrigger` 기본 44px. 화면에서 `<select>`를 직접 꾸미지 않고 `NativeSelect`를 씁니다 |
+| 글자 | 11px(`text-2xs`)·12px(`text-xs`)·14px(`text-sm`)·16px(`text-base`) 단계만 씁니다. `text-[13px]` 같은 임의 크기와 11px보다 작은 글자는 쓰지 않습니다 |
+| 색 | 상태는 `destructive`·`warning`·`success`·`primary` 토큰만 씁니다. `red-500`·`amber-300` 같은 팔레트 색은 큐 트랙, 랜딩 데모, 대본 형광펜, 영상 자리 표시처럼 색이 내용인 곳만 예외입니다 |
+| 설정 화면 | `SettingsSection`으로 묶고 `FormField`로 라벨·도움말·오류를 같은 모양으로 둡니다 |
 
 ### UI 컴포넌트 Storybook
 

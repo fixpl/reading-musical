@@ -24,13 +24,26 @@ https.request = (url, options, receive) => {
     const input = JSON.parse(payload);
     const authorized = options.headers.authorization === "Bearer synthetic-mvp-ai-key";
     const assistant = input.messages.some(message => message.role === "system");
-    const content = assistant ? JSON.stringify({
+    const probeTool = input.tools?.find(tool => tool.function?.name === "request_connection_check");
+    const probeResult = input.messages.some(message => message.role === "tool");
+    const draftInput = input.messages.find(message => message.role === "user" && /^\[L1\]/.test(message.content));
+    const draftLines = draftInput?.content.split("\n").flatMap(row => {
+      const match = row.match(/^\[L(\d+)\](?: \[startMs=[^\]]+\])? (.+)$/);
+      if (!match) return [];
+      const dialogue = match[2].startsWith("배우: 문을 열기 전에");
+      return [{ sourceLine: Number(match[1]), kind: dialogue ? "대사" : "지문", speaker: dialogue ? "배우" : null,
+        text: dialogue ? "문을 열기 전에" : match[2], seconds: 5 }];
+    });
+    const draftContent = draftLines && JSON.stringify({ acts: [{ title: "리허설 준비", scenes: [{ title: "무대 점검", lines: draftLines, cues: [] }] }] });
+    const content = draftContent ?? (probeResult ? '{"status":"ok"}' : assistant ? JSON.stringify({
       answer: "별빛극장 초안을 준비했어요.",
       draft: { title: "별빛극장", venue: "", startDate: "", synopsis: "" },
-      scheduleQuestion: false, reviewRequested: false
-    }) : "OK";
+      scheduleQuestion: false, reviewRequested: false, clarification: null
+    }) : "OK");
+    const message = probeTool ? { role: "assistant", content: null, tool_calls: [{ id: "connection-probe", type: "function", function: { name: "request_connection_check", arguments: '{"marker":"connection-check"}' } }] }
+      : { role: "assistant", content };
     const body = authorized
-      ? { model: input.model, choices: [{ finish_reason: "stop", message: { role: "assistant", content } }] }
+      ? { model: input.model, choices: [{ finish_reason: probeTool ? "tool_calls" : "stop", message }] }
       : { error: { message: "Synthetic key rejected" } };
     const incoming = Object.assign(new PassThrough(), {
       statusCode: authorized ? 200 : 401,

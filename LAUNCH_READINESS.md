@@ -53,7 +53,7 @@
 | 6 | 실제 배포 방식·환경·DB migration 계획 검토 | 대상 DB 식별·미적용 SQL·영향·순서·실패 대응 | 미확인 |
 | 7 | 서비스 정보·정책 문서 준비·검토, 실행 단계에서 게시 | 사업·지원 정보, 시행 문서/version, 가입/문의/사진 수집 확인 | 운영 미확인 |
 | 8 | 운영 웹/API/WS·cookie·CORS·저장소 확인 | 아래 운영 검증 결과 | 미확인 |
-| 9 | 메일 대기열·worker·리마인더·파기 작업 확인 | 승인된 수신자 실제 수신·상태·예약/복구 관측 | 미확인 |
+| 9 | 메일·AI 대화 worker, 리마인더·파기 작업 확인 | 승인된 수신자 실제 수신, AI 질문 완료·대화 복원, 각 worker 상태·예약/복구 관측 | 미확인 |
 | 10 | 실제 배우·스태프·관리자와 소규모 사용 리허설 | desktop·iOS·Android 결과와 차단 결함0건 | 미확인 |
 | 11 | 변경·복구 창구를 확인한 뒤 공개 결정 | 담당자 승인·release SHA·중단/복구 기준·초기 관측 기록 | 아직 오픈 승인 아님 |
 
@@ -61,13 +61,19 @@
 
 ## 배포 경로를 먼저 확정한다
 
+frontend·API·메일 worker·AI 대화 worker의 네 프로세스를 준비한다. 세 backend 프로세스는 같은 source revision·schema·DB·암호화 Secret을 사용한다. API readiness와 프로그램 사용법 즉답만으로 AI 대화 worker를 정상으로 판정하지 않는다. worker에서 처리하는 공연 초안 질문을 보내 대기→답변 완료→재접속 후 같은 대화 복원까지 확인한다.
+
 | 경로 | 현재 저장소 동작 | 준비할 것 |
 | --- | --- | --- |
 | Docker API | `backend/Dockerfile`의 API CMD는 서버만 시작. `migration` target이 별도 존재 | 백업·승인 후 단일 migration job, 성공 뒤 API/worker/web 교체 |
 | Docker 메일 worker | 같은 Dockerfile의 `mail-worker` target은 별도 프로세스. HTTP 포트/healthcheck 없음 | 실제 사용 설정·복제 수·queue/process 관측, API와 동일 revision |
+| Docker AI 대화 worker | 같은 Dockerfile의 `assistant-worker` target이 영속 대화 대기열 처리. HTTP healthcheck 없음 | 초기 1인스턴스, 프로세스·대기열·답변 완료 관측. Docker에서는 `PROCESS_ROLE`만 바꿔 시작하지 않음 |
 | Railpack API | `backend/railpack.json` 기본 startCommand가 migration을 실행한 뒤 API 시작 | 시작 자체가 DB 변경을 포함함을 검토. API 복제본 동시 migration·실패 시 시작 중단 확인 |
-| Railpack worker | `PROCESS_ROLE=mail-worker` 분기로 worker만 시작 | 실제 배포 방식과 startCommand 확인. Docker target과 혼동 금지 |
-| 개발 실행기 | `dev.sh`는 개발 DB용 로컬 실행/preview | 운영 배포에 사용하지 않음 |
+| Railpack 메일 worker | `PROCESS_ROLE=mail-worker` 분기로 메일 worker만 시작 | 실제 배포 방식과 startCommand 확인. Docker target과 혼동 금지 |
+| Railpack AI 대화 worker | `PROCESS_ROLE=assistant-worker` 분기로 AI 대화 worker만 시작 | API와 같은 AI 설정·암호화 Secret, lease 복구와 실제 질문 완료 확인 |
+| 개발 실행기 | `dev.sh`는 개발 DB용 API·화면·AI 대화 worker 로컬 실행/preview | 운영 배포에 사용하지 않음. 메일·리마인더 worker 자동 실행 없음 |
+
+AI 대화 worker가 빠지면 일반 질문은 대기열에 남는다. 정상 종료·강제 종료 후 lease 만료·최대 세 번 재시도·최종 실패의 처리 기준은 [대화 대기열 운영과 복구](SITE_OPERATIONS.md#ai-대화-대기열-운영과-복구)를 따른다. 임시 DB·합성 AI 공급자를 사용하는 [로컬 통합 검증](DEVELOPMENT.md#ai-대화-worker와-로컬-격리-검증)과 운영 공급자 실응답 검증을 구분한다.
 
 `scripts/setup-production.mjs`는 공연·대본·자료를 만드는 도구이며 배포 설치기가 아니다. B-103에서 오류 원문 출력을 제한하고 로컬 초안0600·보관 책임/정리 시점을 기록했다. 실제 대상과 공연 범위를 확인한 뒤 사용하며, 이번에는 합성 회귀만 실행했다. `create-admin`·파일 R2 이전 도구도 계정/데이터를 변경하므로 초기 점검용으로 실행하지 않는다. 상세는 [DEVELOPMENT.md](DEVELOPMENT.md)를 따른다.
 

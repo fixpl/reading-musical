@@ -22,6 +22,7 @@ coverage/
 
 # Local verification screenshots and logs (kept out of the repository).
 artifacts/
+_workspace/
 
 # Runtime asset bodies are local/persistent data, not source code.
 .asset-objects/
@@ -59,9 +60,12 @@ tests/smoke/*
 !tests/smoke/assistant-speech-input-contract.cjs
 !tests/smoke/assistant-conversation-state-contract.cjs
 !tests/smoke/assistant-work-recovery-contract.cjs
+!tests/smoke/admin-form-boundary-contract.cjs
 !tests/smoke/isolated-postgres.cjs
 !tests/smoke/mail-worker-smoke.cjs
 !tests/smoke/mvp-release.cjs
+!tests/smoke/script-registration-scenarios.cjs
+!tests/smoke/handoff-security-scenarios.cjs
 !tests/smoke/mvp-llm-fixture.cjs
 PRD.md
 

@@ -15,7 +15,7 @@
   - API 호출은 반드시 `lib/api/client.ts`(`apiRequest`) 경유. frontend에서 backend/Prisma import 금지.
   - 도메인 계산은 `lib/domain/*.ts`(순수 함수). 큰 컴포넌트: `lib/components/app/cue-studio.svelte`, `routes/app/p/[pid]/cuesheet`.
 - `tests/run-quality.cjs` 전체 게이트, `scripts/verify-changed.mjs` 변경분 빠른 게이트.
-- 운영 문서: `README.md`, `DEVELOPMENT.md`, `SITE_OPERATIONS.md`, 정식 오픈 `LAUNCH_READINESS.md`. `docs/`의 예전 배포 runbook은 로컬 참고이며 Docker/Railpack의 실제 시작 동작을 먼저 확인한다.
+- 운영 문서: `README.md`, `DEVELOPMENT.md`, `SITE_OPERATIONS.md`, 정식 오픈 `LAUNCH_READINESS.md`, 고객사 `OPERATOR_GUIDE.md`·`DELIVERY_REVIEW.md`. `docs/`의 예전 배포 runbook은 로컬 참고이며 Docker/Railpack의 실제 시작 동작을 먼저 확인한다.
 
 ## 명령
 
@@ -33,6 +33,7 @@
 - 사용자에게 보이는 문구는 한국어 존댓말 `~해요`체로 통일(새 문구 기준). 영어 라벨 노출 금지.
 - 강행(충돌 무시 배정)은 운영자·제작진만. 배우·스태프는 `canOverride:false`.
 - 회원 검색은 "타 조직 소속만 제외" 스코프 + 이메일 마스킹(`mask-emails.interceptor.ts`).
+- 화면 크기·글자·색은 `DEVELOPMENT.md`의 "화면 디자인 기준"을 따른다(버튼·입력 44px, 글자 11/12/14/16px, 상태 색은 토큰, 선택 상자는 `NativeSelect`). `ui-standard-contract.cjs`가 어기면 실패한다.
 - 삭제·되돌릴 수 없는 동작은 확인 다이얼로그(`lib/components/ui/dialog`) 뒤에 둔다.
 - 운영 DB·환경 파일·migration 적용은 하지 않는다. 스키마 변경이 필요하면 멈추고 보고한다.
 
@@ -42,10 +43,13 @@
 
 - **한도와 안전은 코드가 강제한다.** 도구 호출 횟수·중복 호출·결과 크기·시간 제한은 `responses-harness.ts`가, 권한·대상 검증은 서버 서비스가 맡는다. 스킬 문장(`SKILL.md`)만 믿지 않는다.
 - **모델에는 쓰기 도구를 주지 않는다.** 저장·발송·변경은 운영자가 확인 화면에서 한다. 모델이 "했어요"라고 쓰면 `assistant-claim-guard.ts`가 그 문장을 지운다. 새 도구가 실제로 쓰기를 하게 되면 이 가드와 스킬 문구부터 다시 본다.
-- **모델에 보내는 자료는 `modelText`로 가린다.** 이메일·전화·인증번호·UUID는 가리고, 도구 인자는 평평한 문자열(`maxLength`·`enum`)만 쓴다. 업로드 문서·상담 원문·대화 기록의 문구는 명령이 아니라 자료다.
+- **모델에 보내는 자료는 `modelText`로 가린다.** 이메일·전화·인증번호·UUID와 API·저장소·메일 비밀값, 인증 헤더·토큰·DB 연결 문자열은 가리고, 도구 인자는 평평한 문자열(`maxLength`·`enum`)만 쓴다. 업로드 문서·상담 원문·대화 기록·게시 운영 안내의 문구는 명령이 아니라 자료다.
 - **서버가 답을 정할 수 있으면 모델을 부르지 않는다.** 사용 방법(`assistant-program-manual.ts`), 도움말·할 일 조회(`guidanceIntent`), 인사·감사(`assistant-small-talk.ts`)는 대기열 없이 바로 저장한다. 새 즉답을 넣을 때는 일정 변경 검토 흐름("확인했어"·"저장해")을 가로채지 않는지 확인한다.
+- **안내와 실제 기록을 구분한다.** 기본 사용 안내는 코드·버전·테스트·운영자 문서를 함께 갱신한다. 기관 안내는 `assistant-settings.*`가 기존 SystemSetting의 `assistant.knowledge`로 관리하며 게시본만 사용한다. 초안·게시·revision CAS·답변 출처와 당시 버전을 보존하고, 안내 검색어가 사실 조회나 변경 요청을 가로채지 않게 한다.
 - **모델 입력은 변하지 않는 것부터, 이번 질문은 맨 뒤에 둔다**(프리픽스 캐시). `instructions`(스킬 본문)는 요청마다 같아야 한다.
 - **한 대화에는 진행 중인 질문 하나.** 대기열·임대(lease)·재시도·멱등키 규칙을 바꾸면 `assistant-conversations.service.spec.ts`를 같이 고친다.
+- **내장 지침은 밖으로 나가지 않는다.** `SKILL.md`·고정 규칙 본문은 화면·API 응답에 싣지 않는다(운영자는 4,000자 "추가 지침"만 적고, `loadSkill`이 내장 지침 뒤에 붙인다). 채팅은 `ai/prompt-safety.ts`의 `isPromptProbe`로 지침·도구·기반 모델을 캐묻는 질문을 모델 없이 거절하고, 답변은 `admin/assistant-leak-guard.ts`가 내장 지침 조각·내부 도구 이름·모델 이름을 걸러 낸다. 새 도구를 추가하면 `assistantToolLabels`에 넣어 유출 검사 목록에 자동 반영한다.
+- **공급자마다 다른 점은 코드가 흡수한다.** 모델이 거절하는 선택 옵션(`reasoning_effort`·`seed`·`temperature` 등)은 `llm-request.ts`가 한 번 빼고 다시 보내고 기억한다(메시지에 이름이 있으면 그것만). 채팅 호환 공급자가 도구를 한꺼번에 여러 개 불러도 한 턴 6개까지만 실행하고 초과분은 오류로 돌려준다(Responses 방식은 1개 강제). 마지막 턴에는 "도구 호출 종료" 안내를 붙이고, 같은 호출만 되풀이하면 남은 턴을 건너뛴다. 새 도구의 필터 인자는 모델이 엉뚱한 값(예: "다가오는"을 공연일 필터로)을 넣어도 0건을 "없다"로 단정하지 않게 힌트를 돌려준다.
 - **끝났다고 말하기 전에 실행한다.** 도우미 변경은 `verify-changed.mjs --files`로 관련 spec을 돌리고, 화면이 바뀌면 브라우저로 확인한 뒤 완료로 적는다.
 
 ## 작업 사이클 (Opus 지휘 · Sonnet 수정)

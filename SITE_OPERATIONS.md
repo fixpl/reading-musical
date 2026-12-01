@@ -19,7 +19,24 @@
 
 저장한 설정은 모든 API 인스턴스에서 환경변수보다 우선합니다. 동일한 Base URL에서 모델만 변경할 때는 API Key를 비워 둘 수 있습니다. 키 원문은 조회 응답에 포함되지 않습니다. **환경변수 설정으로 되돌리기**는 관리자 설정을 삭제합니다. 환경변수에 유효한 연결 정보가 없으면 AI 기능이 중지됩니다.
 
-운영에서는 영속적인 서버 Secret `LLM_CONFIG_ENCRYPTION_KEY`를 API 복제본 모두에 동일하게 설정합니다. 생략하면 `JWT_ACCESS_SECRET`에서 암호화 키를 파생합니다. 설정에 사용한 Secret이 바뀌면 관리자 화면에서 공급자 API Key를 다시 입력해 저장해야 합니다. DB 백업과 암호화 Secret은 각각 별도 접근 권한으로 보관합니다.
+운영에서는 영속적인 서버 Secret `LLM_CONFIG_ENCRYPTION_KEY`를 API 복제본과 AI 대화 worker에 동일하게 설정합니다. 생략하면 `JWT_ACCESS_SECRET`에서 암호화 키를 파생합니다. 설정에 사용한 Secret이 바뀌면 관리자 화면에서 공급자 API Key를 다시 입력해 저장해야 합니다. DB 백업과 암호화 Secret은 각각 별도 접근 권한으로 보관합니다.
+
+## AI 대화 대기열 운영과 복구
+
+서비스는 frontend·API·메일 worker·AI 대화 worker의 네 프로세스로 구성합니다. API는 운영자의 질문을 본인 대화에 저장하고, `assistant-worker`가 대기열에서 질문을 가져와 답변을 같은 대화에 저장합니다. 창을 닫거나 다른 대화를 열어도 원래 대화에서 이어 볼 수 있습니다. 프로그램 사용법·인사 같은 즉답은 API가 처리하므로 이 답변이 보인다는 사실만으로 worker 정상 동작을 판단하지 않습니다.
+
+세 backend 프로세스는 같은 revision·DB·암호화 Secret을 사용합니다. AI 대화 worker는 API와 같은 관리자 AI 설정을 해독할 수 있어야 합니다. Railpack에서는 `PROCESS_ROLE=assistant-worker`, Docker에서는 `backend/Dockerfile`의 `assistant-worker` target을 지정합니다. Docker에 `PROCESS_ROLE`만 전달하면 API 기본 CMD가 바뀌지 않습니다. worker에는 공개 도메인·HTTP 포트·HTTP healthcheck가 없으므로 프로세스 상태와 대화 완료를 함께 확인합니다.
+
+처음에는 AI 대화 worker 한 인스턴스로 운영합니다. 현재 한 인스턴스는 두 질문을 병렬로 처리하며, DB 잠금과 lease가 중복 선점을 막습니다. API와 두 worker 모두 같은 release로 교체한 뒤 운영 관리자 본인 대화에서 공연 초안처럼 worker가 처리하는 질문을 보내 완료 상태와 답변 저장을 확인합니다. `QUEUED`는 대기, `RUNNING`은 답변 생성 중이며 완료된 답변은 `SUCCEEDED`입니다. 질문 원문·개인정보·API Key를 관측 로그에 복사하지 않습니다.
+
+대기열이 줄지 않으면 다음 순서로 확인합니다.
+
+1. AI 대화 worker의 프로세스가 실행 중인지, API와 revision·DB가 같은지 확인합니다. `/health/ready` 성공은 API와 DB의 상태이며 worker 실행 증거가 아닙니다.
+2. `ASSISTANT_WORKER_STARTUP_FAILED`는 서버 설정·DB·빌드 산출물, `ASSISTANT_WORKER_BATCH_FAILED`는 DB 대기열 접근을 우선 확인합니다. AI 설정 오류가 표시되면 관리자 AI 연결 설정과 암호화 Secret의 일치를 확인합니다. 단순 연결 확인과 실제 도구 호출 지원은 따로 확인합니다.
+3. 수정된 설정으로 해당 worker만 정상 재시작합니다. SIGTERM/SIGINT로 종료하면 진행 중인 질문은 재대기하도록 처리합니다. 강제 종료된 작업은 마지막 lease 갱신으로부터 약 3분 후 다시 선점할 수 있습니다. 재시도 가능한 실패는 최대 세 번 처리하고, 이후 `FAILED`와 재요청 안내를 남깁니다.
+4. 화면을 다시 열어 기존 질문의 상태부터 확인합니다. 진행 중인 질문을 중복 전송하거나 DB에서 상태·시도 횟수를 임의로 바꾸지 않습니다. 최종 실패한 질문은 운영자가 대상을 확인한 뒤 다시 요청합니다. 저장·발송처럼 이미 확인한 업무 결과도 먼저 확인합니다.
+
+로컬 격리 검증 명령과 harness의 실제 보장 범위는 [개발 가이드](DEVELOPMENT.md#ai-대화-worker와-로컬-격리-검증)에 있습니다. 위 절차의 문서화는 운영 worker 배포·공급자 실응답·알림 설정 완료를 의미하지 않습니다.
 
 ## 초기 설정 순서
 
@@ -178,3 +195,15 @@ R2_KEY_PREFIX=""
 공연 소개를 내리거나 공연을 삭제·보관하면 공개 목록·상세·이미지 요청에서 제외합니다. 복구 후에는 다시 검토하여 게시해야 합니다. 공개 이미지는 기존 비공개 assets URL 권한을 풀지 않고, 요청마다 현재 게시와 동의 상태를 확인하는 no-store API로 제공합니다. 이미 열어 본 화면이나 외부에 저장된 복사본까지 지우는 기능은 없습니다.
 
 저장 구조는 `production_showcases`·`performance_credit_consents` 추가 테이블 두 개입니다. migration 적용·실행 검증 결과는 최신 `HANDOFF.md` 1절에서 확인하세요. 기존 공연·기존 회원의 과거 공개 동의를 자동으로 생성하지 않습니다.
+
+## 운영 안내서와 이번 인계 후보의 보안 패치
+
+운영자는 `/admin/system/assistant`에서 기관 안내의 초안을 저장하고 검토 후 게시합니다. 기본 사용 안내는 코드 버전으로, 고객사 절차는 `system_settings`의 `assistant.knowledge`로 관리합니다. 새 테이블이나 migration은 필요하지 않습니다. 초안과 게시본을 함께 백업해야 하며, 게시 전 초안은 AI 답변에 전달하지 않습니다. 다른 관리자와 같은 revision을 저장하면 한 요청만 성공하고 나머지는 충돌로 처리합니다. 초안 저장·게시는 활동 기록에 버전과 항목 수만 남깁니다. 원문 안내와 응대 참고사항은 활동 기록에 복제하지 않습니다.
+
+기본 사용 안내·게시 안내·현재 화면의 할 일은 서버에서 바로 답하며, 새 공연 초안과 복잡한 업무 질문은 별도 AI 답변 작업기로 처리합니다. 도우미에 쓰기 도구는 제공하지 않습니다. 초안과 변경 검토 후 실제 저장·게시·발송은 운영자가 확인 화면에서 진행합니다. 구체적인 운영 순서는 [운영자 안내서](OPERATOR_GUIDE.md)를 따릅니다.
+
+2026-11-30 인계 후보는 `proxy-addr`, Socket.IO parser·engine, 요청·XML 파서, SvelteKit 2의 보안 패치를 반영했습니다. Prisma CLI·client·adapter는 7.10.1로 일치시켰습니다. Nodemailer는 보안 수정과 Node.js 20 이상 요구 사항을 확인한 뒤 10.6.2로 갱신했으며 프로젝트의 Node.js 22 기준 안에서 검증합니다. `@prisma/config`의 `effect:3.22.1`, SvelteKit의 `cookie:0.7.2`는 보안 패치를 고정한 override입니다. 다음 상위 패키지 갱신 때 해제 가능 여부를 다시 검사합니다.
+
+`npm audit --omit=dev`에서 backend는 0건, frontend는 SvelteKit 관련 high 1건과 adapter의 간접 low 1건이 남습니다. 공식 권고의 remote functions form/query/command는 이 코드에서 사용하지 않고 `kit.experimental.remoteFunctions=false`로 비활성화했습니다. enhanced form submission과 prerender도 사용하지 않습니다. 이 조건 확인은 감사 경고 자체의 해소나 취약점 전체의 부재를 뜻하지 않습니다. 경고를 없애는 SvelteKit 3·adapter 6 전환은 별도 호환성 작업이며 이번에는 적용하지 않았습니다. 해당 기능을 추가하기 전에 패치 버전과 전환을 다시 검토합니다.
+
+전체 dependency와 실제 사용 조건, 로컬 검사·브라우저 검증 및 운영 확인의 구분은 [인계 점검 보고서](DELIVERY_REVIEW.md)에 기록합니다. 운영 환경의 AI 공급자, 외부 메일 수신, R2, 백업 복구, worker 실행과 배포 revision은 현장에서 따로 확인해야 합니다.

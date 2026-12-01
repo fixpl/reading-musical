@@ -23,12 +23,13 @@ test('confirm dialog closes with 돌아가기 and no admin wrapper remains', () 
   assert.match(dialog, />돌아가기<\/AlertDialog\.Cancel>/);
   assert.equal(fs.existsSync(path.join(lib, 'admin/ConfirmAction.svelte')), false);
 });
-test('button offers touch sizes without changing the default', () => {
+test('button default is the 44px touch size and touch stays as an alias', () => {
   const button = read('ui/button/button.svelte');
+  assert.match(button, /default: "h-11 [^"]*px-4 text-sm/);
   assert.match(button, /touch: "h-11 [^"]*px-4 text-sm/);
   assert.match(button, /"icon-touch": "size-11"/);
   assert.match(button, /size: "default"/);
-  assert.match(button, /icon: "size-8"/);
+  assert.match(button, /icon: "size-11"/);
 });
 test('checklist asks for reasons with the dialog instead of window.prompt', () => {
   const page = fs.readFileSync(path.join(__dirname, '../../frontend/src/routes/app/p/[pid]/checklist/+page.svelte'), 'utf8');

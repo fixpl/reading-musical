@@ -1,13 +1,14 @@
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
 const { createHash, randomBytes } = require("node:crypto");
-const { existsSync, mkdtempSync, readFileSync, rmSync } = require("node:fs");
+const { existsSync, mkdtempSync, readFileSync, rmSync, mkdirSync, writeFileSync } = require("node:fs");
 const { createRequire } = require("node:module");
 const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { createIsolatedPostgres } = require("./isolated-postgres.cjs");
+const { verifyHandoffSecurity } = require("./handoff-security-scenarios.cjs");
 const { chromium } = require("playwright");
 
 const root = path.resolve(__dirname, "../..");
@@ -22,8 +23,10 @@ const productionTitle = "MVP 파일럿 공연";
 const rehearsalTitle = "팀 합류 전에 잡은 리허설";
 const signupPolicies = ["TERMS", "PRIVACY_POLICY", "SIGNUP_PRIVACY"];
 const accessSecret = randomBytes(32).toString("hex");
+const scriptOnly = process.argv.includes("--script-registration");
 const servers = [];
 const pageErrors = [];
+const evidence = path.join(root, "artifacts/customer-handoff-2026-11-30");
 
 let sandbox;
 let prisma;
@@ -225,7 +228,7 @@ async function signup(page) {
   const session = await submit(page, button("가입하기"), "/auth/register");
   await page.waitForURL(url => url.pathname === "/app");
   await page.reload();
-  await page.getByLabel("공연 지원").getByRole("link", { name: "참여할 공연 찾기" }).waitFor();
+  await page.getByRole("link", { name: "참여할 공연 찾기", exact: true }).waitFor();
   return session;
 }
 
@@ -274,7 +277,7 @@ async function recruitmentAndAttendance(pages, users, production, adminToken, ac
     positions: [{ role: "ACTOR", label: "낭독 배우", capacity: 1 }]
   }, adminToken);
   await post(roundPath + "/" + round.id + "/publish", { expectedRevision: round.revision }, adminToken);
-  await actorPage.getByLabel("공연 지원").getByRole("link", { name: "참여할 공연 찾기" }).click();
+  await actorPage.getByRole("link", { name: "참여할 공연 찾기", exact: true }).click();
   await actorPage.getByRole("link", { name: roundTitle, exact: true }).click();
   await actorPage.getByRole("radio", { name: /낭독 배우/ }).check();
   await actorPage.getByLabel("지원 내용", { exact: false }).fill("MVP 리허설에 참여하고 싶어요.");
@@ -339,7 +342,7 @@ async function recruitmentAndAttendance(pages, users, production, adminToken, ac
   }).format(new Date(start));
   await adminPage.goto(webOrigin + schedulePath + "?date=" + localDate);
   await openAdd(adminPage).click();
-  await dialog.getByText("추가할 팀원이 없어요.", { exact: false }).waitFor();
+  await dialog.getByText("추가할 멤버가 없어요.", { exact: false }).waitFor();
   check("기존 일정에 새 팀원 추가, 충돌 안내, 기존 응답과 재요청, 달력의 참석 명단 확인");
 
   await api(eventPath, {
@@ -403,7 +406,7 @@ async function checkTeamCommunication(actorPage, users, production, adminToken, 
     await actorPage.goto(webOrigin + "/app/notifications");
     await actorPage.getByText("읽은 테스트 알림", { exact: false }).first().waitFor();
     await actorPage.getByRole("button", { name: /^읽지 않음/ }).click();
-    await actorPage.getByRole("button", { name: /새 공지가 올라왔어요.*무대 리허설 확인/ }).click();
+    await actorPage.getByRole("link", { name: /새 공지가 올라왔어요.*무대 리허설 확인/ }).click();
     await actorPage.waitForURL(boardUrl + "/" + notice.id);
     await actorPage.getByText("스태프 동선 확인했습니다.", { exact: true }).waitFor();
 
@@ -563,7 +566,7 @@ async function rotateAndLogoutInTwoTabs(actorPage, actor) {
 
   const oldPathRefresh = await useLegacyCookiePath();
   const sessionId = jwt.decode(oldPathRefresh).sid;
-  await actorPage.getByRole("button", { name: "공연 메뉴 열기" }).click();
+  await actorPage.getByRole("button", { name: "메뉴 열기", exact: true }).click();
   await actorPage.getByRole("button", { name: new RegExp(actor.name) }).click();
   await actorPage.getByRole("menuitem", { name: "로그아웃", exact: true }).click();
   await Promise.all([actorPage, secondTab].map(tab => tab.waitForURL(url => url.pathname === "/login")));
@@ -571,6 +574,341 @@ async function rotateAndLogoutInTwoTabs(actorPage, actor) {
   assert.equal((await prisma.authSession.findUniqueOrThrow({ where: { id: sessionId } })).revokedReason, "LOGOUT");
   await secondTab.close();
   check("모바일 메뉴에서 로그아웃하면 다른 탭도 로그인 화면으로 이동하고 서버 세션과 구 쿠키가 폐기됨");
+}
+
+async function checkAssistantKnowledge(page, adminToken, memberToken) {
+  const endpoint = "/admin/assistant-settings";
+  const conversations = "/admin/production-assistant/conversations";
+  const settingsUrl = webOrigin + "/admin/system/assistant";
+  const keyword = "인계회귀전용절차";
+  const summaryV1 = "첫 리허설에는 읽을 대본과 물을 챙겨 주세요.";
+  const summaryV2 = "첫 리허설에는 수정 대본과 연필, 물을 챙겨 주세요.";
+  const questions = [keyword + " 안내를 알려 줘", keyword + " 안내를 다시 알려 줘", keyword + "의 사용 방법을 알려 줘"];
+  const report = {
+    status: "RUNNING", checkedAt: new Date().toISOString(),
+    environment: "임시 PostgreSQL + 빌드된 API·worker·web / AI 공급자는 합성 HTTPS fixture",
+    checks: [], layouts: [], controls: [], screenshots: [], errors: []
+  };
+  const errorsAtStart = pageErrors.length;
+  let phase = "settings authorization";
+  let memberPage;
+  let conversationPath;
+  let firstVersion;
+  let secondVersion;
+  const turnIds = [];
+  const record = (name, detail = {}) => { report.checks.push({ name, status: "PASS", ...detail }); check(name); };
+  async function screenshot(name) {
+    await page.screenshot({ path: path.join(evidence, name), fullPage: true });
+    report.screenshots.push(name);
+  }
+  async function closeAssistant() {
+    const close = page.getByRole("button", { name: "AI 도우미 닫기", exact: true });
+    if (await close.isVisible()) {
+      const dialogs = [];
+      const onDialog = dialog => { dialogs.push({ type: dialog.type(), message: dialog.message() }); void dialog.dismiss(); };
+      page.on("dialog", onDialog);
+      const before = await page.evaluate(() => ({ state: history.state, pathname: location.pathname, length: history.length,
+        unsaved: document.body.innerText.includes("저장하지 않은 내용이 있어요.") }));
+      await close.click();
+      try { await close.waitFor({ state: "hidden" }); }
+      catch (error) {
+        const after = await page.evaluate(() => ({ state: history.state, pathname: location.pathname, length: history.length,
+          unsaved: document.body.innerText.includes("저장하지 않은 내용이 있어요.") }));
+        // Only synthetic per-page navigation state is recorded; credentials are never read.
+        writeFileSync(path.join(evidence, "assistant-close-diagnostic.json"), JSON.stringify({ before, after, dialogs }, null, 2) + "\n");
+        throw error;
+      } finally { page.off("dialog", onDialog); }
+    }
+  }
+  async function openAssistant() {
+    await until(async () => {
+      if (await page.locator("#production-assistant").isVisible()) return true;
+      const opener = page.getByRole("button", { name: "AI 도우미 열기", exact: true }).first();
+      if (await opener.isVisible()) await opener.click();
+      return false;
+    }, "assistant panel visibility", 12000);
+    await page.getByLabel("운영 업무나 사용 방법 질문").waitFor();
+  }
+  async function layout(name) {
+    const result = await page.evaluate(() => {
+      const visible = selector => {
+        const node = document.querySelector(selector);
+        return node && node.getClientRects().length ? Math.max(0, node.scrollWidth - node.clientWidth) : null;
+      };
+      return {
+        width: window.innerWidth, rootFontSize: Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
+        documentOverflow: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
+        workspaceOverflow: visible("[data-workspace-viewport]"), chatOverflow: visible(".assistant-chat"),
+        transcriptHeight: document.querySelector(".assistant-chat > .relative")?.getBoundingClientRect().height ?? null
+      };
+    });
+    report.layouts.push({ name, ...result });
+    if (name.includes("200%")) assert.ok(result.rootFontSize >= 32, name + " must use 200% root text size");
+    if (name.includes("채팅")) assert.ok(result.transcriptHeight >= 100, name + " must leave room to read the answer");
+    for (const key of ["documentOverflow", "workspaceOverflow", "chatOverflow"]) {
+      assert.ok(result[key] === null || result[key] <= 1, name + " " + key + " must be zero");
+    }
+  }
+  async function reachable(control, name) {
+    await control.scrollIntoViewIfNeeded();
+    const result = await control.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      const x = Math.min(window.innerWidth - 1, Math.max(0, box.x + box.width / 2));
+      const y = Math.min(window.innerHeight - 1, Math.max(0, box.y + box.height / 2));
+      const hit = document.elementFromPoint(x, y);
+      return { width: box.width, height: box.height,
+        inViewport: box.left >= -1 && box.top >= -1 && box.right <= window.innerWidth + 1 && box.bottom <= window.innerHeight + 1,
+        unobscured: hit === node || node.contains(hit) };
+    });
+    report.controls.push({ name, ...result });
+    assert.ok(result.height >= 44 && result.width >= 44, name + " must provide a 44px control");
+    assert.ok(result.inViewport && result.unobscured, name + " must remain reachable");
+  }
+  async function saveUiDraft() {
+    const form = page.getByRole("form", { name: "도우미 운영 안내" });
+    const [response] = await Promise.all([
+      page.waitForResponse(value => value.url() === apiBase + endpoint && value.request().method() === "PUT"),
+      form.getByRole("button", { name: "초안 저장", exact: true }).click()
+    ]);
+    assert.equal(response.status(), 200);
+    const value = await response.json();
+    await form.getByRole("status").filter({ hasText: "초안을 저장했어요" }).waitFor();
+    return value;
+  }
+  async function publishUi(zoom = false) {
+    const form = page.getByRole("form", { name: "도우미 운영 안내" });
+    if (zoom) {
+      await page.setViewportSize({ width: 320, height: 880 });
+      await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+    }
+    await form.getByRole("button", { name: "안내서 게시", exact: true }).click();
+    const dialog = page.getByRole("alertdialog", { name: "이 안내서를 도우미에 적용할까요?" });
+    await dialog.waitFor();
+    await reachable(dialog.getByRole("button", { name: "돌아가기", exact: true }), zoom ? "200% 게시 확인 돌아가기" : "게시 확인 돌아가기");
+    const confirm = dialog.getByRole("button", { name: "안내서 게시", exact: true });
+    await reachable(confirm, zoom ? "200% 게시 확인" : "게시 확인");
+    if (zoom) {
+      await layout("320px 200% 게시 확인");
+      await screenshot("assistant-publish-zoom-320.png");
+    }
+    const [response] = await Promise.all([
+      page.waitForResponse(value => value.url() === apiBase + endpoint + "/publish" && value.request().method() === "POST"),
+      confirm.click()
+    ]);
+    assert.equal(response.status(), 200);
+    const value = await response.json();
+    await dialog.waitFor({ state: "hidden" });
+    await form.getByRole("status").filter({ hasText: "안내서를 게시했어요" }).waitFor();
+    return value;
+  }
+  async function askManual(question, summary, version) {
+    const input = page.getByLabel("운영 업무나 사용 방법 질문");
+    await input.fill(question);
+    await reachable(input, "질문 입력 " + (report.layouts.at(-1)?.name ?? "운영 안내"));
+    const send = page.getByRole("button", { name: "질문 보내기", exact: true });
+    await reachable(send, "질문 보내기 " + (report.layouts.at(-1)?.name ?? "운영 안내"));
+    const [response] = await Promise.all([
+      page.waitForResponse(value => /\/conversations\/[^/]+\/turns$/.test(value.url()) && value.request().method() === "POST"),
+      send.click()
+    ]);
+    assert.equal(response.status(), 202);
+    const turn = await response.json();
+    const currentPath = new URL(response.url()).pathname.replace("/api/v1", "").replace(/\/turns$/, "");
+    if (conversationPath) assert.equal(currentPath, conversationPath); else conversationPath = currentPath;
+    assert.equal(turn.status, "SUCCEEDED", "Published manual questions must complete without waiting for a model worker.");
+    assert.equal(turn.answer.run, null);
+    assert.equal(turn.answer.guidance.source.kind, "OPERATOR_MANUAL");
+    assert.equal(turn.answer.guidance.source.version, version);
+    assert.ok(turn.answer.answer.includes(summary));
+    assert.ok(turn.answer.guidance.items.some(item => item.source?.kind === "OPERATOR_MANUAL" && item.source.version === version));
+    turnIds.push(turn.id);
+    const rendered = page.locator('article[aria-label="업무 대화"]').filter({ has: page.getByText(question, { exact: true }) });
+    await rendered.getByText(summary, { exact: false }).first().waitFor();
+    await rendered.getByText("게시한 운영 안내", { exact: true }).waitFor();
+    await rendered.getByText(/프로그램·운영 사용 안내/).waitFor();
+    return rendered;
+  }
+  mkdirSync(evidence, { recursive: true });
+  check("운영 안내 인계 검증: 실제 격리 DB·API·worker·웹, AI 응답은 합성 fixture를 사용해요.");
+  try {
+    await api(endpoint, { expected: 401 });
+    await api(endpoint, { token: memberToken, expected: 403 });
+    const initial = await api(endpoint, { token: adminToken });
+    assert.equal(initial.published, null);
+    const article = {
+      id: require("node:crypto").randomUUID(), title: "합성 검증 안내", keywords: [keyword], summary: summaryV1,
+      steps: ["검증 준비표를 열어요."], path: "/admin/productions", production: false
+    };
+    const content = { organizationName: "격리 인계 검증", responseStyle: "guided", instructions: "한 번에 한 가지씩 안내해 주세요.", articles: [article] };
+    for (const token of [undefined, memberToken]) {
+      const expected = token ? 403 : 401;
+      await api(endpoint, { token, method: "PUT", body: { revision: initial.revision, content }, expected });
+      await api(endpoint + "/publish", { token, method: "POST", body: { revision: article.id }, expected });
+    }
+    record("운영 안내 조회·저장·게시의 익명 401·일반 회원 403");
+
+    phase = "path and content validation";
+    await api(endpoint, { token: adminToken, method: "PUT", expected: 400,
+      body: { revision: initial.revision, content: { ...content, articles: [{ ...article, path: "/composition" }] } } });
+    await api(endpoint, { token: adminToken, method: "PUT", expected: 422,
+      body: { revision: initial.revision, content: { ...content, articles: [{ ...article, path: "https://example.test/outside" }] } } });
+    await api(endpoint, { token: adminToken, method: "PUT", expected: 422,
+      body: { revision: initial.revision, content: { ...content, articles: [{ ...article, steps: [] }] } } });
+    assert.equal((await api(endpoint, { token: adminToken })).revision, initial.revision);
+    record("잘못된 연결 화면 400·허용되지 않은 경로와 빈 안내 순서 422, 저장 상태 보존");
+
+    phase = "concurrent draft writes";
+    const attempts = await Promise.all(["합성 초안 A", "합성 초안 B"].map(async organizationName => {
+      const response = await fetch(apiBase + endpoint, {
+        method: "PUT", headers: { authorization: "Bearer " + adminToken, "content-type": "application/json" },
+        body: JSON.stringify({ revision: initial.revision, content: { ...content, organizationName, articles: [] } }),
+        signal: AbortSignal.timeout(10000)
+      });
+      return { status: response.status, value: await response.json() };
+    }));
+    assert.deepEqual(attempts.map(item => item.status).sort(), [200, 409]);
+    const winning = attempts.find(item => item.status === 200).value;
+    assert.equal(winning.published, null);
+    await api(endpoint, { token: adminToken, method: "PUT", expected: 409, body: { revision: initial.revision, content } });
+    record("같은 revision 동시 저장은 1건 성공·1건 충돌, 오래된 초안 저장 거절");
+
+    phase = "browser draft authoring";
+    await closeAssistant();
+    await page.setViewportSize({ width: 390, height: 880 });
+    await page.goto(settingsUrl);
+    await page.getByRole("heading", { name: "도우미 안내·설정", exact: true }).waitFor();
+    const form = page.getByRole("form", { name: "도우미 운영 안내" });
+    await form.getByLabel("기관 이름", { exact: true }).fill("인계 검증 기관");
+    await form.getByLabel("응답 방식", { exact: true }).selectOption("guided");
+    await form.getByLabel("응대 참고사항", { exact: true }).fill("화면 이름을 그대로 쓰고, 지금 할 일부터 차근차근 안내해 주세요.");
+    await form.getByRole("button", { name: "안내 추가", exact: true }).click();
+    await form.getByLabel("제목 (필수)", { exact: true }).fill("첫 리허설 준비물");
+    await form.getByLabel("이 안내를 찾을 말 (필수)", { exact: true }).fill(keyword);
+    await form.getByLabel("먼저 알려 줄 내용 (필수)", { exact: true }).fill(summaryV1);
+    await form.getByLabel("안내 순서 (필수)", { exact: true }).fill("인계 검증 준비표를 열어요.\n대본과 물을 확인해요.");
+    await form.getByLabel("함께 열어 줄 화면", { exact: true }).selectOption({ label: "공연 관리" });
+    const saved = await saveUiDraft();
+    assert.equal(saved.published, null);
+    assert.equal(saved.draft.articles[0].summary, summaryV1);
+    await reachable(form.getByRole("button", { name: "안내서 게시", exact: true }), "390px 안내서 게시");
+    await layout("390px 운영 안내 작성·초안 저장");
+    await screenshot("assistant-settings-390.png");
+    record("390px에서 운영 안내 작성·초안 저장, 게시 전 적용본 분리");
+
+    phase = "first publish and immediate manual answer";
+    const published = await publishUi();
+    firstVersion = published.published.version;
+    assert.equal(published.published.content.articles[0].summary, summaryV1);
+    await api(endpoint + "/publish", { token: adminToken, method: "POST", expected: 409, body: { revision: saved.revision } });
+    await openAssistant();
+    const [created] = await Promise.all([
+      page.waitForResponse(value => value.url() === apiBase + conversations && value.request().method() === "POST"),
+      page.getByRole("button", { name: "새 대화", exact: true }).click()
+    ]);
+    assert.equal(created.status(), 201);
+    const firstArticle = await askManual(questions[0], summaryV1, firstVersion);
+    record("게시 확인 후 새 대화에서 운영 안내 즉답·출처·게시 버전 확인, 오래된 게시 거절");
+
+    phase = "large text and responsive chat";
+    const large = page.getByRole("button", { name: "큰 글씨", exact: true });
+    assert.equal(await large.getAttribute("aria-pressed"), "true");
+    const largeSize = await firstArticle.locator(".assistant-prose").first().evaluate(node => Number.parseFloat(getComputedStyle(node).fontSize));
+    await large.click();
+    assert.equal(await large.getAttribute("aria-pressed"), "false");
+    const normalSize = await firstArticle.locator(".assistant-prose").first().evaluate(node => Number.parseFloat(getComputedStyle(node).fontSize));
+    assert.ok(largeSize > normalSize, "큰 글씨 must increase answer text size.");
+    await large.click();
+    for (const width of [320, 390, 1440]) {
+      await page.setViewportSize({ width, height: 880 });
+      await openAssistant();
+      await page.getByLabel("운영 업무나 사용 방법 질문").fill("인계 검증용으로 작성 중인 질문이에요");
+      await layout(width + "px 관리자 채팅");
+      for (const name of ["새 대화", "큰 글씨", "질문 보내기"]) {
+        await reachable(page.getByRole("button", { name, exact: true }), width + "px " + name);
+      }
+      if (width === 320) await screenshot("assistant-manual-mobile-320.png");
+      if (width === 1440) await screenshot("assistant-manual-desktop-1440.png");
+    }
+    record("큰 글씨 전환, 320·390·1440px 가로 넘침 없음, 주요 채팅 버튼 44px·접근 가능");
+
+    phase = "unpublished revision isolation";
+    await closeAssistant();
+    await page.setViewportSize({ width: 390, height: 880 });
+    await page.goto(settingsUrl);
+    await form.getByLabel("먼저 알려 줄 내용 (필수)", { exact: true }).fill(summaryV2);
+    await form.getByLabel("안내 순서 (필수)", { exact: true }).fill("수정된 준비표를 열어요.\n수정 대본과 연필, 물을 확인해요.");
+    const revised = await saveUiDraft();
+    assert.equal(revised.draft.articles[0].summary, summaryV2);
+    assert.equal(revised.published.version, firstVersion);
+    assert.equal(revised.published.content.articles[0].summary, summaryV1);
+    await openAssistant();
+    const unchanged = await askManual(questions[1], summaryV1, firstVersion);
+    assert.ok(!(await unchanged.textContent()).includes(summaryV2));
+    record("게시 후 수정 초안 저장만으로는 도우미 적용 내용이 바뀌지 않음");
+
+    phase = "200 percent publishing and chat";
+    await closeAssistant();
+    await page.goto(settingsUrl);
+    await form.getByLabel("먼저 알려 줄 내용 (필수)", { exact: true }).waitFor();
+    const republished = await publishUi(true);
+    secondVersion = republished.published.version;
+    assert.notEqual(secondVersion, firstVersion);
+    await openAssistant();
+    await layout("320px 200% 채팅");
+    await askManual(questions[2], summaryV2, secondVersion);
+    await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
+    record("320px·200% 글자 확대에서도 게시 확인·질문 입력·전송 접근 가능, 재게시 후 새 답변 반영");
+
+    phase = "conversation ownership and persisted versions";
+    const admin = await prisma.user.findUniqueOrThrow({ where: { email: adminEmail }, select: { organizationId: true } });
+    const colleague = await prisma.user.create({ data: {
+      email: "handoff-reviewer@example.com", name: "인계 검증 보조 운영자", platformRole: "SUPER_ADMIN", profileType: "PLANNER",
+      organizationId: admin.organizationId, passwordHash: await backendRequire("bcryptjs").hash(password, 10)
+    } });
+    const colleagueSession = await post("/auth/login", { email: colleague.email, password });
+    await api(conversationPath, { token: colleagueSession.tokens.accessToken, expected: 404 });
+    await api(conversationPath, { token: memberToken, expected: 403 });
+    await page.reload();
+    await openAssistant();
+    assert.equal(await page.getByRole("button", { name: "큰 글씨", exact: true }).getAttribute("aria-pressed"), "true");
+    const detail = await api(conversationPath, { token: adminToken });
+    for (const [index, id] of turnIds.entries()) {
+      const turn = detail.turns.find(item => item.id === id);
+      assert.equal(turn?.status, "SUCCEEDED");
+      assert.equal(turn.answer.guidance.source.version, index === 2 ? secondVersion : firstVersion);
+      assert.ok(turn.answer.answer.includes(index === 2 ? summaryV2 : summaryV1));
+      const rendered = page.locator('article[aria-label="업무 대화"]').filter({ has: page.getByText(questions[index], { exact: true }) });
+      await rendered.getByText(index === 2 ? summaryV2 : summaryV1, { exact: false }).first().waitFor();
+    }
+    const restored = await api(endpoint, { token: adminToken });
+    assert.equal(restored.published.version, secondVersion);
+    assert.equal(restored.draft.articles[0].summary, summaryV2);
+    record("타 운영자 대화 404·일반 회원 403, 새로고침 후 대화·이전 답변 버전·게시 설정·큰 글씨 보존");
+
+    phase = "member assistant visibility";
+    memberPage = await newPage(390);
+    await login(memberPage, actorEmail, "/app");
+    assert.equal(await memberPage.getByRole("button", { name: "AI 도우미 열기", exact: true }).count(), 0);
+    await memberPage.goto(settingsUrl);
+    await memberPage.waitForURL(url => url.pathname === "/app");
+    assert.equal(await memberPage.getByRole("button", { name: "AI 도우미 열기", exact: true }).count(), 0);
+    assert.equal(await memberPage.getByLabel("운영 업무나 사용 방법 질문").count(), 0);
+    record("일반 회원에게 관리자 설정·AI 채팅 진입점과 입력창을 표시하지 않음");
+    report.errors = pageErrors.slice(errorsAtStart).map(name => ({ kind: "pageerror", name }));
+    assert.deepEqual(report.errors, []);
+    report.status = "PASS";
+    report.manualVersions = { firstPublished: firstVersion, republished: secondVersion, previousAnswersPreserved: true };
+  } catch (error) {
+    report.status = "FAIL";
+    report.failedPhase = phase;
+    report.errors = [...pageErrors.slice(errorsAtStart).map(name => ({ kind: "pageerror", name })), { kind: "test", name: error.name, phase }];
+    throw error;
+  } finally {
+    // Evidence contains synthetic screen content and check metadata, never credentials or tokens.
+    writeFileSync(path.join(evidence, "assistant-browser-verification.json"), JSON.stringify(report, null, 2) + "\n");
+    await page.evaluate(() => { document.documentElement.style.fontSize = ""; }).catch(() => {});
+    if (memberPage) await memberPage.context().close();
+  }
 }
 
 async function configureAiOnMobile(adminToken, memberToken) {
@@ -586,19 +924,20 @@ async function configureAiOnMobile(adminToken, memberToken) {
   await login(page, adminEmail, "/admin");
   await page.getByRole("button", { name: "관리자 메뉴 열기" }).click();
   await page.getByRole("link", { name: "시스템 점검", exact: true }).click();
-  await page.getByRole("link", { name: "AI 연결 설정", exact: true }).click();
+  await page.getByRole("link", { name: "AI 설정", exact: true }).click();
   await page.getByText("연결 정보 없음", { exact: true }).waitFor();
-  const form = page.getByRole("form", { name: "OpenAI 호환 API" });
-  await form.getByLabel("Base URL", { exact: true }).fill(baseUrl);
-  await form.getByLabel("모델 ID", { exact: true }).fill("mvp-model");
-  const keyField = form.getByLabel("API Key", { exact: true });
+  const form = page.getByRole("form", { name: "AI 연결 정보" });
+  await form.getByLabel("연결 주소 (필수)", { exact: true }).fill(baseUrl);
+  await form.getByLabel("모델 ID (필수)", { exact: true }).fill("mvp-model");
+  const keyField = form.locator("#ai-api-key");
   assert.equal(await keyField.getAttribute("type"), "password");
   await keyField.fill("invalid-mvp-key");
   await form.getByRole("button", { name: "연결 확인", exact: true }).click();
   await form.getByRole("alert").filter({ hasText: "API Key를 거부했습니다" }).waitFor();
   await keyField.fill(secret);
   await form.getByRole("button", { name: "연결 확인", exact: true }).click();
-  await form.getByRole("status").filter({ hasText: "입력한 모델이 응답했어요" }).waitFor();
+  await form.getByRole("status").filter({ hasText: "모델 응답과 업무 기능을 확인했어요" }).waitFor();
+  await form.getByRole("list", { name: "모델 기능 점검 결과" }).waitFor();
   const save = form.getByRole("button", { name: "AI 설정 저장", exact: true });
   const [saved] = await Promise.all([
     page.waitForResponse(value => value.url() === apiBase + endpoint && value.request().method() === "PUT"),
@@ -625,7 +964,8 @@ async function configureAiOnMobile(adminToken, memberToken) {
   await page.goto(webOrigin + "/admin/assistant");
   await page.waitForURL(url => url.pathname === "/admin");
   assert.equal(await page.getByRole("link", { name: "AI 도우미", exact: true }).count(), 0);
-  const question = page.getByLabel("확인할 공연 업무");
+  await page.locator("#production-assistant").waitFor({ state: "visible" });
+  const question = page.getByLabel("운영 업무나 사용 방법 질문");
   await question.fill("별빛극장이라는 공연 초안을 만들어줘");
   const [enqueued] = await Promise.all([
     page.waitForResponse(value => /\/conversations\/[^/]+\/turns$/.test(value.url()) && value.request().method() === "POST"),
@@ -666,7 +1006,13 @@ async function configureAiOnMobile(adminToken, memberToken) {
   }
 
   await page.goto(webOrigin + "/admin/system/ai");
-  await page.getByRole("button", { name: "환경변수 설정으로 되돌리기" }).click();
+  await checkAssistantKnowledge(page, adminToken, memberToken);
+  const { verifyScriptRegistration } = require("./script-registration-scenarios.cjs");
+  await verifyScriptRegistration({ page, webOrigin, apiBase, prisma, adminToken, backendRequire, post, api });
+  check("Word·PDF·TXT·Markdown 읽기, 원문 복원, 원자적 등록·재시도, 배경·음향 추천 확인");
+
+  await page.goto(webOrigin + "/admin/system/ai");
+  await page.getByRole("button", { name: "서버 기본 설정으로 되돌리기" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "설정 되돌리기" }).click();
   await page.getByText("연결 정보 없음", { exact: true }).waitFor();
   assert.equal(await prisma.llmConfiguration.count(), 0);
@@ -678,6 +1024,17 @@ async function main() {
   await startIsolatedApp();
   const users = await usersFixture();
   browser = await chromium.launch({ headless: true });
+  if (scriptOnly) {
+    const page = await newPage(390);
+    const adminToken = await login(page, adminEmail, "/admin");
+    await api("/admin/ai-connection", { token: adminToken, method: "PUT",
+      body: { revision: null, baseUrl: "https://mvp-model.example.test/v1", model: "mvp-model", apiKey: "synthetic-mvp-ai-key" } });
+    const { verifyScriptRegistration } = require("./script-registration-scenarios.cjs");
+    await verifyScriptRegistration({ page, webOrigin, apiBase, prisma, adminToken, backendRequire, post, api });
+    assert.deepEqual(pageErrors, []);
+    check("대본 등록·자료 연결 PASS");
+    return;
+  }
   const adminPage = await newPage(1365);
   const actorPage = await newPage(390);
   assert.equal((await api("/site/public")).ready.signup, false);
@@ -696,10 +1053,15 @@ async function main() {
   await recruitmentAndAttendance({ adminPage, actorPage }, users, production, adminToken, actorSession);
   await checkTeamCommunication(actorPage, users, production, adminToken, actorSession);
   await checkNarrowSchedule(actorPage, production, adminToken);
+  await actorPage.goto(webOrigin + "/app/p/" + production.id + "/live");
+  await actorPage.getByRole("heading", { name: "개인 연습", exact: true }).waitFor();
+  check("모바일 개인 연습 직접 진입과 초기 탐색");
   await readScriptAndShowcase(actorPage, production, adminToken);
   await configureAiOnMobile(adminToken, actorSession.tokens.accessToken);
   await rotateAndLogoutInTwoTabs(actorPage, actorSession.user);
   await recoverAccount();
+  await verifyHandoffSecurity({ api, post, prisma, apiBase, webOrigin, adminToken, memberToken: actorSession.tokens.accessToken,
+    productionId: production.id, actorEmail, actorName, password, outbox, check, backendRequire, evidence });
   assert.deepEqual(pageErrors, []);
   check("PASS");
 }
@@ -727,7 +1089,14 @@ for (const [signal, exitCode] of [["SIGINT", 130], ["SIGTERM", 143]]) {
 }
 
 main()
-  .catch(error => {
+  .catch(async error => {
+    if (browser) {
+      mkdirSync(evidence, { recursive: true });
+      let index = 0;
+      for (const context of browser.contexts()) for (const page of context.pages()) {
+        await page.screenshot({ path: path.join(evidence, `failure-${index++}.png`), fullPage: true }).catch(() => {});
+      }
+    }
     console.error("[mvp] FAIL:", error.message.replaceAll(password, "[test password]"));
     process.exitCode = 1;
   })

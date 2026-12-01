@@ -62,6 +62,7 @@ try {
     run(entry, args, cwd, `${directory}: ${binName} ${args.join(' ')}`, extraEnv);
   }
   if (task === 'test') {
+    run(path.join(root, 'tests/smoke/admin-form-boundary-contract.cjs'), [], root, 'admin form save and password ownership regression');
     run(path.join(root, 'tests/smoke/assistant-speech-input-contract.cjs'), [], root, 'assistant voice completion and input preservation regression');
     run(path.join(root, 'tests/smoke/assistant-conversation-state-contract.cjs'), [], root, 'assistant conversation ownership and recovery regression');
     run(path.join(root, 'tests/smoke/assistant-work-recovery-contract.cjs'), [], root, 'assistant saved work recovery regression');
@@ -71,6 +72,7 @@ try {
     run(path.join(root, 'tests/smoke/workspace-navigation-contract.cjs'), [], root, 'workspace feature navigation regression');
     run(path.join(root, 'tests/smoke/media-session-boundary-contract.cjs'), [], root, 'media upload session ownership regression');
     run(path.join(root, 'tests/smoke/showcase-image-upload-contract.cjs'), [], root, 'showcase local preview and deferred image upload regression');
+    run(path.join(root, 'tests/smoke/script-outline-contract.cjs'), [], root, 'script outline song and cue heading regression');
     run(path.join(root, 'tests/smoke/cuesheet-import-session-contract.cjs'), [], root, 'cuesheet import session ownership regression');
     run(path.join(root, 'tests/smoke/staff-assignment-editor-contract.cjs'), [], root, 'staff assignment custom label and preservation regression');
     run(path.join(root, 'tests/smoke/rehearsal-timeline-contract.cjs'), [], root, 'composition rehearsal regression');
