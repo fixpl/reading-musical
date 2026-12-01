@@ -56,5 +56,10 @@ FROM runtime AS mail-worker
 HEALTHCHECK NONE
 CMD ["node", "dist/src/mail/mail.worker.js"]
 
+# Persistent operator conversation queue; shares the API revision, database and AI secrets.
+FROM runtime AS assistant-worker
+HEALTHCHECK NONE
+CMD ["node", "dist/src/admin/assistant-conversations.worker.js"]
+
 # Keep the default build target an API image (never accidentally start a worker).
 FROM runtime AS api

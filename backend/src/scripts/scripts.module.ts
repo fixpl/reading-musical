@@ -16,6 +16,7 @@ import { SectionSyncService } from "./section-sync.service";
 @Module({
   imports: [PrismaModule, JwtModule.register({}), AssetsModule, NotificationsModule, MailModule],
   controllers: [ScriptsController, CompositionController, RehearsalController],
-  providers: [ScriptsService, CompositionService, RehearsalService, SectionSyncService, RolesGuard]
+  providers: [ScriptsService, CompositionService, RehearsalService, SectionSyncService, RolesGuard],
+  exports: [CompositionService]
 })
 export class ScriptsModule {}

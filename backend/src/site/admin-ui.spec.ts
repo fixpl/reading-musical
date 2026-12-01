@@ -137,7 +137,8 @@ describe("admin component wiring contracts (not a browser or DB save test)", () 
   it("closes mobile navigation after successful navigation and respects exact active paths", () => {
     const sidebar = read("lib/components/admin/admin-sidebar.svelte");
     expect(sidebar).toContain('afterNavigate(() => { sidebar.setOpenMobile(false); })');
-    expect(sidebar).toContain('isAdminPath($page.url.pathname, item.url, item.exact)');
+    expect(sidebar).toContain('isAdminPath(url.pathname, item.url, item.exact)');
+    expect(sidebar).toContain('isAiSettingsPath(url.pathname)');
     expect(sidebar).toContain('aria-current={active ? "page" : undefined}');
   });
 });

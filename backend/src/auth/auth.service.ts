@@ -59,9 +59,9 @@ export class AuthService {
     const exists = await this.prisma.user.findUnique({ where: { email } });
     if (exists) throw new ConflictException("이미 가입된 이메일이에요");
     const passwordHash = await bcrypt.hash(dto.password, 12);
-    let user;
+    let registered;
     try {
-      user = await this.prisma.$transaction(async (tx) => {
+      registered = await this.prisma.$transaction(async (tx) => {
         await this.registrationEmail.consumeProof(tx, email, dto.emailVerificationToken);
         const consent = await this.site.registrationConsents(dto.agreements, dto.phone, tx);
         const created = await tx.user.create({
@@ -71,13 +71,13 @@ export class AuthService {
           select: { id: true, email: true, name: true, status: true, platformRole: true, profileType: true }
         });
         if (consent.marketingPrivacy || consent.marketingEmail) await this.site.queueConsentReceipt(tx, created, consent.marketingPrivacy, consent.marketingEmail);
-        return created;
+        return { user: created, tokens: await this.issueTokens(created.id, created.email, tx) };
       });
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") throw new ConflictException("이미 가입된 이메일이에요");
       throw error;
     }
-    return { user, tokens: await this.issueTokens(user.id, user.email), next: "/app" };
+    return { ...registered, next: "/app" };
   }
 
   async login(dto: LoginDto) {
@@ -92,17 +92,30 @@ export class AuthService {
       throw this.loginLockedException(user.lockedUntil);
     }
 
-    const passwordOk = await bcrypt.compare(dto.password, user.passwordHash);
+    const verifiedPasswordHash = user.passwordHash;
+    const verifiedEmail = user.email;
+    const passwordOk = await bcrypt.compare(dto.password, verifiedPasswordHash);
     if (!passwordOk) {
       await this.recordFailedLogin(user.id, lockExpired ? 0 : user.failedLoginCount);
       throw new UnauthorizedException("이메일 또는 비밀번호를 확인해 주세요");
     }
 
-    if (user.failedLoginCount > 0 || user.lockedUntil) {
-      await this.prisma.user.update({
-        where: { id: user.id },
-        data: { failedLoginCount: 0, lockedUntil: null }
+    let tokens;
+    try {
+      tokens = await this.prisma.$transaction(async (tx) => {
+        // 암호 검증 뒤 복구·이메일 변경·차단이 성공했다면 이전 로그인은 세션을 만들지 못한다.
+        // 실제 실패 횟수 초기화 UPDATE가 사용자 row lock을 세션 생성까지 유지한다.
+        await tx.user.update({
+          where: { id: user.id, email: verifiedEmail, status: "ACTIVE", passwordHash: verifiedPasswordHash },
+          data: { failedLoginCount: 0, lockedUntil: null }
+        });
+        return this.issueTokens(user.id, verifiedEmail, tx);
       });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
+        throw new UnauthorizedException("이메일 또는 비밀번호를 확인해 주세요");
+      }
+      throw error;
     }
 
     return {
@@ -114,7 +127,7 @@ export class AuthService {
         platformRole: user.platformRole,
         profileType: user.profileType
       },
-      tokens: await this.issueTokens(user.id, user.email),
+      tokens,
       next: user.platformRole === PlatformRole.SUPER_ADMIN ? "/admin" : "/productions"
     };
   }
@@ -236,24 +249,30 @@ export class AuthService {
     if (!user || user.email !== payload.email || user.status !== "ACTIVE") {
       throw new BadRequestException("링크가 만료됐어요. 다시 요청해 주세요.");
     }
-    if (this.passwordFingerprint(user.passwordHash) !== payload.fp) {
+    const previousPasswordHash = user.passwordHash;
+    if (this.passwordFingerprint(previousPasswordHash) !== payload.fp) {
       throw new BadRequestException("이미 사용된 링크예요. 다시 요청해 주세요.");
     }
 
-    await this.prisma.$transaction([
-      this.prisma.user.update({
-        where: { id: user.id },
-        data: {
-          passwordHash: await bcrypt.hash(dto.newPassword, 12),
-          failedLoginCount: 0,
-          lockedUntil: null
-        }
-      }),
-      this.prisma.authSession.updateMany({
-        where: { userId: user.id, revokedAt: null },
-        data: { revokedAt: new Date(), revokedReason: "PASSWORD_RESET" }
-      })
-    ]);
+    const passwordHash = await bcrypt.hash(dto.newPassword, 12);
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        // 같은 링크·이전 암호로 진행 중인 다른 요청은 현재 암호를 덮어쓰지 못한다.
+        await tx.user.update({
+          where: { id: user.id, email: payload.email, status: "ACTIVE", passwordHash: previousPasswordHash },
+          data: { passwordHash, failedLoginCount: 0, lockedUntil: null }
+        });
+        await tx.authSession.updateMany({
+          where: { userId: user.id, revokedAt: null },
+          data: { revokedAt: new Date(), revokedReason: "PASSWORD_RESET" }
+        });
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
+        throw new BadRequestException("이미 사용됐거나 계정 정보가 바뀐 링크예요. 다시 요청해 주세요.");
+      }
+      throw error;
+    }
 
     return { ok: true, next: "/login" };
   }
@@ -321,10 +340,10 @@ export class AuthService {
     }
   }
 
-  private async issueTokens(userId: string, email: string) {
+  private async issueTokens(userId: string, email: string, db: Pick<Prisma.TransactionClient, "authSession">) {
     const sessionId = randomUUID();
     const signed = await this.signTokensForSession(userId, email, sessionId);
-    await this.prisma.authSession.create({
+    await db.authSession.create({
       data: {
         id: sessionId,
         userId,
@@ -383,25 +402,35 @@ export class AuthService {
     if (!user || user.status !== "ACTIVE") {
       throw new UnauthorizedException("로그인이 필요해요");
     }
-    if (!(await bcrypt.compare(dto.currentPassword, user.passwordHash))) {
+    const previousPasswordHash = user.passwordHash;
+    if (!(await bcrypt.compare(dto.currentPassword, previousPasswordHash))) {
       throw new BadRequestException("현재 비밀번호가 맞지 않아요");
     }
     if (dto.currentPassword === dto.newPassword) {
       throw new BadRequestException("현재 비밀번호와 다른 비밀번호를 입력해 주세요");
     }
 
-    await this.prisma.$transaction([
-      this.prisma.user.update({
-        where: { id: user.id },
-        data: { passwordHash: await bcrypt.hash(dto.newPassword, 12), failedLoginCount: 0, lockedUntil: null }
-      }),
-      this.prisma.authSession.updateMany({
-        where: { userId: user.id, revokedAt: null },
-        data: { revokedAt: new Date(), revokedReason: "PASSWORD_CHANGED" }
-      })
-    ]);
-
-    return { ok: true, tokens: await this.issueTokens(user.id, user.email) };
+    const passwordHash = await bcrypt.hash(dto.newPassword, 12);
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        await tx.user.update({
+          where: { id: user.id, email: user.email, status: "ACTIVE", passwordHash: previousPasswordHash },
+          data: { passwordHash, failedLoginCount: 0, lockedUntil: null }
+        });
+        await tx.authSession.updateMany({
+          where: { userId: user.id, revokedAt: null },
+          data: { revokedAt: new Date(), revokedReason: "PASSWORD_CHANGED" }
+        });
+        // 새 세션도 암호 CAS가 잡은 사용자 row lock 안에서 생성한다.
+        // 뒤이어 성공한 복구는 이 세션까지 철회하며, 생성 실패는 암호 변경도 되돌린다.
+        return { ok: true, tokens: await this.issueTokens(user.id, user.email, tx) };
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
+        throw new ConflictException("비밀번호나 계정 상태가 바뀌었어요. 다시 로그인한 뒤 변경해 주세요.");
+      }
+      throw error;
+    }
   }
 
   private publicTokens(tokens: SignedTokenPair) {
