@@ -171,7 +171,30 @@ test.each([false, true])("does not expose an unverified factual answer when sche
   })), run: { ...run, calls: [] } }));
   const result = await assistant.ask("공연 준비가 끝났어?", admin, new AbortController().signal);
   expect(result.answer).not.toContain("모든 공연의 대본과 일정이 준비되어 있어요");
-  expect(result.answer).toContain("공연이나 신청을 선택");
+  expect(result.answer).toContain("찾지 못했어요");
+  expect(result).toMatchObject({ guidance: { title: "도와드릴 수 있는 일" } });
+});
+
+test("answers from the program manual when the model gave an ungrounded answer to a feature question", async () => {
+  const assistant = new ProductionAssistantService({} as AdminOpsService, {} as AssistantScheduleService);
+  jest.mocked(runResponses).mockImplementationOnce(async options => ({ value: options.parse(JSON.stringify({
+    answer: "그건 잘 모르겠어요.", draft: null, scheduleQuestion: false, reviewRequested: false, clarification: null
+  })), run: { ...run, calls: [] } }));
+  const result = await assistant.ask("큐시트 화면은 왜 필요한지 궁금해", admin, new AbortController().signal);
+  expect(result.answer).toContain("큐시트");
+  expect(result).toMatchObject({ guidance: { source: { kind: "PROGRAM_MANUAL" } } });
+});
+
+test("passes the task skills chosen for the question to the harness", async () => {
+  const assistant = new ProductionAssistantService({} as AdminOpsService, {} as AssistantScheduleService);
+  const seen: unknown[] = [];
+  jest.mocked(runResponses).mockImplementationOnce(async options => {
+    seen.push(options.playbooks);
+    return { value: options.parse(JSON.stringify({ answer: "확인", draft: null, clarification: null })), run: { ...run, calls: [] } };
+  });
+  await assistant.ask("리허설 미응답자를 찾아 줘", admin, new AbortController().signal);
+  expect(seen[0]).toEqual(expect.arrayContaining(["ops-rehearsal-attendance", "ops-work-guide"]));
+  expect(seen[0]).not.toContain("ops-inquiry-reply");
 });
 
 test("rejects an unregistered clarification category", async () => {
