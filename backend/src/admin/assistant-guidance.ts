@@ -4,7 +4,9 @@ import type { AssistantSavedTasksService } from "./assistant-saved-tasks.service
 import type { AssistantWorkDraftsService } from "./assistant-work-drafts.service";
 import type { AssistantWorkReadService, WorkContext } from "./assistant-work-read.service";
 import { modelText } from "./assistant-model-text";
-import { isProgramManualQuestion, programManualReply } from "./assistant-program-manual";
+import { isProgramManualQuestion } from "./assistant-program-manual";
+import { operatorManualReply } from "./assistant-operator-manual";
+import type { PublishedAssistantSettings } from "./assistant-settings.service";
 
 export type AssistantGuidanceItem = {
   label: string;
@@ -14,8 +16,9 @@ export type AssistantGuidanceItem = {
   eventId?: string;
   inquiryId?: string;
   draftId?: string;
+  source?: { kind: "PROGRAM_MANUAL" | "OPERATOR_MANUAL"; version?: string; publishedAt?: string };
 };
-export type AssistantGuidance = { title: string; items: AssistantGuidanceItem[]; source?: { kind: "PROGRAM_MANUAL" | "OPERATIONS"; version?: string } };
+export type AssistantGuidance = { title: string; items: AssistantGuidanceItem[]; presentation?: "guided" | "concise"; source?: { kind: "PROGRAM_MANUAL" | "OPERATOR_MANUAL" | "OPERATIONS"; version?: string; publishedAt?: string; builtinVersion?: string } };
 
 export const assistantToolLabels: Record<string, string> = {
   list_production_readiness: "공연 준비 현황 조회",
@@ -34,12 +37,13 @@ export const assistantToolLabels: Record<string, string> = {
 export function assistantCapabilities(): AssistantGuidance {
   return { title: "도와드릴 수 있는 일", items: [
     { label: "프로그램 사용 안내", detail: "메뉴와 기능을 사용하는 방법을 안내해요. 공연별 준비 현황은 현재 기록을 조회해요.", question: "현재 화면의 메뉴와 사용 방법을 알려 줘" },
+    { label: "처음 공연 준비", detail: "공연 등록부터 대본, 멤버와 배역, 일정, 리허설까지 준비 순서를 안내해요.", question: "공연을 만들려면 무엇부터 해야 해?" },
     { label: "지금 챙길 일", detail: "현재 공연이나 관리자 화면에서 먼저 확인할 일을 찾아요.", question: "지금 이 화면에서 먼저 할 일을 알려 줘" },
     { label: "공연 준비 확인", detail: "공연팀·대본·영상·배역·큐·일정의 준비 상태를 조회해요.", question: "공연 준비에서 남은 일을 알려 줘" },
     { label: "리허설 참석 안내", detail: "미응답자를 조회하고 안내 초안을 만들어요. 대상을 확인한 뒤 보낼 수 있어요.", question: "리허설 참석 미응답자를 찾아 줘" },
     { label: "공연 신청 상담", detail: "접수 내용을 찾아 답변 초안을 만들어요. 문구를 확인한 뒤 전달할 수 있어요.", question: "새로 접수한 공연 신청을 찾아 줘" },
     { label: "일정 변경 검토", detail: "기존 일정과 겹치는 시간, 다시 응답할 사람을 확인해요. 저장 전에 변경 내용을 보여드려요.", question: "이 공연의 변경할 수 있는 일정을 찾아 줘" },
-    { label: "공연 등록 초안", detail: "알려주신 공연 이름으로 등록 화면에 가져갈 초안을 만들어요.", question: "새 공연 등록 초안을 만들려면 무엇을 알려 주면 돼?" },
+    { label: "공연 등록 초안", detail: "알려주신 공연 이름으로 등록 화면에 가져갈 초안을 만들어요.", question: "새 공연 등록을 도와줘" },
     { label: "내가 남긴 일과 초안", detail: "계정에 저장한 할 일과 업무 초안을 찾아 이어가요.", question: "내가 남긴 일과 저장한 초안을 보여 줘" }
   ] };
 }
@@ -65,7 +69,8 @@ export function guidanceTools(
   drafts: AssistantWorkDraftsService | undefined,
   saved: AssistantSavedTasksService | undefined,
   context: WorkContext,
-  user: RequestUser
+  user: RequestUser,
+  published: PublishedAssistantSettings | null = null
 ) {
   let guidance: AssistantGuidance | undefined;
   let answer = "";
@@ -74,10 +79,10 @@ export function guidanceTools(
     description: "Read versioned program/menu instructions, independently of operational records. Use for how-to and menu questions. This is not evidence of any production's current readiness, participants, schedule or inquiry status; use operational tools for those facts.",
     properties: { query: { type: "string", description: "Menu or program usage question.", maxLength: 1000 } },
     execute: ({ query }) => {
-      const reply = programManualReply(typeof query === "string" ? query : "", context.path, context.production?.id);
+      const reply = operatorManualReply(typeof query === "string" ? query : "", context.path, context.production?.id, published);
       guidance = reply.guidance;
       answer = reply.answer;
-      return guidance;
+      return { ...guidance, items: guidance.items.map(item => ({ ...item, label: modelText(item.label), detail: modelText(item.detail) })) };
     }
   }, {
     name: "get_assistant_capabilities", label: assistantToolLabels.get_assistant_capabilities,

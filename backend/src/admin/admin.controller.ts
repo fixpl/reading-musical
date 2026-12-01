@@ -10,6 +10,8 @@ import { RateLimit } from "../common/decorators/rate-limit.decorator";
 import type { RequestUser } from "../common/types/request-user";
 import { LlmConfigDto, LlmConfigRevisionDto } from "../ai/llm-config.dto";
 import { LlmConfigService } from "../ai/llm-config.service";
+import { PromptRevisionDto, SavePromptDto } from "../ai/prompt-config.dto";
+import { PromptConfigService } from "../ai/prompt-config.service";
 import { AdminOpsService } from "./admin-ops.service";
 import { AdminService } from "./admin.service";
 import { AssistantScheduleService } from "./assistant-schedule.service";
@@ -41,7 +43,8 @@ export class AdminController {
     private readonly ops: AdminOpsService,
     private readonly assistant: ProductionAssistantService,
     private readonly assistantSchedule: AssistantScheduleService,
-    private readonly llmConfig: LlmConfigService
+    private readonly llmConfig: LlmConfigService,
+    private readonly prompts: PromptConfigService
   ) {}
 
   // 공연별 준비 현황(참여자·대본·영상·큐·일정)과 확인이 필요한 일.
@@ -117,6 +120,26 @@ export class AdminController {
   @HttpCode(200)
   restoreAiConnection(@Body() dto: LlmConfigRevisionDto) {
     return this.llmConfig.restoreEnvironment(dto.revision);
+  }
+
+  // 대본 분석·영상 연결·큐시트 대조에 쓰는 AI 작업 지침을 보고 고친다. 연결(모델) 설정과는 따로 저장한다.
+  @Get("ai-prompts")
+  @Header("Cache-Control", "no-store")
+  aiPrompts() {
+    return this.prompts.snapshot();
+  }
+
+  @Put("ai-prompts/:key")
+  @Header("Cache-Control", "no-store")
+  saveAiPrompt(@Param("key") key: string, @Body() dto: SavePromptDto, @CurrentUser() user: RequestUser) {
+    return this.prompts.save(key, dto.revision, dto.content, user.id);
+  }
+
+  @Post("ai-prompts/:key/reset")
+  @Header("Cache-Control", "no-store")
+  @HttpCode(200)
+  resetAiPrompt(@Param("key") key: string, @Body() dto: PromptRevisionDto, @CurrentUser() user: RequestUser) {
+    return this.prompts.reset(key, dto.revision, user.id);
   }
 
   @Get()

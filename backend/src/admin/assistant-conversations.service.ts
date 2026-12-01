@@ -8,8 +8,11 @@ import { ProductionAssistantService } from "./production-assistant.service";
 import type { AssistantContextDto, ProductionAssistantDto } from "./dto";
 import type { CreateAssistantConversationTurnDto } from "./assistant-conversations.dto";
 import { assistantInquiriesLive, assistantInquiryIds, assistantJson, conversationContextKey, conversationPending, purgeExpiredAssistantTurns, serializeAssistantTurn, visibleAssistantAnswer } from "./assistant-conversations-data";
-import { isProgramManualQuestion, programManualReply } from "./assistant-program-manual";
 import { smallTalkReply } from "./assistant-small-talk";
+import { isPromptProbe, PROMPT_PROBE_REPLY } from "./assistant-leak-guard";
+import { AssistantSettingsService } from "./assistant-settings.service";
+import { isOperatorManualQuestion, operatorManualReply } from "./assistant-operator-manual";
+import { guidanceIntent } from "./assistant-guidance";
 
 type Tx = Prisma.TransactionClient;
 const PAGE_SIZE = 50;
@@ -23,7 +26,8 @@ const pending = (row: AssistantConversationTurn) => row.status === "QUEUED" || r
 
 @Injectable()
 export class AssistantConversationsService {
-  constructor(private readonly prisma: PrismaService, private readonly assistant: ProductionAssistantService, private readonly work: AssistantWorkReadService) {}
+  constructor(private readonly prisma: PrismaService, private readonly assistant: ProductionAssistantService, private readonly work: AssistantWorkReadService,
+    private readonly settings?: AssistantSettingsService) {}
 
   async list(user: RequestUser, cursor?: string) {
     this.assertOperator(user);
@@ -98,10 +102,14 @@ export class AssistantConversationsService {
         throw new ConflictException({ code: "ASSISTANT_CONVERSATION_BUSY", message: "이 대화의 답변을 기다려 주세요. 다른 대화에서는 새 질문을 보낼 수 있어요." });
       }
       const context = await this.normalizedContext(dto);
-      const manualQuestion = isProgramManualQuestion(question);
+      const published = await this.settings?.getPublished() ?? null;
+      // 내장 지침·도구·기반 모델을 캐묻는 질문은 모델과 조회 없이 서버가 바로 거절한다.
+      const probe = isPromptProbe(question);
+      const manualQuestion = !probe && isOperatorManualQuestion(question, published);
       // 인사·감사만 담긴 말은 모델 없이 바로 답한다. 업무 기록과 섞이지 않게 대화 범위를 따로 둔다.
-      const talk = manualQuestion ? null : smallTalkReply(question);
-      const instant = manualQuestion || talk !== null;
+      const talk = probe ? PROMPT_PROBE_REPLY : manualQuestion ? null : smallTalkReply(question);
+      const guidanceQuestion = !manualQuestion && talk === null ? guidanceIntent(question) : undefined;
+      const instant = manualQuestion || talk !== null || Boolean(guidanceQuestion);
       const contextKey = manualQuestion ? "PROGRAM_MANUAL|" + context.path : talk ? "SMALL_TALK|" + context.path : conversationContextKey(context);
       const previous = instant ? [] : await tx.assistantConversationTurn.findMany({
         where: { conversationId: id, contextKey, status: "SUCCEEDED" }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 4
@@ -113,15 +121,16 @@ export class AssistantConversationsService {
       const inquiryIds = [...new Set([...(context.inquiryId ? [context.inquiryId] : []), ...previous.flatMap(row => row.inquiryIds)])];
       if (!await assistantInquiriesLive(tx, inquiryIds)) throw new NotFoundException("보관 기간이 지난 신청이에요. 현재 업무를 다시 확인해 주세요.");
       const current = await this.work.context(context);
-      const manual = manualQuestion ? programManualReply(question, context.path, current.production?.id)
-        : talk ? { answer: talk, draft: null, evidence: null, run: null } : null;
+      const manual = manualQuestion ? operatorManualReply(question, context.path, current.production?.id, published)
+        : talk ? { answer: talk, draft: null, evidence: null, run: null }
+        : guidanceQuestion ? await this.assistant.guidanceReply(question, current, user, published) : null;
       const latest = previous[0];
       const priorAnswer = visibleAssistantAnswer(latest?.answer);
       const focus = (priorAnswer?.schedule as { focus?: { id?: string } } | undefined)?.focus;
       const previousRequest = context.eventId && focus?.id === context.eventId ? latest.question : undefined;
       const turn = await tx.assistantConversationTurn.create({ data: {
         conversationId: id, clientRequestId: dto.clientRequestId, requestHash, question,
-        context: assistantJson(context), contextKey, contextLabel: manual ? (manualQuestion ? "프로그램 사용 안내" : "인사") : current.production?.title ?? (context.inquiryId ? "공연 신청 상담" : "전체 공연 업무"),
+        context: assistantJson(context), contextKey, contextLabel: manual ? (manualQuestion ? "프로그램 사용 안내" : probe ? "보안 안내" : talk ? "인사" : current.production?.title ?? "현재 화면 업무 안내") : current.production?.title ?? (context.inquiryId ? "공연 신청 상담" : "전체 공연 업무"),
         history: assistantJson(history), previousRequest, inquiryIds,
         ...(manual ? { status: "SUCCEEDED", answer: assistantJson(manual), completedAt: new Date() } : {})
       } });

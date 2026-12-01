@@ -2,6 +2,7 @@ import { lookup } from "node:dns/promises";
 import { request } from "node:https";
 import { BlockList, isIP } from "node:net";
 import type { ClientOptions } from "openai";
+import { stripEndpointPath } from "./ai-contract";
 
 const blocked = new BlockList();
 for (const [address, prefix] of [
@@ -30,7 +31,7 @@ export function normalizeManagedLlmUrl(value: string): string {
     throw new Error("Base URL은 공개 DNS 이름을 사용하는 HTTPS 주소여야 합니다.");
   }
   url.hostname = hostname;
-  url.pathname = url.pathname.replace(/\/+$/, "") || "/";
+  url.pathname = stripEndpointPath(url.pathname) || "/";
   return url.href.replace(/\/$/, "");
 }
 

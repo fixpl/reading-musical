@@ -4,9 +4,25 @@ export const MAX_TIMELINE_MS = 86_400_000;
 export const NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1";
 export const NVIDIA_MODEL = "deepseek-ai/deepseek-v4-pro-0813";
 
+/** 공급자 화면의 예시 주소(…/v1/chat/completions)를 그대로 붙여 넣어도 기본 주소로 바꾼다. SDK가 요청 경로를 다시 붙이기 때문이다. */
+export function stripEndpointPath(pathname: string) {
+  return pathname.replace(/\/+$/, "").replace(/\/chat\/completions$/i, "").replace(/\/+$/, "");
+}
+
+/** 공급자·모델마다 요청 본문에 따로 줘야 하는 옵션. 추론(thinking)을 줄이거나 꺼서 긴 구조화 작업이 시간 안에 끝나게 한다. */
+export function modelRequestDefaults(hostname: string, model: string): Record<string, unknown> {
+  if (hostname !== "integrate.api.nvidia.com") return {};
+  if (model.startsWith("deepseek-ai/deepseek-v4")) return { chat_template_kwargs: { thinking: false } };
+  if (model.startsWith("moonshotai/kimi-k3")) return { reasoning_effort: "low" };
+  return {};
+}
+
 /** Server-only settings. Extra request properties are top-level in the JS SDK. */
 export function readLlmSettings(env: Record<string, string | undefined>) {
-  const baseURL = env.LLM_BASE_URL?.trim() || NVIDIA_BASE_URL;
+  const rawBaseURL = env.LLM_BASE_URL?.trim() || NVIDIA_BASE_URL;
+  const parsedBase = new URL(rawBaseURL);
+  parsedBase.pathname = stripEndpointPath(parsedBase.pathname) || "/";
+  const baseURL = parsedBase.href.replace(/\/$/, "");
   const url = new URL(baseURL);
   if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) {
     throw new Error("LLM_BASE_URL은 인증정보가 없는 HTTPS 주소여야 합니다");
@@ -28,8 +44,7 @@ export function readLlmSettings(env: Record<string, string | undefined>) {
   const model = env.LLM_MODEL?.trim() || NVIDIA_MODEL;
   const isOpenAiTerra = url.hostname === "api.openai.com" && model === "gpt-6.1-terra";
   const usesCompletionTokens = url.hostname === "api.openai.com" && /^(?:gpt-[56](?:[.-]|$)|o[134](?:-|$))/.test(model);
-  let extra: Record<string, unknown> = nvidia && model.startsWith("deepseek-ai/deepseek-v4")
-    ? { chat_template_kwargs: { thinking: false } } : {};
+  let extra: Record<string, unknown> = modelRequestDefaults(url.hostname, model);
   if (env.LLM_EXTRA_BODY_JSON?.trim()) {
     const parsed: unknown = JSON.parse(env.LLM_EXTRA_BODY_JSON);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("LLM_EXTRA_BODY_JSON은 JSON 객체여야 합니다");
@@ -103,7 +118,7 @@ export function scriptSource(text: string): { annotated: string; lines: SourceLi
 }
 
 type TimedDraft = { acts: Array<{ scenes: Array<{
-  lines: Array<{ text: string; sourceLine?: number | null; startMs: number | null; durationMs: number | null; kind?: string; speaker?: string | null }>;
+  lines: Array<{ text: string; sourceLine?: number | null; startMs: number | null; durationMs: number | null; kind?: string; speaker?: string | null; label?: string | null }>;
   cues: Array<{ sourceLine?: number | null; startMs: number | null; seconds: number | null }>;
 }> }> };
 const comparable = (text: string) => text.replace(/\s+/g, " ").trim();
@@ -123,6 +138,19 @@ export function bindSourceTimes(draft: TimedDraft, source: SourceLine[], require
       }
       if (!original || !text) throw new Error("원문과 연결되지 않는 대사가 있습니다. 초안을 다시 분석해 주세요");
       if (used.has(original.id)) throw new Error(`원문 ${original.id}행이 중복되었습니다. 한 행을 여러 대사로 나누지 않고 다시 분석해 주세요`);
+      // The model classifies rows; the server owns their actual text.
+      // Strip only presentation markers we can identify from the source.
+      let body = original.body;
+      const speaker = line.label || line.speaker;
+      if (speaker && (line.kind === "대사" || line.kind === "가사")) {
+        const match = body.match(/^(.+?)(?:\s*[:：]\s*|[\t　]+| {2,})(.+)$/u);
+        const sameSpeaker = (name: string) => name.normalize("NFC").replace(/[\s·ㆍ&,+/]/g, "");
+        if (match && sameSpeaker(match[1]) === sameSpeaker(speaker)) body = match[2];
+        else if (comparable(body) === `${comparable(speaker)} ${text}`) body = body.slice(speaker.length).trimStart();
+      }
+      if (line.kind === "지문" && /^\[.*\]$/u.test(body)) body = body.slice(1, -1).trim();
+      if (body.length > 2000) throw new Error(`원문 ${original.id}행이 너무 길어요. 줄을 나누고 다시 분석해 주세요.`);
+      line.text = body || original.body;
       line.sourceLine = original.id;
       line.startMs = original.startMs;
       line.durationMs = original.durationMs;
@@ -148,6 +176,7 @@ export function bindSourceTimes(draft: TimedDraft, source: SourceLine[], require
       const target = [...scenes].reverse().find((scene) => scene.lines.length && firstLine(scene) <= original.id) ?? scenes[0];
       if (!target) throw new Error("보존할 장면이 없어 원문을 담지 못했습니다. 다시 분석해 주세요");
       const at = target.lines.findIndex((line) => (line.sourceLine ?? 0) > original.id);
+      if (original.body.length > 2000) throw new Error(`원문 ${original.id}행이 너무 길어요. 줄을 나누고 다시 분석해 주세요.`);
       const note = { kind: "메모", speaker: null, text: original.body, sourceLine: original.id, startMs: original.startMs, durationMs: original.durationMs };
       target.lines.splice(at < 0 ? target.lines.length : at, 0, note);
       used.add(original.id);

@@ -18,6 +18,7 @@ test.each([
 
 test("validates the URL and normalizes trailing slashes", () => {
   expect(normalizeManagedLlmUrl(" https://GATEWAY.example.com/v1/ ")).toBe(endpoint);
+  expect(normalizeManagedLlmUrl("https://gateway.example.com/v1/chat/completions")).toBe(endpoint);
   for (const value of ["http://gateway.example.com", "https://127.0.0.1/v1", "https://user:secret@gateway.example.com", endpoint + "?key=secret"]) {
     expect(() => normalizeManagedLlmUrl(value)).toThrow(/공개 DNS/);
   }

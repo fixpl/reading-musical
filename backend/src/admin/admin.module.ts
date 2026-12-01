@@ -19,10 +19,12 @@ import { AdminOpsService } from "./admin-ops.service";
 import { AdminService } from "./admin.service";
 import { AssistantScheduleService } from "./assistant-schedule.service";
 import { ProductionAssistantService } from "./production-assistant.service";
+import { AssistantSettingsController } from "./assistant-settings.controller";
+import { AssistantSettingsService } from "./assistant-settings.service";
 
 @Module({
   imports: [InquiriesModule, PrismaModule, JwtModule.register({}), NotificationsModule, MailModule, ScheduleModule, AiModule],
-  controllers: [AssistantConversationsController, AssistantWorkDraftsController, AssistantSavedTasksController, AdminController, OrgController],
-  providers: [AssistantConversationsService, AssistantSavedTasksService, AssistantWorkReadService, AssistantWorkDraftsService, AdminService, AdminOpsService, AssistantScheduleService, ProductionAssistantService, RolesGuard]
+  controllers: [AssistantSettingsController, AssistantConversationsController, AssistantWorkDraftsController, AssistantSavedTasksController, AdminController, OrgController],
+  providers: [AssistantSettingsService, AssistantConversationsService, AssistantSavedTasksService, AssistantWorkReadService, AssistantWorkDraftsService, AdminService, AdminOpsService, AssistantScheduleService, ProductionAssistantService, RolesGuard]
 })
 export class AdminModule {}

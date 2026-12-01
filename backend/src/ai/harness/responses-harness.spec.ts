@@ -26,6 +26,50 @@ test("uses Chat Completions tools with a saved-compatible provider and validates
   expect(requests[0]).toMatchObject({ tool_choice: { type: "function", function: { name: tool.name } } });
   expect(requests[1].messages).toContainEqual({ role: "tool", tool_call_id: "call_1", content: '{"scene":"S1"}' });
 });
+test("Chat Completions 공급자가 도구를 여러 개 한꺼번에 불러도 한 턴 상한 안에서 처리하고 초과분은 오류로 돌려준다", async () => {
+  const tool = testTool();
+  const requests: Array<{ messages: Array<Record<string, unknown>> }> = [];
+  const calls = Array.from({ length: 8 }, (_, index) => ({ type: "function", id: `call_${index}`, function: { name: tool.name, arguments: JSON.stringify({ cueId: `C${index}` }) } }));
+  const settings = {
+    ...readLlmSettings({ LLM_BASE_URL: "https://gateway.example.com/v1", LLM_MODEL: "synthetic-model", LLM_API_KEY: "synthetic" }),
+    fetch: async (_url: unknown, init?: RequestInit) => {
+      requests.push(JSON.parse(String(init?.body)));
+      return Response.json({ model: "synthetic-model", choices: [requests.length === 1
+        ? { finish_reason: "tool_calls", message: { role: "assistant", content: null, tool_calls: calls } }
+        : { finish_reason: "stop", message: { role: "assistant", content: "{\"answer\":\"found\"}" } }] });
+    }
+  };
+  const result = await runResponses({ settings, skill: "cue-sheet-match", input: {}, tools: [tool], firstTool: tool.name, parse, schema: textSchema });
+  expect(result.value).toBe("found");
+  expect(tool.execute).toHaveBeenCalledTimes(6);
+  const replies = requests[1].messages.filter(message => message.role === "tool");
+  expect(replies).toHaveLength(8);
+  expect(replies[7]).toMatchObject({ tool_call_id: "call_7", content: '{"error":"tool_limit"}' });
+  expect(result.run.receipts?.filter(receipt => receipt.outcome === "tool_limit")).toHaveLength(2);
+});
+
+test("같은 도구 호출만 되풀이하면 남은 턴을 쓰지 않고 마지막 턴 안내와 함께 마무리한다", async () => {
+  const tool = testTool();
+  const requests: Array<{ messages: Array<{ role: string; content?: string }>; tools?: unknown }> = [];
+  const call = (id: string) => ({ type: "function", id, function: { name: tool.name, arguments: '{"cueId":"C1"}' } });
+  const settings = {
+    ...readLlmSettings({ LLM_BASE_URL: "https://gateway.example.com/v1", LLM_MODEL: "synthetic-model", LLM_API_KEY: "synthetic" }),
+    fetch: async (_url: unknown, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      requests.push(body);
+      return Response.json({ model: "synthetic-model", choices: [requests.length <= 2
+        ? { finish_reason: "tool_calls", message: { role: "assistant", content: null, tool_calls: [call(`call_${requests.length}`)] } }
+        : { finish_reason: "stop", message: { role: "assistant", content: "{\"answer\":\"found\"}" } }] });
+    }
+  };
+  const result = await runResponses({ settings, skill: "cue-sheet-match", input: {}, tools: [tool], parse, schema: textSchema });
+  expect(result.value).toBe("found");
+  expect(requests).toHaveLength(3);
+  expect(tool.execute).toHaveBeenCalledTimes(1);
+  expect(requests[2].tools).toBeUndefined();
+  expect(requests[2].messages.at(-1)).toMatchObject({ role: "user", content: expect.stringContaining("도구 호출 종료") });
+});
+
 const answer = { type: "message", id: "msg_1", role: "assistant", status: "completed", content: [
   { type: "output_text", text: '{"answer":"found"}', annotations: [] }
 ] };

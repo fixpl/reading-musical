@@ -4,18 +4,30 @@ import { runResponses, type AgentTool } from "../ai/harness/responses-harness";
 import { LlmConfigService } from "../ai/llm-config.service";
 import type { RequestUser } from "../common/types/request-user";
 import type { AssistantContextDto, ProductionAssistantDto } from "./dto";
-import { AssistantWorkReadService } from "./assistant-work-read.service";
+import { AssistantWorkReadService, type WorkContext } from "./assistant-work-read.service";
 import { AssistantWorkDraftsService } from "./assistant-work-drafts.service";
 import { workTools } from "./assistant-work-tools";
 import { modelText } from "./assistant-model-text";
 import { guardCompletionClaims } from "./assistant-claim-guard";
+import { guardPromptLeak, isPromptProbe, PROMPT_PROBE_REPLY } from "./assistant-leak-guard";
 import { AssistantSavedTasksService } from "./assistant-saved-tasks.service";
+import { AssistantSettingsService, type PublishedAssistantSettings } from "./assistant-settings.service";
+import { isOperatorManualQuestion, operatorModelReference } from "./assistant-operator-manual";
 import { assistantCapabilities, assistantToolLabels, guidanceIntent, guidanceTools } from "./assistant-guidance";
 import { AdminOpsService } from "./admin-ops.service";
 import { AssistantScheduleService, isIsoDate, seoulScheduleTime } from "./assistant-schedule.service";
 
 type ProductionDraft = { title: string; venue: string; startDate: string; synopsis: string };
-type AssistantAnswer = { answer: string; draft: ProductionDraft | null; scheduleQuestion?: boolean; reviewRequested?: boolean };
+const clarificationReplies = {
+  production_title: "등록할 공연 이름을 알려 주세요. 장소와 날짜는 정해진 것만 알려 주셔도 돼요.",
+  production: "어느 공연을 확인할까요? 공연 이름을 알려 주시거나 공연 화면을 열어 주세요.",
+  event: "어느 일정을 바꿀까요? 기존 일정의 제목이나 날짜를 알려 주세요.",
+  time: "바꾸려는 날짜와 시작 시간을 알려 주세요. 오전·오후도 함께 알려 주시면 돼요.",
+  inquiry: "어느 공연 신청의 답변을 준비할까요? 신청한 기관 이름을 알려 주시거나 해당 신청을 열어 주세요.",
+  work_type: "공연 등록, 준비 현황 확인, 일정 변경, 신청 답변 중 어떤 일을 도와드릴까요?"
+} as const;
+type Clarification = keyof typeof clarificationReplies;
+type AssistantAnswer = { answer: string; draft: ProductionDraft | null; scheduleQuestion?: boolean; reviewRequested?: boolean; clarification?: Clarification | null };
 type ProductionSnapshot = Awaited<ReturnType<AdminOpsService["overview"]>>;
 type ScheduleMatch = Awaited<ReturnType<AssistantScheduleService["findEvents"]>>["items"][number];
 type SchedulePreview = Awaited<ReturnType<AssistantScheduleService["preview"]>>;
@@ -36,11 +48,12 @@ function scheduleReviewMessage(preview: SchedulePreview) {
 
 const textField = { type: "string" };
 const answerSchema = {
-  type: "object", required: ["answer", "draft", "scheduleQuestion", "reviewRequested"], additionalProperties: false,
+  type: "object", required: ["answer", "draft", "scheduleQuestion", "reviewRequested", "clarification"], additionalProperties: false,
   properties: {
     answer: textField,
     scheduleQuestion: { type: "boolean" },
     reviewRequested: { type: "boolean" },
+    clarification: { anyOf: [{ type: "null" }, { type: "string", enum: Object.keys(clarificationReplies) }] },
     draft: { anyOf: [
       { type: "null" },
       { type: "object", required: ["title", "venue", "startDate", "synopsis"], additionalProperties: false,
@@ -53,8 +66,10 @@ const normalize = (value: string) => value.normalize("NFC").toLowerCase().replac
 function parseAnswer(text: string): AssistantAnswer {
   const value = JSON.parse(text) as AssistantAnswer;
   if (!value || typeof value.answer !== "string" || !value.answer.trim() || value.answer.length > 2_500) throw new Error("invalid answer");
+  if (value.clarification != null && !Object.hasOwn(clarificationReplies, value.clarification)) throw new Error("invalid clarification");
   if (value.draft === null) return {
-    answer: value.answer.trim(), draft: null, scheduleQuestion: value.scheduleQuestion === true, reviewRequested: value.reviewRequested === true
+    answer: value.answer.trim(), draft: null, scheduleQuestion: value.scheduleQuestion === true, reviewRequested: value.reviewRequested === true,
+    clarification: value.clarification ?? null
   };
   const fields = value.draft;
   if (!fields || typeof fields.title !== "string" || !fields.title.trim() || fields.title.length > 120 ||
@@ -131,11 +146,23 @@ export class ProductionAssistantService {
     private readonly llmConfig?: LlmConfigService,
     private readonly workRead?: AssistantWorkReadService,
     private readonly workDrafts?: AssistantWorkDraftsService,
-    private readonly savedTasks?: AssistantSavedTasksService
+    private readonly savedTasks?: AssistantSavedTasksService,
+    private readonly assistantSettings?: AssistantSettingsService
   ) {}
 
   capabilities() {
     return assistantCapabilities();
+  }
+
+  async guidanceReply(question: string, context: WorkContext, user: RequestUser, published: PublishedAssistantSettings | null) {
+    if (user.platformRole !== PlatformRole.SUPER_ADMIN) throw new ForbiddenException("운영 관리자만 사용할 수 있어요.");
+    if (!this.workRead) return null;
+    const intent = isOperatorManualQuestion(question, published) ? "get_program_manual" : guidanceIntent(question);
+    const guidance = guidanceTools(this.workRead, this.workDrafts, this.savedTasks, context, user, published);
+    const tool = guidance.tools.find(item => item.name === intent);
+    if (!tool) return null;
+    await tool.execute(tool.name === "list_my_saved_work" ? { kind: "all" } : tool.name === "get_program_manual" ? { query: question } : {}, new AbortController().signal);
+    return { ...guidance.response()!, run: null };
   }
 
   async briefing(context: AssistantContextDto, user: RequestUser) {
@@ -147,12 +174,15 @@ export class ProductionAssistantService {
   async ask(question: string, user: RequestUser, signal: AbortSignal, eventId?: string, previousRequest?: string,
     context?: AssistantContextDto, history: ProductionAssistantDto["history"] = []) {
     if (user.platformRole !== PlatformRole.SUPER_ADMIN) throw new ForbiddenException("운영 관리자만 사용할 수 있어요.");
+    // 내장 지침·도구·기반 모델을 캐묻는 질문은 모델에 보내지 않고 바로 거절한다.
+    if (isPromptProbe(question)) return { answer: PROMPT_PROBE_REPLY, draft: null, evidence: null, run: null };
     let snapshot: Promise<ProductionSnapshot> | undefined;
     let evidence: ReturnType<typeof summarize> | null = null;
     const current = this.workRead ? await this.workRead.context(context ?? { path: "/admin" }) : null;
+    const published = await this.assistantSettings?.getPublished() ?? null;
     const work = this.workRead && this.workDrafts && current ? workTools(this.workRead, this.workDrafts, current, user, question) : null;
-    const guidance = this.workRead && current ? guidanceTools(this.workRead, this.workDrafts, this.savedTasks, current, user) : null;
-    const directTool = guidanceIntent(question);
+    const guidance = this.workRead && current ? guidanceTools(this.workRead, this.workDrafts, this.savedTasks, current, user, published) : null;
+    const directTool = isOperatorManualQuestion(question, published) ? "get_program_manual" : guidanceIntent(question);
     const direct = guidance?.tools.find(tool => tool.name === directTool);
     if (direct) {
       signal.throwIfAborted();
@@ -196,6 +226,7 @@ export class ProductionAssistantService {
       // 모델 입력은 오래 바뀌지 않는 것(시간대·화면·대화 기록)부터 두고 이번 질문을 맨 뒤에 둔다.
       // 앞쪽이 같으면 서비스가 같은 앞부분을 다시 계산하지 않아 답변이 빨라진다(프리픽스 캐시).
       input: { timezone: "Asia/Seoul", today: dateInSeoul.format(new Date()),
+        operatorReference: operatorModelReference(published),
         currentWork: current ? { screen: current.path.startsWith("/app/p/") ? (current.path.split("/")[4] || "공연 작업") : (current.path.split("/")[2] || "운영 현황"),
           productionTitle: current.production && modelText(current.production.title), selectedInquiry: Boolean(current.inquiryId), selectedEvent: Boolean(focusedEvent) } : null,
         history: history?.slice(-8).map(turn => ({ role: turn.role, text: modelText(turn.text.slice(0, 1_000)) })),
@@ -209,8 +240,8 @@ export class ProductionAssistantService {
           query: { type: "string", description: "Distinctive words from the performance title, or an empty string.", maxLength: 120 },
           scope: { type: "string", description: "active (default), archived, or all.", maxLength: 8, enum: scopes },
           filter: { type: "string", description: "unregistered_script: no script has been registered (대본이 없는 공연). rehearsal_script: rehearsal material is not ready, including scripts not yet arranged into scenes. schedule: no next event. cues: no cues. attention: any preparation incomplete. all: no readiness filter.", maxLength: 24, enum: filters },
-          from: { type: "string", description: "Inclusive start date of the performance itself, YYYY-MM-DD, or empty.", maxLength: 10 },
-          to: { type: "string", description: "Inclusive end of the performance date filter, YYYY-MM-DD, or empty.", maxLength: 10 }
+          from: { type: "string", description: "Inclusive start date of the performance itself (the show date), YYYY-MM-DD. Leave empty unless the user names a show date range. Never use it for upcoming-schedule or readiness questions.", maxLength: 10 },
+          to: { type: "string", description: "Inclusive end of the show date filter, YYYY-MM-DD. Leave empty unless the user names a show date range.", maxLength: 10 }
         },
         execute: async ({ query, scope, filter, from, to }) => {
           if ((from && !isIsoDate(from)) || (to && !isIsoDate(to)) || (from && to && from > to)) {
@@ -220,7 +251,12 @@ export class ProductionAssistantService {
           const data = summarize(await snapshot, query, scope, filter as ReadinessFilter, from, to);
           evidence = data;
           const { items, ...counts } = data;
-          return { ...counts, shown: items.length, items: items.map(({ id: _id, ...item }) => ({
+          return { ...counts, shown: items.length,
+            ...(data.total === 0 && (from || to) ? {
+              totalWithoutDateFilter: summarize(await snapshot, query, scope, filter as ReadinessFilter, "", "").total,
+              hint: "No performance matched with the show date filter. If the question was not about show dates, call again with from and to empty."
+            } : {}),
+            items: items.map(({ id: _id, ...item }) => ({
             ...item, title: modelText(item.title), venue: item.venue && modelText(item.venue),
             nextEventAt: item.nextEventAt && modelTime(item.nextEventAt),
             readiness: item.readiness.map(step => step.key === "schedule" && item.nextEventAt
@@ -275,13 +311,18 @@ export class ProductionAssistantService {
       }, ...(work?.tools ?? []), ...(guidance?.tools ?? [])] satisfies AgentTool[]).map(tool => ({ ...tool, label: assistantToolLabels[tool.name] }))
     });
     // 이 도우미는 저장·발송·변경을 실행하지 못한다. 모델이 "했어요"라고 쓰면 그 문장을 지우고 안내로 바꾼다.
-    result.value.answer = guardCompletionClaims(result.value.answer).answer;
+    const run = published ? { ...result.run, operatorManual: { version: published.version, publishedAt: published.publishedAt } } : result.run;
+    result.value.answer = (await guardPromptLeak(guardCompletionClaims(result.value.answer).answer, question)).answer;
     const response = work?.response();
-    if (response) return { answer: response.answer || result.value.answer, draft: null, evidence: null, work: response.work, run: result.run };
+    if (response) return { answer: response.answer || result.value.answer, draft: null, evidence: null, work: response.work, run };
     const guided = guidance?.response();
-    if (guided && !evidence && !lookedUpSchedule) return { ...guided, run: result.run };
+    if (guided && !evidence && !lookedUpSchedule) return { ...guided, run };
+    // 조회 근거가 없는 자유문장은 표시하지 않는다. 부족한 정보는 서버의 질문으로만 확인한다.
+    if (!evidence && !lookedUpSchedule && !result.value.draft && result.value.clarification) {
+      return { answer: clarificationReplies[result.value.clarification], draft: null, evidence: null, run };
+    }
     const reviewRequested = Boolean(focusedEvent && result.value.reviewRequested && !lookedUpSchedule);
-    if (lookedUpSchedule || result.value.scheduleQuestion || reviewRequested) {
+    if (lookedUpSchedule || (focusedEvent && result.value.scheduleQuestion) || reviewRequested) {
       const { preview, matches, hasMore } = schedule;
       if (!schedule.focus && matches.length === 1 && !hasMore) schedule.focus = matches[0];
       const requiresSelection = !preview && (hasMore || matches.length > 1);
@@ -289,17 +330,17 @@ export class ProductionAssistantService {
       if (reviewRequested) answer = "화면 아래에서 변경 내용을 확인하고 저장 버튼을 눌러 주세요.";
       if (requiresSelection) answer = "바꿀 일정을 골라 주세요.";
       if (preview) answer = scheduleReviewMessage(preview);
-      return { answer, draft: null, evidence: null, schedule: { ...schedule, reviewRequested }, run: result.run };
+      return { answer, draft: null, evidence: null, schedule: { ...schedule, reviewRequested }, run };
     }
     const draft = result.value.draft;
     const userSuppliedTitle = draft && [question, ...(history ?? []).filter(turn => turn.role === "user").map(turn => turn.text)]
       .some(text => normalize(text).includes(normalize(draft.title)));
     if (draft && !userSuppliedTitle) {
-      return { answer: "등록할 공연 이름을 알려 주세요.", draft: null, evidence, run: result.run };
+      return { answer: "등록할 공연 이름을 알려 주세요.", draft: null, evidence, run };
     }
     if (!draft && !evidence) {
-      return { answer: "공연 준비, 리허설 참석, 공연 신청 상담 중 어떤 일을 확인할까요? 공연이나 신청을 선택하면 해당 기록을 확인해 드려요.", draft: null, evidence, run: result.run };
+      return { answer: "공연 준비, 리허설 참석, 공연 신청 상담 중 어떤 일을 확인할까요? 공연이나 신청을 선택하면 해당 기록을 확인해 드려요.", draft: null, evidence, run };
     }
-    return { ...result.value, evidence, run: result.run };
+    return { ...result.value, evidence, run };
   }
 }

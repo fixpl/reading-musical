@@ -1,5 +1,6 @@
 import { LlmConfigService } from "./llm-config.service";
 import type { LlmConfigDto } from "./llm-config.dto";
+import * as capability from "./llm-capability-probe";
 
 const baseUrl = "https://gateway.example.com/v1";
 const apiKey = "synthetic-api-key";
@@ -56,6 +57,18 @@ test("keeps the key on model-only edits, requires a new key for a changed addres
   expect(await config.resolve()).toMatchObject({ apiKey: "synthetic-env-key" });
 });
 
+test("이미 …/chat/completions로 저장된 설정도 키를 다시 넣지 않고 쓰고, 다시 저장하면 기본 주소로 정리한다", async () => {
+  const { config, store, stored } = fixture();
+  const legacy = baseUrl + "/chat/completions";
+  const encryptedApiKey = (config as unknown as { encrypt(key: string, url: string): string }).encrypt(apiKey, legacy);
+  await store.create({ data: { id: "row", baseUrl: legacy, model: "m1", revision: "r1", updatedById: "admin", encryptedApiKey } });
+  expect(await config.resolve()).toMatchObject({ apiKey, baseURL: baseUrl, model: "m1" });
+  const next = await config.save({ revision: "r1", baseUrl: legacy, model: "m2" }, "admin");
+  expect(next).toMatchObject({ baseUrl: baseUrl, model: "m2" });
+  expect(stored()?.baseUrl).toBe(baseUrl);
+  expect(await config.resolve()).toMatchObject({ apiKey, baseURL: baseUrl, model: "m2" });
+});
+
 test("rejects private destinations and supports key replacement after secret rotation", async () => {
   const { config } = fixture();
   await expect(config.save({ ...initial, baseUrl: "https://localhost/" }, "admin")).rejects.toThrow(/공개 DNS/);
@@ -64,4 +77,24 @@ test("rejects private destinations and supports key replacement after secret rot
   await expect(config.resolve()).rejects.toThrow(/다시 입력/);
   await config.save({ ...initial, revision: saved.revision }, "admin");
   expect(await config.resolve()).toMatchObject({ apiKey });
+});
+
+test("operator connection tests report all copilot checks without saving the candidate", async () => {
+  const { config, store } = fixture();
+  const checks = { response: true, tools: true, structured: true };
+  const probe = jest.spyOn(capability, "probeLlmCapabilities").mockResolvedValue({ ok: true, checks, error: null });
+  const result = await config.test(initial);
+  expect(result).toMatchObject({ ok: true, checks, error: null });
+  expect(result.latencyMs).toEqual(expect.any(Number));
+  expect(probe).toHaveBeenCalledWith(expect.objectContaining({ model: initial.model, apiKey, baseURL: baseUrl }));
+  expect(store.create).not.toHaveBeenCalled();
+  expect(store.updateMany).not.toHaveBeenCalled();
+  expect(JSON.stringify(result)).not.toContain(apiKey);
+});
+
+test("a text-only model is not reported as a usable copilot connection", async () => {
+  const { config } = fixture();
+  const checks = { response: true, tools: false, structured: false };
+  jest.spyOn(capability, "probeLlmCapabilities").mockResolvedValue({ ok: false, checks, error: "업무 도구 호출을 확인하지 못했어요." });
+  expect(await config.test(initial)).toEqual({ ok: false, checks, latencyMs: null, error: "업무 도구 호출을 확인하지 못했어요." });
 });

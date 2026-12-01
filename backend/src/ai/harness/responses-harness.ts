@@ -47,6 +47,8 @@ function parseArgs(raw: string, tool: AgentTool): Record<string, string> | null 
   return values as Record<string, string>;
 }
 
+const FINAL_TURN_NOTICE = "[도구 호출 종료] 더 이상 도구를 호출하지 말고, 지금까지 확인한 도구 결과만으로 지정한 JSON 형식의 최종 답을 작성하세요.";
+
 function terraSettings() {
   let settings: LlmSettings;
   try { settings = readLlmSettings(process.env); }
@@ -72,6 +74,7 @@ export async function runResponses<T>(options: {
 }): Promise<{ value: T; run: AgentRun }> {
   const settings = options.settings ?? terraSettings();
   const nativeResponses = settings.isOpenAiTerra;
+  const maxCallsPerTurn = nativeResponses ? 1 : 6;
   const id = randomUUID();
   const calls: string[] = [];
   const receipts: NonNullable<AgentRun["receipts"]> = [];
@@ -120,12 +123,12 @@ export async function runResponses<T>(options: {
           complete: response.status === "completed", text: response.output_text, model: response.model,
           calls: response.output.filter(item => item.type === "function_call")
             .map(call => ({ id: call.call_id, name: call.name, args: call.arguments })),
-          append: (id: string, output: string) => {
+          append: (results: { id: string; output: string }[]) => {
             for (const item of response.output) {
               if (item.type === "reasoning" || item.type === "function_call" || item.type === "message") input.push(item);
               else throw new Error("unsupported_response_item");
             }
-            input.push({ type: "function_call_output", call_id: id, output });
+            for (const { id, output } of results) input.push({ type: "function_call_output", call_id: id, output });
           }
         };
       }
@@ -145,15 +148,20 @@ export async function runResponses<T>(options: {
         text: text.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i)?.[1] ?? text,
         model: response.model || settings.model,
         calls: calls.flatMap(call => call.type === "function" ? [{ id: call.id, name: call.function.name, args: call.function.arguments }] : []),
-        append: (id: string, output: string) => {
+        append: (results: { id: string; output: string }[]) => {
           chat.push({ role: "assistant", content: message.content, tool_calls: calls });
-          chat.push({ role: "tool", tool_call_id: id, content: output });
+          for (const { id, output } of results) chat.push({ role: "tool", tool_call_id: id, content: output });
         }
       };
     };
     for (let turn = 0; turn <= 3; turn += 1) {
       signal.throwIfAborted();
       const finalTurn = turn === 3;
+      if (finalTurn && turn > 0) {
+        // 도구를 더 부를 수 없는 마지막 턴에는 그 사실을 모델에 알려 지금까지의 결과로 마무리하게 한다.
+        input.push({ role: "user", content: FINAL_TURN_NOTICE });
+        chat.push({ role: "user", content: FINAL_TURN_NOTICE });
+      }
       const firstTool = turn === 0 ? options.firstTool : finalTurn ? undefined : options.nextTool?.();
       const response = await runTurn(finalTurn, firstTool);
       signal.throwIfAborted();
@@ -166,42 +174,57 @@ export async function runResponses<T>(options: {
         exit = "completed";
         return { value, run: { id, skill: options.skill, calls, model: response.model, receipts } };
       }
-      if (finalTurn || requested.length !== 1) { exit = "tool_limit"; throw new Error(exit); }
-      const call = requested[0];
-      const tool = tools.get(call.name);
-      if (!tool || !call.id || callIds.has(call.id) || (firstTool && tool.name !== firstTool)) { exit = "invalid_tool_call"; throw new Error(exit); }
-      callIds.add(call.id);
-      const args = parseArgs(call.args, tool);
-      const fingerprint = args === null ? "" : JSON.stringify([tool.name, Object.entries(args).sort()]);
-      const clock = Date.now();
-      let outcome = "invalid_arguments";
-      let output = JSON.stringify({ error: outcome });
-      if (args && seen.has(fingerprint)) {
-        outcome = "duplicate_call";
-        output = JSON.stringify({ error: outcome });
-      } else if (args) {
-        seen.add(fingerprint);
-        try {
-          signal.throwIfAborted();
-          const data = JSON.stringify(await tool.execute(args, signal)) ?? "null";
-          outcome = data.length <= 18_000 ? "ok" : "result_limit";
-          output = outcome === "ok" ? data : JSON.stringify({ error: outcome });
-          if (outcome === "ok") calls.push(tool.name);
-        } catch {
-          signal.throwIfAborted();
-          outcome = "tool_failed";
+      // Responses API는 한 번에 하나만 요청하게 강제한다. 채팅 호환 공급자는 이를 따르지 않는 경우가 있어,
+      // 한 턴에 허용하는 호출 수를 코드로 제한하고 초과분에는 오류 결과를 돌려준다.
+      if (finalTurn || (nativeResponses && requested.length !== 1)) { exit = "tool_limit"; throw new Error(exit); }
+      const results: { id: string; output: string }[] = [];
+      const outcomes: string[] = [];
+      for (const [position, call] of requested.entries()) {
+        const tool = tools.get(call.name);
+        if (!tool || !call.id || callIds.has(call.id) || (firstTool && tool.name !== firstTool)) { exit = "invalid_tool_call"; throw new Error(exit); }
+        callIds.add(call.id);
+        if (position >= maxCallsPerTurn) {
+          receipts.push({ name: tool.name, ...(tool.label ? { label: tool.label } : {}), outcome: "tool_limit", ms: 0 });
+          results.push({ id: call.id, output: JSON.stringify({ error: "tool_limit" }) });
+          outcomes.push("tool_limit");
+          continue;
+        }
+        const args = parseArgs(call.args, tool);
+        const fingerprint = args === null ? "" : JSON.stringify([tool.name, Object.entries(args).sort()]);
+        const clock = Date.now();
+        let outcome = "invalid_arguments";
+        let output = JSON.stringify({ error: outcome });
+        if (args && seen.has(fingerprint)) {
+          outcome = "duplicate_call";
           output = JSON.stringify({ error: outcome });
+        } else if (args) {
+          seen.add(fingerprint);
+          try {
+            signal.throwIfAborted();
+            const data = JSON.stringify(await tool.execute(args, signal)) ?? "null";
+            outcome = data.length <= 18_000 ? "ok" : "result_limit";
+            output = outcome === "ok" ? data : JSON.stringify({ error: outcome });
+            if (outcome === "ok") calls.push(tool.name);
+          } catch {
+            signal.throwIfAborted();
+            outcome = "tool_failed";
+            output = JSON.stringify({ error: outcome });
+          }
         }
-      }
-      receipts.push({ name: tool.name, ...(tool.label ? { label: tool.label } : {}), outcome, ms: Date.now() - clock });
-      if (outcome === "ok" && options.resultAfterTool) {
-        const value = options.resultAfterTool();
-        if (value !== undefined) {
-          exit = "completed";
-          return { value, run: { id, skill: options.skill, calls, model: response.model, receipts } };
+        receipts.push({ name: tool.name, ...(tool.label ? { label: tool.label } : {}), outcome, ms: Date.now() - clock });
+        outcomes.push(outcome);
+        if (outcome === "ok" && options.resultAfterTool) {
+          const value = options.resultAfterTool();
+          if (value !== undefined) {
+            exit = "completed";
+            return { value, run: { id, skill: options.skill, calls, model: response.model, receipts } };
+          }
         }
+        results.push({ id: call.id, output });
       }
-      response.append(call.id, output);
+      response.append(results);
+      // 같은 호출만 되풀이하면 남은 턴을 낭비하지 않고 확보한 결과로 바로 마무리하게 한다.
+      if (turn < 2 && outcomes.length > 0 && outcomes.every(item => item === "duplicate_call" || item === "tool_limit")) turn = 2;
     }
     throw new Error("turn limit");
   } catch (error) {

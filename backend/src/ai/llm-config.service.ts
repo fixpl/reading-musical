@@ -3,7 +3,8 @@ import { BadRequestException, ConflictException, Injectable, ServiceUnavailableE
 import { Prisma, type LlmConfiguration } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { readLlmSettings, type LlmSettings } from "./ai-contract";
-import { llmConnectionIssue, probeLlmConnection } from "./llm-request";
+import { llmConnectionIssue } from "./llm-request";
+import { probeLlmCapabilities } from "./llm-capability-probe";
 import { normalizeManagedLlmUrl, managedLlmFetch } from "./managed-llm-fetch";
 import type { LlmConfigDto } from "./llm-config.dto";
 
@@ -44,7 +45,8 @@ export class LlmConfigService {
     const { saved, baseUrl, apiKey } = await this.candidate(dto);
     const data = {
       baseUrl, model: dto.model, revision: randomUUID(), updatedById: userId,
-      encryptedApiKey: dto.apiKey === undefined && saved ? saved.encryptedApiKey : this.encrypt(apiKey, baseUrl)
+      // 키는 주소에 묶여 암호화된다. 저장본 주소가 정규화 전 형태(…/chat/completions)여도 새 주소로 다시 암호화한다.
+      encryptedApiKey: dto.apiKey === undefined && saved?.baseUrl === baseUrl ? saved.encryptedApiKey : this.encrypt(apiKey, baseUrl)
     };
     try {
       if (saved) {
@@ -71,10 +73,11 @@ export class LlmConfigService {
     const { baseUrl, apiKey } = await this.candidate(dto);
     const started = Date.now();
     try {
-      await probeLlmConnection(this.managedSettings(baseUrl, dto.model, apiKey));
-      return { ok: true, latencyMs: Date.now() - started, error: null };
+      const result = await probeLlmCapabilities(this.managedSettings(baseUrl, dto.model, apiKey));
+      return { ...result, latencyMs: result.ok ? Date.now() - started : null };
     } catch (error) {
-      return { ok: false, latencyMs: null, error: llmConnectionIssue(error) ?? "연결을 확인하지 못했습니다. 공개 HTTPS 주소와 모델 ID를 확인해 주세요." };
+      return { ok: false, latencyMs: null, checks: { response: false, tools: false, structured: false },
+        error: llmConnectionIssue(error) ?? "연결을 확인하지 못했어요. 공개 HTTPS 주소와 모델 ID를 확인해 주세요." };
     }
   }
 
@@ -85,8 +88,12 @@ export class LlmConfigService {
     const saved = await this.prisma.llmConfiguration.findUnique({ where: active });
     if ((saved?.revision ?? null) !== dto.revision) throw changed();
     if (dto.apiKey !== undefined) return { saved, baseUrl, apiKey: dto.apiKey };
-    if (!saved || saved.baseUrl !== baseUrl) throw new BadRequestException("새 Base URL을 사용하려면 해당 API Key를 입력해 주세요.");
+    if (!saved || this.comparableUrl(saved.baseUrl) !== baseUrl) throw new BadRequestException("새 Base URL을 사용하려면 해당 API Key를 입력해 주세요.");
     return { saved, baseUrl, apiKey: this.decrypt(saved) };
+  }
+
+  private comparableUrl(value: string) {
+    try { return normalizeManagedLlmUrl(value); } catch { return value; }
   }
 
   private managedSettings(baseUrl: string, model: string, apiKey: string): LlmSettings {

@@ -1,5 +1,5 @@
 import { Type } from "class-transformer";
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsInt, IsObject, IsOptional, IsString, Max, MaxLength, Min, MinLength, ValidateNested } from "class-validator";
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength, ValidateNested } from "class-validator";
 import { MAX_TIMELINE_MS } from "./ai-contract";
 import { cueTracks, type CueTrackName } from "./cue-sheet-document";
 
@@ -84,6 +84,12 @@ export class GenerateCueDraftDto {
 }
 
 export class ApplyCueDraftDto {
+  @IsOptional() @IsInt() @Min(0) @Max(2_147_483_646)
+  compositionRevision?: number;
+
+  @IsOptional() @IsUUID("4")
+  registrationId?: string;
+
   @IsOptional()
   @IsString()
   @MaxLength(120)
