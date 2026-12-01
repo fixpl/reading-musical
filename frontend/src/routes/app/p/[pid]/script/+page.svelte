@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { NativeSelect } from "$lib/components/ui/native-select";
   import { page } from "$app/stores";
   import { tick } from "svelte";
   import { Badge } from "$lib/components/ui/badge";
@@ -274,10 +275,10 @@
       <div class="flex flex-wrap items-end gap-x-4 gap-y-2">
         {#if speakers.length}
           <label class="grid min-w-0 flex-1 gap-1 text-xs font-medium">내 배역
-            <select class="bg-background text-foreground min-h-11 w-full rounded-lg border px-3 text-sm" value={mine} onchange={(event) => { mine = event.currentTarget.value; if (!mine) onlyMine = false; remember(sizeIndex, mine); }}>
+            <NativeSelect class="w-full" value={mine} onchange={(event) => { mine = event.currentTarget.value; if (!mine) onlyMine = false; remember(sizeIndex, mine); }}>
               <option value="">선택 안 함</option>
               {#each speakers as name (name)}<option value={name}>{name}</option>{/each}
-            </select>
+            </NativeSelect>
           </label>
         {/if}
         <label class="flex min-h-11 shrink-0 items-center gap-2 text-sm"><input class="accent-primary size-4" type="checkbox" bind:checked={onlyMine} disabled={!mine} />내 대사만</label>
@@ -323,7 +324,7 @@
               <div class="grid gap-2 pt-4">
                 {#each visibleLines(section.scriptText) as line, index (index)}
                   {#if line.kind === "note"}
-                    {#if showNotes}<p class="m-0 rounded-lg bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-900 dark:text-amber-200"><span class="me-1.5 font-semibold">제작 메모</span>{@render highlighted(line.text)}</p>{/if}
+                    {#if showNotes}<p class="m-0 rounded-lg bg-warning/10 px-3 py-2 text-xs leading-relaxed text-foreground"><span class="me-1.5 font-semibold">제작 메모</span>{@render highlighted(line.text)}</p>{/if}
                   {:else if line.kind === "direction"}
                     <p class="text-muted-foreground border-border m-0 border-s-2 ps-3 text-sm italic">{@render highlighted(line.text)}</p>
                   {:else if line.speaker}
@@ -355,12 +356,12 @@
       {/snippet}
     </EmptyState>
   {:else}
-    <label class="reader-controls mt-3 grid gap-1 text-sm lg:hidden">장면으로 이동<select class="bg-background min-h-11 w-full rounded-lg border px-3" value="" onchange={(event) => { if (event.currentTarget.value) jump(event.currentTarget.value); }}><option value="" disabled>장면 선택</option>{#each filteredActs as act (act.id)}{#each act.scenes as scene (scene.id)}<option value={scene.id}>{act.title} · {scene.title}</option>{/each}{/each}</select></label>
+    <label class="reader-controls mt-3 grid gap-1 text-sm lg:hidden">장면으로 이동<NativeSelect class="w-full" value="" onchange={(event) => { if (event.currentTarget.value) jump(event.currentTarget.value); }}><option value="" disabled>장면 선택</option>{#each filteredActs as act (act.id)}{#each act.scenes as scene (scene.id)}<option value={scene.id}>{act.title} · {scene.title}</option>{/each}{/each}</NativeSelect></label>
     <div class="reading-layout mt-2 grid gap-4 lg:grid-cols-[220px_minmax(0,1fr)]">
       <!-- 장면 목록 -->
       <nav class="reader-nav bg-card sticky top-4 hidden max-h-[calc(100dvh-8rem)] flex-col self-start overflow-y-auto rounded-xl border p-1.5 lg:flex" aria-label="장면 목록">
         {#each filteredActs as act (act.id)}
-          <p class="text-muted-foreground px-2 pt-2 pb-0.5 text-[11px] font-bold">{act.title}</p>
+          <p class="text-muted-foreground px-2 pt-2 pb-0.5 text-2xs font-bold">{act.title}</p>
           {#each act.scenes as scene (scene.id)}
             <button
               type="button"
@@ -396,12 +397,12 @@
                           {#if block.cueLabel || block.musicCues.length > 0}
                             <div class="mb-1 flex flex-wrap items-center gap-1">
                               {#if block.cueLabel}
-                                <Badge variant="secondary" class="px-1.5 py-0 font-mono text-[10.5px] font-bold">
+                                <Badge variant="secondary" class="px-1.5 py-0 font-mono text-2xs font-bold">
                                   {block.cueLabel}
                                 </Badge>
                               {/if}
                               {#each block.musicCues as cue (cue.id)}
-                                <Badge variant="outline" class="text-primary px-1.5 py-0 font-mono text-[10.5px] font-bold">
+                                <Badge variant="outline" class="text-primary px-1.5 py-0 font-mono text-2xs font-bold">
                                   ♪ {cue.cueNumber}
                                 </Badge>
                               {/each}
@@ -434,7 +435,7 @@
                               {@render highlighted(block.text)}
                             </p>
                           {:else}
-                            <p class="m-0 rounded-lg bg-amber-500/10 px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap text-amber-900 dark:text-amber-200">
+                            <p class="m-0 rounded-lg bg-warning/10 px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap text-foreground">
                               <span class="me-1.5 font-semibold">제작 메모</span>{@render highlighted(block.text)}
                             </p>
                           {/if}

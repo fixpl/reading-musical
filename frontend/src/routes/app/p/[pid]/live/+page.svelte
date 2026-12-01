@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { NativeSelect } from "$lib/components/ui/native-select";
   import { tick, untrack } from "svelte";
   import { page } from "$app/stores";
   import { toast } from "svelte-sonner";
@@ -421,7 +422,7 @@
 <svelte:head><title>개인 연습 — {board?.production.title ?? "공연"}</title></svelte:head>
 
 <div class="mx-auto w-full min-w-0 max-w-6xl space-y-5">
-  <PageHeader title="개인 연습" description="내 속도로 연습해요. 다른 사람의 진행에는 영향을 주지 않아요.">
+  <PageHeader title="개인 연습" description="다른 사람의 진행에는 영향을 주지 않아요.">
     {#snippet actions()}
       {#if board?.viewer.canManageTracks}<Button href={`/app/p/${pid}/composition`} variant="outline" class="min-h-11">대본 구성</Button><Button href={`/app/p/${pid}/cuesheet`} variant="outline" class="min-h-11">큐시트 편집</Button>{:else}<Button href={`/app/p/${pid}/board`} variant="outline" class="min-h-11">팀 대화</Button>{/if}
     {/snippet}
@@ -435,9 +436,9 @@
       {#if scripts.length}
         <div class="grid items-center gap-2.5 border-b py-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] sm:gap-5">
           <label class="grid min-w-0 gap-1.5 text-sm font-medium">연습 기준
-            <select class="bg-background min-h-11 w-full rounded-lg border px-3" value={selectedScript} onchange={(event) => changeScript(event.currentTarget)}>
+            <NativeSelect class="w-full" value={selectedScript} onchange={(event) => changeScript(event.currentTarget)}>
               {#each scripts as script (script.id)}<option value={script.id}>{script.title}</option>{/each}
-            </select>
+            </NativeSelect>
           </label>
           <p class="text-muted-foreground text-sm leading-6">{fromComposition
             ? scripts.length > 1 ? "장면 배치에 맞춰 재생해요. 대본에 입력한 시간은 ‘원문 시간’에서 확인할 수 있어요." : "장면 배치에 맞춰 재생해요."
@@ -447,9 +448,9 @@
       <details class="py-1">
         <summary class="min-h-11 cursor-pointer py-3 text-sm font-semibold">배역 · 장면 · 담당 큐 <span class="text-muted-foreground font-normal">· {characters.find((character) => character.id === selectedCharacter)?.name ?? (myTrackIds.length ? '담당 큐' : '전체 보기')}</span></summary>
         <div class="grid gap-3 sm:grid-cols-3">
-          <label class="grid gap-1 text-sm font-medium">장면 · 반복 구간<select class="bg-background min-h-11 w-full rounded-lg border px-3" value={selectedScene} onchange={(event) => { selectedScene = event.currentTarget.value; playing = false; seek(fromComposition ? compositionSections.find((section) => section.id === selectedScene)?.timing.startMs ?? 0 : timeline.items.find((item) => !selectedScene || item.sceneId === selectedScene)?.startMs ?? 0); }}><option value="">전체 공연</option>{#each scenes as scene (scene.id)}<option value={scene.id}>{scene.act.title} · {scene.title}</option>{/each}</select></label>
-          <label class="grid gap-1 text-sm font-medium">내 배역 강조<select class="bg-background min-h-11 w-full rounded-lg border px-3" bind:value={selectedCharacter}><option value="">모든 배역</option>{#each characters as character (character.id)}<option value={character.id}>{character.name}</option>{/each}</select></label>
-          <label class="grid gap-1 text-sm font-medium">담당 큐 트랙<select class="bg-background min-h-11 w-full rounded-lg border px-3" bind:value={selectedTrack}><option value="">내 배정 트랙</option>{#each board.tracks as track (track.id)}<option value={track.id}>{track.name}</option>{/each}</select></label>
+          <label class="grid gap-1 text-sm font-medium">장면 · 반복 구간<NativeSelect class="w-full" value={selectedScene} onchange={(event) => { selectedScene = event.currentTarget.value; playing = false; seek(fromComposition ? compositionSections.find((section) => section.id === selectedScene)?.timing.startMs ?? 0 : timeline.items.find((item) => !selectedScene || item.sceneId === selectedScene)?.startMs ?? 0); }}><option value="">전체 공연</option>{#each scenes as scene (scene.id)}<option value={scene.id}>{scene.act.title} · {scene.title}</option>{/each}</NativeSelect></label>
+          <label class="grid gap-1 text-sm font-medium">내 배역 강조<NativeSelect class="w-full" bind:value={selectedCharacter}><option value="">모든 배역</option>{#each characters as character (character.id)}<option value={character.id}>{character.name}</option>{/each}</NativeSelect></label>
+          <label class="grid gap-1 text-sm font-medium">담당 큐 트랙<NativeSelect class="w-full" bind:value={selectedTrack}><option value="">내 배정 트랙</option>{#each board.tracks as track (track.id)}<option value={track.id}>{track.name}</option>{/each}</NativeSelect></label>
         </div>
         <p class="text-muted-foreground pb-3 pt-2 text-xs">Space 키로 재생하거나 멈춰요. 방향키로 이전·다음 대사에 이동해요.</p>
       </details>
@@ -469,7 +470,7 @@
             <details class="border-t pt-1">
               <summary class="text-muted-foreground min-h-11 cursor-pointer py-3 text-xs font-medium">반복·배속 · 메모 · 영상 파일</summary>
               <div class="mt-2 space-y-3">
-                <div class="flex flex-wrap items-center justify-between gap-3 text-sm"><label class="flex min-h-11 items-center gap-2"><input class="accent-primary size-4" type="checkbox" bind:checked={repeat} />선택 구간 반복</label><label class="flex items-center gap-2">재생 속도<select class="bg-background min-h-11 rounded-lg border px-3" bind:value={speed}>{#each [0.5, 0.75, 1, 1.25, 1.5] as rate (rate)}<option value={rate}>{rate}×</option>{/each}</select></label></div>
+                <div class="flex flex-wrap items-center justify-between gap-3 text-sm"><label class="flex min-h-11 items-center gap-2"><input class="accent-primary size-4" type="checkbox" bind:checked={repeat} />선택 구간 반복</label><label class="flex items-center gap-2">재생 속도<NativeSelect bind:value={speed}>{#each [0.5, 0.75, 1, 1.25, 1.5] as rate (rate)}<option value={rate}>{rate}×</option>{/each}</NativeSelect></label></div>
                 <div class="grid grid-cols-2 gap-2"><Button variant="outline" class="min-h-11" onclick={() => memoComposer?.start()}>이 시점에 메모</Button><Button variant="outline" class="min-h-11" onclick={project}>영상 전체화면</Button></div>
                 <Button variant="outline" class="min-h-11 w-full" disabled={!timeline.totalMs} onclick={() => { playing = false; exporting = true; }}>영상 파일로 받기</Button>
               </div>
@@ -541,7 +542,7 @@
               {/if}
               {@const mine = isMyRehearsalItem(item, myCharacterIds, myTrackIds)}
               {@const active = item.startMs <= nowMs && nowMs < item.startMs + item.durationMs}
-              <article role="listitem" data-row={item.id} class={["grid min-w-0 gap-2 border-b border-s-4 px-3 py-2", fromComposition ? "grid-cols-[3.75rem_minmax(0,1fr)_auto]" : timeline.totalMs >= 3_600_000 ? "grid-cols-[7rem_minmax(0,1fr)_auto]" : "grid-cols-[5rem_minmax(0,1fr)_auto]", active ? "border-s-primary bg-primary/15" : mine ? "border-s-amber-400" : "border-s-transparent", hasMine && !mine && !active && "opacity-60", item.kind === "cue" && !active && "bg-muted/40", item.block?.type === "NOTE" && !active && "bg-amber-500/8"]}>
+              <article role="listitem" data-row={item.id} class={["grid min-w-0 gap-2 border-b border-s-4 px-3 py-2", fromComposition ? "grid-cols-[3.75rem_minmax(0,1fr)_auto]" : timeline.totalMs >= 3_600_000 ? "grid-cols-[7rem_minmax(0,1fr)_auto]" : "grid-cols-[5rem_minmax(0,1fr)_auto]", active ? "border-s-primary bg-primary/15" : mine ? "border-s-warning" : "border-s-transparent", hasMine && !mine && !active && "opacity-60", item.kind === "cue" && !active && "bg-muted/40", item.block?.type === "NOTE" && !active && "bg-warning/10"]}>
                 <button type="button" class="text-primary min-h-11 text-start font-mono text-sm" onclick={() => { follow = true; seek(item.startMs); }} aria-label={`${rowTime(item)} 시점으로 이동`}>{rowTime(item)}</button>
                 <!-- 줄(대사·큐)을 누르면 그 시점으로 이동한다. 글자를 드래그해 복사하는 중이면 이동하지 않는다. -->
                 <div
@@ -551,10 +552,10 @@
                   onclick={() => { if (window.getSelection()?.toString()) return; follow = true; seek(item.startMs); }}
                   onkeydown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); follow = true; seek(item.startMs); } }}
                 >
-                  <p class="text-muted-foreground flex flex-wrap items-center gap-x-2 text-[13px]">
+                  <p class="text-muted-foreground flex flex-wrap items-center gap-x-2 text-sm">
                     {#if item.kind === "cue"}<span class="text-foreground font-semibold">{board.tracks.find((track) => track.id === item.cue?.trackId)?.name ?? "큐"} · {item.cue?.cueNumber}</span>{#if item.cue?.trigger}<span>계기: {item.cue.trigger}</span>{/if}{#if item.cue?.asset}<span>{item.cue.asset.kind === "IMAGE" ? "배경" : item.cue.asset.kind === "VIDEO" ? "영상" : "음원"} 연결</span>{/if}
-                    {:else if item.block?.type === "NOTE"}<span class="rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">제작 메모</span>
-                    {:else if item.block?.type === "STAGE_DIRECTION"}<span class="bg-muted text-muted-foreground rounded px-1.5 py-0.5 text-[11px] font-semibold">지문</span>
+                    {:else if item.block?.type === "NOTE"}<span class="rounded bg-warning/10 px-1.5 py-0.5 text-2xs font-semibold text-warning">제작 메모</span>
+                    {:else if item.block?.type === "STAGE_DIRECTION"}<span class="bg-muted text-muted-foreground rounded px-1.5 py-0.5 text-2xs font-semibold">지문</span>
                     {:else}<span class="text-foreground font-semibold">{item.block?.character?.name ?? "해설"}</span>{#if item.block?.type === "LYRIC"}<span>♪ 가사</span>{/if}{/if}
                     {#if mine}<span class="text-primary font-semibold">{item.kind === "cue" ? "담당 큐" : "내 대사"}</span>{/if}
                   </p>
@@ -612,7 +613,7 @@
           <form class="grid gap-4" onsubmit={saveTiming}>
           <label class="grid gap-1 text-sm">시작 시각 · 공연 시작 기준<input class="bg-background min-h-11 rounded-lg border px-3" type="text" inputmode="decimal" placeholder="예: 01:23.5 또는 83.5" bind:value={startInput} /><span class="text-muted-foreground text-xs">분:초 또는 숫자(초). 비워 두면 자동으로 배치해요.</span></label>
           <label class="grid gap-1 text-sm">길이(초)<input class="bg-background min-h-11 rounded-lg border px-3" type="text" inputmode="decimal" placeholder="빈 값은 자동 길이" bind:value={durationInput} /></label>
-          {#if editing.kind === "cue"}<label class="grid gap-1 text-sm">배경 이미지 · 영상 · 음원<select class="bg-background min-h-11 min-w-0 rounded-lg border px-3" bind:value={assetInput}><option value="">연결 없음</option>{#each library as asset (asset.id)}<option value={asset.id}>{libraryLabel(asset)}</option>{/each}</select></label>{#if board.viewer.canManageTracks}<label class="grid gap-1 text-sm">새 미디어 업로드<input class="min-h-11 max-w-full text-sm" type="file" accept="image/png,image/jpeg,image/webp,video/mp4,video/webm,video/quicktime,audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/aac,audio/x-m4a" onchange={upload} disabled={uploading || saving} /><span class="text-muted-foreground text-xs">{uploading ? "업로드 중…" : "PNG·JPG·WebP / MP4·WebM / 음원. 업로드한 뒤 시간표를 저장해야 해요."}</span></label>{/if}{/if}
+          {#if editing.kind === "cue"}<label class="grid gap-1 text-sm">배경 이미지 · 영상 · 음원<NativeSelect class="min-w-0" bind:value={assetInput}><option value="">연결 없음</option>{#each library as asset (asset.id)}<option value={asset.id}>{libraryLabel(asset)}</option>{/each}</NativeSelect></label>{#if board.viewer.canManageTracks}<label class="grid gap-1 text-sm">새 미디어 업로드<input class="min-h-11 max-w-full text-sm" type="file" accept="image/png,image/jpeg,image/webp,video/mp4,video/webm,video/quicktime,audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/aac,audio/x-m4a" onchange={upload} disabled={uploading || saving} /><span class="text-muted-foreground text-xs">{uploading ? "업로드 중…" : "PNG·JPG·WebP / MP4·WebM / 음원. 업로드한 뒤 시간표를 저장해야 해요."}</span></label>{/if}{/if}
           <div class="flex gap-2"><Button type="button" variant="outline" class="min-h-11" onclick={() => { startInput = ""; durationInput = ""; }}>자동 배치로</Button><Button type="submit" class="min-h-11 flex-1" disabled={saving || uploading}>{saving ? "저장 중…" : "시간표 저장"}</Button></div>
         </form>
         </Dialog.Content>

@@ -85,7 +85,7 @@
     </div>
   {/if}
   {#if verified}
-    <p role="status" class="text-sm font-medium text-emerald-700 dark:text-emerald-400">이메일을 확인했어요. 10분 안에 가입을 마쳐 주세요.</p>
+    <p role="status" class="text-sm font-medium text-success">이메일을 확인했어요. 10분 안에 가입을 마쳐 주세요.</p>
   {/if}
   {#if verificationState.error}<p role="alert" class="text-sm leading-6 text-destructive">{verificationState.error}</p>{/if}
 </div>

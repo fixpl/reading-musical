@@ -409,7 +409,7 @@
 <ConfirmDialog bind:this={confirmation} />
 
 <div class="mx-auto w-full max-w-5xl">
-  <PageHeader title="멤버" description={access.canManageMembers ? "배우·스태프를 추가하고 공연에서 맡을 역할을 정해요." : access.canManageStaffAssignments ? "공연 멤버와 역할을 확인해요. 스태프를 누르면 담당 직무를 정할 수 있어요." : "공연 멤버와 배정된 역할을 확인해요."}>
+  <PageHeader title="멤버" description={access.canManageMembers ? undefined : access.canManageStaffAssignments ? "스태프를 누르면 담당 직무를 정할 수 있어요." : undefined}>
     {#snippet actions()}
       {#if access.canManageMembers && !loading && !loadError}<Button href="#add-production-members" size="touch"><PlusIcon />멤버 추가</Button>{/if}
     {/snippet}
@@ -527,13 +527,13 @@
                     class="flex size-4 shrink-0 items-center justify-center rounded border
                       {picked ? 'border-primary bg-primary text-primary-foreground' : 'border-border'}"
                   >
-                    {#if picked}<span class="text-[10px] leading-none">✓</span>{/if}
+                    {#if picked}<span class="text-2xs leading-none">✓</span>{/if}
                   </span>
                   <span class="min-w-0 flex-1">
                     <span class="block truncate text-sm font-medium">{candidate.name}</span>
                     <span class="text-muted-foreground block truncate text-xs">{candidate.email}</span>
                   </span>
-                  <Badge variant="outline" class="shrink-0 text-[11px]">
+                  <Badge variant="outline" class="shrink-0 text-2xs">
                     {PROFILE_TYPE_LABELS[candidate.profileType] ?? candidate.profileType}
                   </Badge>
                 </button>

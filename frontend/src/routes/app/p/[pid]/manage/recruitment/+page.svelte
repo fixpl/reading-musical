@@ -302,7 +302,7 @@
 <svelte:head><title>배우·스태프 모집 — 아트브릿지</title></svelte:head>
 
 <div class="mx-auto w-full max-w-6xl">
-  <PageHeader title="배우·스태프 모집" description={productionTitle || "배우와 스태프를 모집하고 지원서를 검토해요."}>
+  <PageHeader title="배우·스태프 모집" description={productionTitle || undefined}>
     {#snippet actions()}
       {#if !loading && !forbidden && !loadError}<Button size="touch" disabled={Boolean(busy) || roundsLoading} onclick={startNew}><Plus class="size-4" />새 모집 작성</Button>{/if}
     {/snippet}
@@ -314,7 +314,7 @@
   {:else if loadError}
     <ErrorPanel class="mt-4" title="모집 관리를 불러오지 못했어요" message={loadError} onRetry={() => initialize(pid)} />
   {:else}
-    <div class="mt-4 rounded-xl border border-amber-200 bg-amber-50/60 p-4 text-sm leading-6 dark:border-amber-900 dark:bg-amber-950/25">
+    <div class="mt-4 rounded-xl border border-warning/30 bg-warning/10 p-4 text-sm leading-6 ">
       <p class="font-medium">지원 승인까지 마치면 공연팀에 연결돼요.</p>
       <p class="text-muted-foreground mt-1">모집을 게시해도 내부 자료가 열리지는 않아요. 승인한 뒤 배우·스태프로 참여하며, 배역·담당 직무·출연진 공개는 각각 따로 정해요.</p>
     </div>
@@ -337,12 +337,12 @@
       </aside>
       <section class="min-w-0 space-y-5" aria-label="선택한 모집 관리">
         {#if actionError}<div role="alert" class="rounded-xl border border-destructive/20 bg-destructive/5 p-4 text-sm leading-6 text-destructive">{actionError}</div>{/if}
-        {#if actionMessage}<p role="status" class="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 text-sm leading-6 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300">{actionMessage}</p>{/if}
+        {#if actionMessage}<p role="status" class="rounded-xl border border-success/30 bg-success/10 p-4 text-sm leading-6">{actionMessage}</p>{/if}
         {#if creating || selected?.status === "DRAFT"}
           <section class="rounded-xl border bg-card p-4 sm:p-5" aria-labelledby="draft-heading">
             <div class="mb-5 flex flex-wrap items-center justify-between gap-3"><div><h2 id="draft-heading" tabindex="-1" class="scroll-mt-20 text-lg font-semibold outline-none">{creating ? "새 모집 작성" : "모집 초안"}</h2><p class="text-muted-foreground mt-1 text-sm leading-6">공연에 필요한 자리와 참여 조건을 정리해요. 게시 전까지는 회원에게 보이지 않아요.</p></div><Badge variant="outline">모집 준비</Badge></div>
             <ManagerRoundForm document={formDocument} busy={Boolean(busy)} error={formError} onsubmit={saveDocument} ondirty={(value) => { formDirty = value; }} />
-            {#if draftStale}<div class="mt-4 rounded-xl border border-amber-300 p-4 text-sm leading-6 dark:border-amber-800"><p>최신 초안을 불러오기 전까지 저장·게시를 멈춰 주세요. 현재 입력은 남아 있으니 필요한 내용을 먼저 확인해 주세요.</p><Button class="mt-3" size="touch" variant="outline" disabled={Boolean(busy)} onclick={refreshSelected}>최신 초안 불러오기</Button></div>{/if}
+            {#if draftStale}<div class="mt-4 rounded-xl border border-warning/40 p-4 text-sm leading-6 "><p>최신 초안을 불러오기 전까지 저장·게시를 멈춰 주세요. 현재 입력은 남아 있으니 필요한 내용을 먼저 확인해 주세요.</p><Button class="mt-3" size="touch" variant="outline" disabled={Boolean(busy)} onclick={refreshSelected}>최신 초안 불러오기</Button></div>{/if}
             {#if selected && !creating}<div class="mt-6 flex flex-wrap items-center justify-end gap-3 border-t pt-4"><div class="flex flex-wrap gap-2"><Button size="touch" variant="outline" disabled={Boolean(busy) || draftStale} onclick={() => changeRoundStatus("cancel")}>모집 취소</Button><Button size="touch" disabled={Boolean(busy) || formDirty || draftStale} onclick={() => changeRoundStatus("publish")}>{busy === "publish" ? "게시 중…" : "모집 게시"}</Button></div></div>{/if}
           </section>
         {:else if selected}
@@ -358,7 +358,7 @@
         {:else}
           <EmptyState title="아직 모집이 없어요" description="배우와 스태프 자리를 등록하고, 지원서를 받아 공연팀을 구성할 수 있어요.">{#snippet action()}<Button size="touch" onclick={startNew}><Plus class="size-4" />새 모집 작성</Button>{/snippet}</EmptyState>
         {/if}
-        {#if (draftStale || reviewsStale) && selected?.status !== "DRAFT"}<div class="rounded-xl border border-amber-300 p-4 text-sm leading-6 dark:border-amber-800"><p>다른 창에서 바뀐 모집·지원 상태를 먼저 확인해 주세요. 보내지 않은 말은 유지돼요.</p><Button size="touch" variant="outline" class="mt-3" disabled={Boolean(busy)} onclick={refreshSelected}>최신 내용 불러오기</Button></div>{/if}
+        {#if (draftStale || reviewsStale) && selected?.status !== "DRAFT"}<div class="rounded-xl border border-warning/40 p-4 text-sm leading-6 "><p>다른 창에서 바뀐 모집·지원 상태를 먼저 확인해 주세요. 보내지 않은 말은 유지돼요.</p><Button size="touch" variant="outline" class="mt-3" disabled={Boolean(busy)} onclick={refreshSelected}>최신 내용 불러오기</Button></div>{/if}
         {#if selected && !creating && selected.status !== "DRAFT"}
           <section class="rounded-xl border bg-card p-4 sm:p-5" aria-labelledby="applications-heading">
             <div class="flex flex-wrap items-center justify-between gap-3"><h2 id="applications-heading" class="text-lg font-semibold">접수한 지원 <span class="text-muted-foreground ml-1 text-sm font-normal">{applicationsTotal}건</span></h2><Button size="touch" variant="outline" disabled={Boolean(busy) || applicationsLoading} onclick={refreshSelected}><RefreshCw class="size-4" />새로고침</Button></div>

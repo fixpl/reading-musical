@@ -119,7 +119,7 @@
 {/snippet}
 
 <PageContainer class="min-w-0 space-y-7">
-  <PageHeader title="내 공연" description={user?.name ? `${user.name}님, 다음 일정과 참여 중인 공연이에요.` : "다음 일정과 참여 중인 공연이에요."} />
+  <PageHeader title="내 공연" />
   {#if loading}
     <LoadingBlock lines={7} class="rounded-2xl border bg-card p-6" />
   {:else}

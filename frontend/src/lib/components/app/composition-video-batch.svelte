@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { NativeSelect } from "$lib/components/ui/native-select";
   import { onDestroy } from "svelte";
   import { toast } from "svelte-sonner";
   import { apiRequest } from "$lib/api/client";
@@ -6,7 +7,7 @@
   import { assertCurrentSession, captureSession, isCurrentSession, type ClientSession } from "$lib/api/session";
   import { Button } from "$lib/components/ui/button";
   import { formatTime, sectionOrder, type CompositionSection } from "$lib/domain/composition";
-  import { suggestScenes } from "$lib/domain/video-match";
+  import { mimeFor, suggestScenes } from "$lib/domain/video-match";
 
   let { pid, sections, busy, dirty = $bindable(false), onDone }: {
     pid: string; sections: CompositionSection[]; busy: boolean; dirty?: boolean; onDone: (session?: ClientSession) => Promise<void>;
@@ -15,6 +16,8 @@
   type Item = {
     key: string; file: File; sectionId: string; duration: number | null; playable: boolean | null;
     status: "ready" | "uploading" | "linked" | "failed"; message: string;
+    manual: boolean;
+    uploaded?: { assetId: string; mime: string };
   };
   const MAX_BYTES = 500 * 1024 * 1024;
   let items = $state<Item[]>([]);
@@ -29,7 +32,11 @@
   const viewSession = captureSession();
   onDestroy(() => { disposed = true; });
   const ordered = $derived(sectionOrder(sections));
-  const queued = $derived(items.filter((item) => item.sectionId && item.playable !== false && item.status !== "linked" && item.file.size <= MAX_BYTES));
+  const slot = (item: Item) => slotForMime(mimeFor(item.file));
+  const mediaKind = (item: Item) => slot(item) === "MUSIC" ? "음향" : mimeFor(item.file).startsWith("image/") ? "이미지" : "영상";
+  const queued = $derived(items.filter((item) => item.sectionId && item.playable === true && item.status !== "linked" && item.file.size <= MAX_BYTES));
+  const unassigned = $derived(items.filter(item => !item.manual && !item.sectionId && item.status !== "linked" && item.playable === true && item.file.size <= MAX_BYTES && item.file.name.length <= 200));
+  const collisions = $derived(queued.length !== new Set(queued.map(item => `${item.sectionId}:${slot(item)}`)).size);
   // 아직 올리지 않았고 장면까지 고른 파일이 있을 때만 "저장하지 않은 변경"이다. 연결된 영상은 그 순간 저장되고, "연결 안 함"인 파일은 저장할 내용이 아니다.
   $effect(() => { dirty = items.some((item) => item.status !== "linked" && item.sectionId !== "" && item.playable !== false); });
 
@@ -60,8 +67,13 @@
     } else if (!fromFolder && accepted.length !== files.length) error = "MP4 영상·이미지·음원(mp3·wav·m4a·aac) 파일만 올릴 수 있어요. 지원하지 않는 파일은 제외했어요.";
     if (fromFolder && !accepted.length) { error = "이 폴더에서 올릴 수 있는 영상·이미지·음원 파일을 찾지 못했어요."; return; }
     const fresh = accepted.filter((file) => !items.some((item) => item.file.name === file.name && item.file.size === file.size));
-    const suggestions = suggestScenes(fresh.map((file) => file.name), ordered);
-    const added: Item[] = fresh.map((file, index) => ({ key: `${file.name}:${file.size}:${Math.random()}`, file, sectionId: suggestions[index] ?? "", duration: null, playable: null, status: "ready", message: "" }));
+    const added: Item[] = fresh.map((file) => ({ key: `${file.name}:${file.size}:${Math.random()}`, file, sectionId: "", duration: null, playable: null, status: "ready", message: "", manual: false }));
+    for (const type of ["MUSIC", "BACKGROUND"] as const) {
+      const pending = added.filter(item => slot(item) === type);
+      const taken = new Set(items.filter(item => item.sectionId && slot(item) === type).map(item => item.sectionId));
+      const suggestions = suggestScenes(pending.map(item => item.file.name), ordered.filter(section => !taken.has(section.id)));
+      pending.forEach((item, index) => { item.sectionId = suggestions[index] ?? ""; });
+    }
     items = [...items, ...added];
     for (const item of added) {
       const info = await probe(item.file);
@@ -76,21 +88,29 @@
     void add(files, fromFolder);
   }
 
-  // AI가 파일 이름과 장면 제목·내용을 보고 장면을 추천한다(영상 내용은 보지 않는다). 직접 고른 장면도 바뀌므로 눌렀을 때만 동작한다.
+  // AI는 미배정 파일만 추천하며 파일 본문은 전송하지 않는다.
   async function aiMatch() {
-    const targets = items.filter((item) => item.status !== "linked" && item.playable !== false);
-    if (!targets.length || matching || working) return;
+    const targets = unassigned.slice(0, 60);
+    if (disposed || !isCurrentSession(viewSession) || !targets.length || matching || working) return;
     matching = true; error = "";
     try {
       const result = await apiRequest<{ matches: Array<{ file: string; sectionId: string | null; reason: string | null }> }>(`/productions/${pid}/ai/match-media`, {
-        method: "POST", body: JSON.stringify({ fileNames: targets.map((item) => item.file.name) })
+        method: "POST", session: viewSession, body: JSON.stringify({ fileNames: [...new Set(targets.map((item) => item.file.name))] })
       });
       const byFile = new Map(result.matches.map((match) => [match.file, match]));
+      if (disposed || !isCurrentSession(viewSession)) return;
       let picked = 0;
+      const taken = new Set(items.filter(item => item.sectionId).map(item => `${item.sectionId}:${slot(item)}`));
       for (const item of targets) {
+        if (!items.some(candidate => candidate.key === item.key) || item.manual || item.sectionId) continue;
         const match = byFile.get(item.file.name);
-        if (match?.sectionId) { item.sectionId = match.sectionId; picked += 1; }
-        reasons[item.key] = match?.reason ?? "";
+        if (!match?.sectionId || !ordered.some(section => section.id === match.sectionId)) continue;
+        const key = `${match.sectionId}:${slot(item)}`;
+        if (taken.has(key)) continue;
+        item.sectionId = match.sectionId;
+        taken.add(key);
+        reasons[item.key] = match.reason ?? "";
+        picked += 1;
       }
       toast.success(picked ? `AI가 ${targets.length}개 중 ${picked}개의 장면을 추천했어요. 맞는지 확인해 주세요.` : "AI가 추천할 장면을 찾지 못했어요. 장면을 직접 골라 주세요.");
     } catch (failure) {
@@ -101,11 +121,11 @@
     event.preventDefault(); dragging = false;
     void add([...(event.dataTransfer?.files ?? [])]);
   }
-  const sectionLabel = (section: CompositionSection) => `${section.parentId ? "　↳ " : ""}${section.title}${section.media.some((m) => m.slot === "BACKGROUND") ? " · 영상 교체" : ""}`;
+  const sectionLabel = (section: CompositionSection, item: Item) => `${section.parentId ? "↳ " : ""}${section.title}${section.media.some((m) => m.slot === slot(item)) ? " · 기존 자료 교체" : ""}`;
 
   async function linkAll() {
     const session = captureSession(); const id = pid;
-    if (disposed || !isCurrentSession(viewSession) || working || busy || !queued.length) return;
+    if (disposed || !isCurrentSession(viewSession) || working || matching || busy || collisions || !queued.length) return;
     working = true; error = "";
     let done = 0;
     try {
@@ -113,7 +133,7 @@
         if (disposed || id !== pid || !isCurrentSession(session)) return;
         item.status = "uploading"; item.message = "올리는 중…";
         try {
-          const uploaded = await uploadMediaFile(id, item.file, session);
+          const uploaded = item.uploaded ??= await uploadMediaFile(id, item.file, session);
           assertCurrentSession(session);
           if (disposed || id !== pid) return;
           const slot = slotForMime(uploaded.mime);
@@ -132,15 +152,15 @@
       }
     }
     if (disposed || id !== pid || !isCurrentSession(session)) return;
-    if (done) toast.success(`영상 ${done}개를 연결했어요.`);
+    if (done) toast.success(`자료 ${done}개를 연결했어요.`);
     if (queued.some((item) => item.status === "failed")) error = "일부 파일을 연결하지 못했어요. 실패한 줄을 확인하고 다시 눌러 주세요(이미 연결한 파일은 다시 올리지 않아요).";
   }
 </script>
 
-<section class="space-y-4" aria-label="장면 영상 연결">
+<section class="space-y-4" aria-label="장면 영상·음향 연결">
   <div>
-    <h2 class="text-lg font-semibold">장면 영상 연결</h2>
-    <p class="text-muted-foreground mt-1 text-sm leading-relaxed">영상 파일을 한꺼번에 올리고 장면을 고르면 <strong class="text-foreground">장면이 끝날 때까지 반복 재생되는 배경</strong>으로 연결돼요. 이미 영상이 있는 장면은 새 영상으로 교체돼요. <strong class="text-foreground">“올리고 연결”을 누르면 바로 저장</strong>되며 따로 저장할 필요는 없어요.</p>
+    <h2 class="text-lg font-semibold">장면 영상·음향 연결</h2>
+    <p class="text-muted-foreground mt-1 text-sm leading-relaxed">영상·이미지는 장면의 배경으로, 음원은 장면의 음향으로 연결해요. 한 장면에 배경과 음향을 각각 연결할 수 있어요. 같은 종류의 자료가 이미 있는 장면은 새 파일로 교체돼요.</p>
   </div>
 
   <label
@@ -148,7 +168,7 @@
     ondragover={(event) => { event.preventDefault(); dragging = true; }} ondragleave={() => (dragging = false)} ondrop={drop}
   >
     <input type="file" multiple class="sr-only" accept="video/mp4,audio/mpeg,image/png,image/jpeg,image/webp,.mp4,.m4v,.mp3,.wav,.m4a,.aac,.png,.jpg,.jpeg,.webp" onchange={pick} disabled={working || busy} />
-    <span class="text-sm font-semibold">영상 파일을 끌어다 놓거나 눌러서 여러 개 선택해 주세요</span>
+    <span class="text-sm font-semibold">영상·음향·이미지를 끌어다 놓거나 여러 개 선택해 주세요</span>
     <span class="text-muted-foreground text-xs">영상은 MP4(H.264) · 이미지 · 음원(MP3 등) · 파일당 500MB 이하</span>
   </label>
   <div class="flex flex-wrap items-center gap-2">
@@ -165,16 +185,16 @@
         <li class="grid gap-2 p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,16rem)] sm:items-center">
           <div class="min-w-0">
             <p class="truncate text-sm font-medium">{item.file.name}</p>
-            <p class="text-muted-foreground text-xs">{(item.file.size / 1048576).toFixed(1)}MB{item.duration ? ` · ${formatTime(item.duration * 1000)}` : ""}{item.playable === null ? " · 확인 중…" : ""}</p>
+            <p class="text-muted-foreground text-xs">{mediaKind(item)} · {(item.file.size / 1048576).toFixed(1)}MB{item.duration ? ` · ${formatTime(item.duration * 1000)}` : ""}{item.playable === null ? " · 확인 중…" : ""}</p>
             {#if item.file.size > MAX_BYTES}<p class="text-destructive text-xs">500MB를 넘는 파일은 올릴 수 없어요.</p>{/if}
             {#if reasons[item.key] && item.sectionId}<p class="text-primary text-xs">AI 추천 이유 · {reasons[item.key]}</p>{/if}
             {#if item.message}<p class={["text-xs", item.status === "failed" || item.playable === false ? "text-destructive" : "text-muted-foreground"]}>{item.message}</p>{/if}
           </div>
           <div class="flex items-center gap-2">
-            <select class="bg-background h-11 min-w-0 flex-1 rounded-md border px-2 text-sm" bind:value={item.sectionId} disabled={working || item.status === "linked" || item.playable === false} aria-label={`${item.file.name} 연결할 장면`}>
+            <NativeSelect class="min-w-0 flex-1" bind:value={item.sectionId} onchange={() => { item.manual = true; delete reasons[item.key]; }} disabled={working || item.status === "linked" || item.playable === false} aria-label={`${item.file.name} 연결할 장면`}>
               <option value="">연결 안 함</option>
-              {#each ordered as section (section.id)}<option value={section.id}>{sectionLabel(section)}</option>{/each}
-            </select>
+              {#each ordered as section (section.id)}<option value={section.id}>{sectionLabel(section, item)}</option>{/each}
+            </NativeSelect>
             {#if item.status === "linked"}<span class="text-xs font-semibold text-success">연결됨</span>
             {:else}<Button variant="ghost" size="sm" class="min-h-11" disabled={working} onclick={() => (items = items.filter((candidate) => candidate.key !== item.key))} aria-label={`${item.file.name} 목록에서 제외`}>제외</Button>{/if}
           </div>
@@ -191,12 +211,13 @@
         </div>
       </details>
     {/if}
-    <p class="text-muted-foreground text-xs leading-relaxed">장면 추천은 파일 이름(예: <code>#3</code>, <code>moon</code>)과 장면 제목·내용만 바탕으로 정해요. 같은 번호의 파일이 여러 개면 하나만 배정되므로 나머지는 직접 골라 주세요. 영상 내용과 맞는지 직접 확인하고 바꿔 주세요.</p>
+    <p class="text-muted-foreground text-xs leading-relaxed">파일명에서 곡 번호나 장면 제목을 찾으면 먼저 추천해요. “AI로 미배정 자료 추천”을 누르면 파일명, 장면 제목, 대본 또는 가사 앞부분이 설정된 AI 공급자에게 전송돼요. 영상·음향 파일 자체는 보내지 않고, 직접 고른 장면도 바꾸지 않아요.</p>
+    {#if collisions}<p role="alert" class="text-destructive text-sm">같은 장면에 같은 종류의 자료가 두 개 이상 있어요. 배경 1개, 음향 1개씩만 골라 주세요.</p>{/if}
     <div class="flex flex-wrap items-center gap-2">
-      <Button variant="outline" class="min-h-11" disabled={working || busy || matching} onclick={aiMatch}>{matching ? "AI가 맞춰 보는 중…" : "AI로 장면 추천"}</Button>
-      <Button class="min-h-11" disabled={working || busy || !queued.length} onclick={linkAll}>{working ? "올리고 연결하는 중…" : `${queued.length}개 올리고 연결`}</Button>
+      <Button variant="outline" class="min-h-11" disabled={working || busy || matching || !unassigned.length} onclick={aiMatch}>{matching ? "AI가 맞춰 보는 중…" : "AI로 미배정 자료 추천"}</Button>
+      <Button class="min-h-11" disabled={working || matching || busy || collisions || !queued.length} onclick={linkAll}>{working ? "올리고 연결하는 중…" : `${queued.length}개 올리고 연결`}</Button>
       <Button variant="ghost" class="min-h-11" disabled={working} onclick={() => (items = items.filter((item) => item.status !== "linked"))}>연결 끝난 항목 지우기</Button>
-      {#if items.some((item) => item.status === "linked") && !queued.length}<span class="text-xs font-semibold text-success">✓ 연결한 영상을 저장했어요</span>{/if}
+      {#if items.some((item) => item.status === "linked") && !queued.length}<span class="text-xs font-semibold text-success">✓ 연결한 자료를 저장했어요</span>{/if}
     </div>
   {/if}
   {#if error}<p role="alert" class="text-destructive text-sm">{error}</p>{/if}

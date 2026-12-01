@@ -7,7 +7,7 @@
 </script>
 
 <figure class="rounded-xl border bg-card" aria-label="공연별 역할과 연습 자료가 모이는 내 공연 화면 예시">
-  <figcaption class="flex items-center justify-between gap-3 border-b px-5 py-4"><span class="font-semibold">내 공연</span></figcaption>
+  <figcaption class="flex items-center justify-between gap-3 border-b px-5 py-4"><span class="font-semibold">내 공연</span><span class="text-muted-foreground bg-muted rounded-full px-2.5 py-0.5 text-xs">예시 화면</span></figcaption>
   <ol class="divide-y px-5">
     {#each productions as production (production.title)}
       <li class="py-5">

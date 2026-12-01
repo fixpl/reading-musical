@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { NativeSelect } from "$lib/components/ui/native-select";
   import { Button } from "$lib/components/ui/button";
   import { Input } from "$lib/components/ui/input";
   import { Textarea } from "$lib/components/ui/textarea";
@@ -39,12 +40,12 @@
     <details class="rounded-xl border p-3">
       <summary class="cursor-pointer text-sm font-medium">고급 설정 · 종류, 시작 시간, 길이, 자료 사용</summary>
       <div class="mt-3 space-y-4">
-        <label class="grid gap-1.5 text-sm font-medium">구간 종류 <select bind:value={form.kind} class="h-10 rounded-md border bg-background px-3 text-sm">{#each Object.entries(KIND_LABELS) as [value, label]}<option value={value as SectionKind}>{label}</option>{/each}</select></label>
+        <label class="grid gap-1.5 text-sm font-medium">구간 종류 <NativeSelect bind:value={form.kind}>{#each Object.entries(KIND_LABELS) as [value, label]}<option value={value as SectionKind}>{label}</option>{/each}</NativeSelect></label>
     <label class="grid gap-1.5 text-sm font-medium">상위 장·막
-      <select bind:value={form.parentId} disabled={hasChildren || !canEdit || busy} class="h-10 rounded-md border bg-background px-3 text-sm" onchange={() => form.start = ""}>
+      <NativeSelect bind:value={form.parentId} disabled={hasChildren || !canEdit || busy} onchange={() => form.start = ""}>
         <option value="">없음 · 최상위 구간</option>
         {#each sections.filter((s) => !s.parentId && s.id !== section.id) as parent (parent.id)}<option value={parent.id}>{parent.title}</option>{/each}
-      </select>
+      </NativeSelect>
     </label>
     {#if hasChildren}<p class="text-xs text-muted-foreground">하위 구간이 있는 항목은 최상위에 그대로 둬요. 구간 이름은 자유롭게 바꿀 수 있어요.</p>{/if}
     <div class="rounded-xl border bg-muted/25 p-3">
@@ -57,9 +58,9 @@
     <div class="grid gap-3 sm:grid-cols-3">
       {#each [{ field: "backgroundMode", label: "배경 영상" }, { field: "musicMode", label: "음악" }, { field: "scoreMode", label: "악보" }] as item (item.field)}
         <label class="grid gap-1.5 text-sm font-medium">{item.label}
-          <select bind:value={form[item.field as "backgroundMode" | "musicMode" | "scoreMode"]} class="h-10 min-w-0 rounded-md border bg-background px-2 text-sm">
+          <NativeSelect bind:value={form[item.field as "backgroundMode" | "musicMode" | "scoreMode"]} class="min-w-0">
             {#each Object.entries(MODE_LABELS) as [value, label]}<option value={value as MediaMode}>{label}</option>{/each}
-          </select>
+          </NativeSelect>
         </label>
       {/each}
     </div>

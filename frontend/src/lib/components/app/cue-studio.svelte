@@ -920,13 +920,13 @@
     <div class="grid gap-2.5 lg:grid-cols-[220px_minmax(0,1fr)_288px]">
       <!-- 구간 목록 -->
       <section class="bg-card hidden flex-col overflow-hidden rounded-xl border lg:flex">
-        <div class="text-muted-foreground border-b px-3 py-2 text-[11px] font-bold tracking-wider uppercase">
+        <div class="text-muted-foreground border-b px-3 py-2 text-2xs font-bold tracking-wider uppercase">
           장면 · 큐 목록
         </div>
         <div class="max-h-[430px] overflow-y-auto p-1.5">
           {#each actBands as band (band.start)}
             {#if band.title}
-              <p class="text-muted-foreground/70 px-2 pt-2 pb-0.5 text-[11px] font-bold">{band.title}</p>
+              <p class="text-muted-foreground/70 px-2 pt-2 pb-0.5 text-2xs font-bold">{band.title}</p>
             {/if}
             {#each segments.filter((seg) => seg.start >= band.start && seg.start < band.end) as seg (seg.id)}
               <button
@@ -935,8 +935,8 @@
                   {currentSeg?.id === seg.id ? 'bg-primary/15 text-primary font-semibold' : 'hover:bg-accent/60'}"
                 onclick={() => jumpToSeg(seg)}
               >
-                <span class="text-muted-foreground/60 w-9 shrink-0 font-mono text-[11px]">{fmt(seg.start)}</span>
-                <span class="text-muted-foreground w-8 shrink-0 font-mono text-[11px] font-semibold">{seg.firstQ}</span>
+                <span class="text-muted-foreground/60 w-9 shrink-0 font-mono text-2xs">{fmt(seg.start)}</span>
+                <span class="text-muted-foreground w-8 shrink-0 font-mono text-2xs font-semibold">{seg.firstQ}</span>
                 <span class="truncate">{seg.title}</span>
               </button>
             {/each}
@@ -958,9 +958,9 @@
           {#if sceneVisual}
             <div class="keep absolute top-3 right-3 z-10 flex gap-1.5">
               {#if sceneVisual.kind === "VIDEO"}
-                <button type="button" class="min-h-11 rounded-md bg-black/55 px-3 py-1 text-[11px] font-semibold text-zinc-100 transition-colors hover:bg-black/75" onclick={() => (videoMuted = !videoMuted)}>{videoMuted ? "소리 켜기" : "소리 끄기"}</button>
+                <button type="button" class="min-h-11 rounded-md bg-black/55 px-3 py-1 text-2xs font-semibold text-zinc-100 transition-colors hover:bg-black/75" onclick={() => (videoMuted = !videoMuted)}>{videoMuted ? "소리 켜기" : "소리 끄기"}</button>
               {/if}
-              <button type="button" class="min-h-11 rounded-md bg-black/55 px-3 py-1 text-[11px] font-semibold text-zinc-100 transition-colors hover:bg-black/75" aria-pressed={visualOnly} onclick={() => (visualOnly = !visualOnly)}>{visualOnly ? "글자 보기" : "영상만 보기"}</button>
+              <button type="button" class="min-h-11 rounded-md bg-black/55 px-3 py-1 text-2xs font-semibold text-zinc-100 transition-colors hover:bg-black/75" aria-pressed={visualOnly} onclick={() => (visualOnly = !visualOnly)}>{visualOnly ? "글자 보기" : "영상만 보기"}</button>
             </div>
           {/if}
           {#if background && !sceneVisual}
@@ -979,13 +979,13 @@
             ></video>
             <button
               type="button"
-              class="absolute top-3 right-3 z-10 min-h-11 rounded-md bg-black/55 px-3 py-1 text-[11px] font-semibold text-zinc-100 transition-colors hover:bg-black/75"
+              class="absolute top-3 right-3 z-10 min-h-11 rounded-md bg-black/55 px-3 py-1 text-2xs font-semibold text-zinc-100 transition-colors hover:bg-black/75"
               onclick={() => (videoMuted = !videoMuted)}
             >
               {videoMuted ? "배경 영상 소리 켜기" : "배경 영상 소리 끄기"}
             </button>
           {/if}
-          <p class="text-primary relative text-[11.5px] font-bold tracking-[0.14em] uppercase">
+          <p class="text-primary relative text-2xs font-bold tracking-[0.14em] uppercase">
             {currentSeg?.actTitle || "큐시트"}
           </p>
           <h2 class="relative m-0 text-2xl font-bold tracking-tight text-balance sm:text-3xl">
@@ -993,21 +993,21 @@
           </h2>
           {#if stageSong}
             <span
-              class="relative inline-flex items-center gap-2 self-start rounded-full border px-3 py-1 text-[13px]"
+              class="relative inline-flex items-center gap-2 self-start rounded-full border px-3 py-1 text-sm"
               style="color:#ffe9b3;background:rgba(251,191,36,.12);border-color:rgba(251,191,36,.3);"
             >
               ♪ {stageSong.content}
             </span>
           {/if}
           {#if stageNar}
-            <p class="relative m-0 max-w-[62ch] text-[15px]">
-              <span class="me-1.5 align-[1px] text-[11px] font-bold tracking-widest" style="color:#a78bfa;">해설</span>
+            <p class="relative m-0 max-w-[62ch] text-base">
+              <span class="me-1.5 align-[1px] text-2xs font-bold tracking-widest" style="color:#a78bfa;">해설</span>
               {stageNar.content}
             </p>
           {/if}
           {#if stageAct}
-            <p class="relative m-0 max-w-[62ch] text-[13px] text-zinc-400">
-              <span class="me-1.5 text-[11px] font-bold tracking-widest" style="color:#60a5fa;">동선</span>
+            <p class="relative m-0 max-w-[62ch] text-sm text-zinc-400">
+              <span class="me-1.5 text-2xs font-bold tracking-widest" style="color:#60a5fa;">동선</span>
               {stageAct.content}
             </p>
           {/if}
@@ -1017,13 +1017,13 @@
           {#if currentSeg && currentSeg.blocks.length > 0}
             <div class="relative mt-1 rounded-lg border border-white/10 bg-black/55 px-3.5 py-2.5 backdrop-blur-sm">
               <div class="flex items-center gap-2">
-                <p class="text-[10px] font-bold tracking-widest text-zinc-500 uppercase">
+                <p class="text-2xs font-bold tracking-widest text-zinc-500 uppercase">
                   {selectedCue?.sceneId === currentSeg.id ? "선택한 큐 주변 대본" : "이 장면 대본 미리보기"}
                 </p>
                 {#if currentSeg.blocks.length > 5}
                   <button
                     type="button"
-                    class="ms-auto text-[11px] font-semibold text-zinc-400 underline underline-offset-4 hover:text-zinc-100"
+                    class="ms-auto text-2xs font-semibold text-zinc-400 underline underline-offset-4 hover:text-zinc-100"
                     onclick={() => (fullScriptSceneId = stageScriptExpanded ? null : currentSeg.id)}
                   >
                     {stageScriptExpanded ? "접기" : `전체 ${currentSeg.blocks.length}줄 보기`}
@@ -1033,11 +1033,11 @@
               <div class="mt-1.5 grid {stageScriptExpanded ? 'max-h-[240px] overflow-y-auto pe-1' : ''} gap-1">
                 {#each stageScriptBlocks as block (block.id)}
                   {#if block.type === "NOTE"}
-                    <p class="m-0 line-clamp-2 rounded bg-amber-400/10 px-1.5 text-[12px] text-amber-300/90"><span class="me-1 font-semibold">메모</span>{block.text}</p>
+                    <p class="m-0 line-clamp-2 rounded bg-amber-400/10 px-1.5 text-xs text-amber-300/90"><span class="me-1 font-semibold">메모</span>{block.text}</p>
                   {:else if block.type === "STAGE_DIRECTION"}
-                    <p class="m-0 line-clamp-2 text-[12.5px] text-zinc-500 italic">{block.text}</p>
+                    <p class="m-0 line-clamp-2 text-xs text-zinc-500 italic">{block.text}</p>
                   {:else}
-                    <p class="m-0 line-clamp-2 text-[13px] leading-relaxed text-zinc-200">
+                    <p class="m-0 line-clamp-2 text-sm leading-relaxed text-zinc-200">
                       {#if block.character}<span class="me-1.5 font-bold text-amber-300">{block.character.name}</span>{/if}
                       {block.text}
                     </p>
@@ -1061,7 +1061,7 @@
 
       <!-- 인스펙터 -->
       <section class="bg-card flex flex-col overflow-hidden rounded-xl border">
-        <div class="text-muted-foreground flex items-center border-b px-3 py-2 text-[11px] font-bold tracking-wider uppercase">
+        <div class="text-muted-foreground flex items-center border-b px-3 py-2 text-2xs font-bold tracking-wider uppercase">
           {selectedBlockClip ? "대본 블록" : selectedCue ? "큐 상세" : role === "all" ? "현재 장면 — 트랙별 큐" : "현재 장면 — 내 큐 우선"}
           {#if selectedCue || selectedBlockClip}
             <button
@@ -1100,8 +1100,8 @@
                 </span>
               </div>
               <div>
-                <p class="text-muted-foreground/70 text-[11px] font-bold tracking-wider uppercase">내용</p>
-                <p class="mt-0.5 text-[13.5px] leading-relaxed">
+                <p class="text-muted-foreground/70 text-2xs font-bold tracking-wider uppercase">내용</p>
+                <p class="mt-0.5 text-sm leading-relaxed">
                   {#if selectedBlockClip.block.character}
                     <span class="me-1 font-bold" style={`color:${bColor};`}>{selectedBlockClip.block.character.name}</span>
                   {/if}
@@ -1109,7 +1109,7 @@
                 </p>
               </div>
               <div>
-                <p class="text-muted-foreground/70 text-[11px] font-bold tracking-wider uppercase">타임라인 배치</p>
+                <p class="text-muted-foreground/70 text-2xs font-bold tracking-wider uppercase">타임라인 배치</p>
                 {#if canEditBlocks}
                   <div class="mt-1.5 grid grid-cols-2 gap-2">
                     <label class="grid gap-1 text-xs">
@@ -1118,7 +1118,7 @@
                         type="number"
                         min="0"
                         step="0.5"
-                        class="border-input bg-background rounded-md border px-2 py-1.5 font-mono text-[13px]"
+                        class="border-input bg-background rounded-md border px-2 py-1.5 font-mono text-sm"
                         bind:value={blockStartSec}
                         aria-invalid={blockStartError ? true : undefined}
                         aria-describedby={blockStartError ? "block-start-error" : undefined}
@@ -1130,7 +1130,7 @@
                         type="number"
                         min="1"
                         step="0.5"
-                        class="border-input bg-background rounded-md border px-2 py-1.5 font-mono text-[13px]"
+                        class="border-input bg-background rounded-md border px-2 py-1.5 font-mono text-sm"
                         bind:value={blockDurSec}
                       />
                     </label>
@@ -1156,7 +1156,7 @@
                     {/if}
                   </div>
                 {:else}
-                  <p class="text-muted-foreground mt-0.5 font-mono text-[13px]">
+                  <p class="text-muted-foreground mt-0.5 font-mono text-sm">
                     {fmt(selectedBlockClip.startMs / 60000)} · {fmt(selectedBlockClip.durationMs / 60000)}
                     {selectedBlockClip.timed ? "" : " (자동 배치)"}
                   </p>
@@ -1179,34 +1179,34 @@
                 </span>
               </div>
               <div>
-                <p class="text-muted-foreground/70 text-[11px] font-bold tracking-wider uppercase">내용</p>
-                <p class="mt-0.5 text-[15px] font-bold">{selectedCue.content}</p>
+                <p class="text-muted-foreground/70 text-2xs font-bold tracking-wider uppercase">내용</p>
+                <p class="mt-0.5 text-base font-bold">{selectedCue.content}</p>
               </div>
               {#if selectedCue.trigger}
                 <div>
-                  <p class="text-muted-foreground/70 text-[11px] font-bold tracking-wider uppercase">계기 (트리거)</p>
-                  <p class="mt-0.5 text-[13px]">{selectedCue.trigger}</p>
+                  <p class="text-muted-foreground/70 text-2xs font-bold tracking-wider uppercase">계기 (트리거)</p>
+                  <p class="mt-0.5 text-sm">{selectedCue.trigger}</p>
                 </div>
               {/if}
               {#if selectedCue.character || selectedCue.durationSec}
                 <div class="flex gap-6">
                   {#if selectedCue.character}
                     <div>
-                      <p class="text-muted-foreground/70 text-[11px] font-bold tracking-wider uppercase">인물</p>
-                      <p class="mt-0.5 text-[13px] font-semibold">{selectedCue.character.name}</p>
+                      <p class="text-muted-foreground/70 text-2xs font-bold tracking-wider uppercase">인물</p>
+                      <p class="mt-0.5 text-sm font-semibold">{selectedCue.character.name}</p>
                     </div>
                   {/if}
                   {#if selectedCue.durationSec}
                     <div>
-                      <p class="text-muted-foreground/70 text-[11px] font-bold tracking-wider uppercase">예상 길이</p>
-                      <p class="mt-0.5 font-mono text-[13px]">{fmt(selectedCue.durationSec / 60)}</p>
+                      <p class="text-muted-foreground/70 text-2xs font-bold tracking-wider uppercase">예상 길이</p>
+                      <p class="mt-0.5 font-mono text-sm">{fmt(selectedCue.durationSec / 60)}</p>
                     </div>
                   {/if}
                 </div>
               {/if}
               <div>
-                <p class="text-muted-foreground/70 text-[11px] font-bold tracking-wider uppercase">장면</p>
-                <p class="mt-0.5 text-[13px]">
+                <p class="text-muted-foreground/70 text-2xs font-bold tracking-wider uppercase">장면</p>
+                <p class="mt-0.5 text-sm">
                   {currentSeg?.actTitle ? `${currentSeg.actTitle} · ` : ""}{currentSeg?.title ?? "장면 미지정"}
                 </p>
                 {#if onOpenScript && selectedCue.sceneId}
@@ -1221,31 +1221,31 @@
               </div>
               {#if selectedCue.note}
                 <div>
-                  <p class="text-muted-foreground/70 text-[11px] font-bold tracking-wider uppercase">메모</p>
-                  <p class="mt-0.5 text-[13px]">{selectedCue.note}</p>
+                  <p class="text-muted-foreground/70 text-2xs font-bold tracking-wider uppercase">메모</p>
+                  <p class="mt-0.5 text-sm">{selectedCue.note}</p>
                 </div>
               {/if}
               <div>
-                <p class="text-muted-foreground/70 text-[11px] font-bold tracking-wider uppercase">담당</p>
-                <p class="text-muted-foreground mt-0.5 text-[13px]">
+                <p class="text-muted-foreground/70 text-2xs font-bold tracking-wider uppercase">담당</p>
+                <p class="text-muted-foreground mt-0.5 text-sm">
                   {selectedTrack.ownerMembership?.user.name ?? "담당자 미지정 — 제작진이 관리"}
                 </p>
               </div>
               <!-- 같은 장면에 속한 다른 트랙·인물 큐 -->
               {#if currentSeg && currentSeg.cues.filter((c) => c.id !== selectedCue.id).length > 0}
                 <div>
-                  <p class="text-muted-foreground/70 text-[11px] font-bold tracking-wider uppercase">이 장면의 다른 큐</p>
+                  <p class="text-muted-foreground/70 text-2xs font-bold tracking-wider uppercase">이 장면의 다른 큐</p>
                   <div class="mt-1 grid gap-1">
                     {#each currentSeg.cues.filter((c) => c.id !== selectedCue.id) as other (other.id)}
                       {@const oColor = trackColor.get(other.trackId)}
                       {@const oTrack = tracks.find((t) => t.id === other.trackId)}
                       <button
                         type="button"
-                        class="hover:bg-accent/50 grid grid-cols-[10px_44px_1fr] items-start gap-1.5 rounded-md px-1 py-1 text-start text-[12.5px] transition-colors"
+                        class="hover:bg-accent/50 grid grid-cols-[10px_44px_1fr] items-start gap-1.5 rounded-md px-1 py-1 text-start text-xs transition-colors"
                         onclick={() => (selectedCueId = other.id)}
                       >
                         <span class="mt-1 size-2 rounded-[3px]" style={`background:${oColor};`}></span>
-                        <span class="text-muted-foreground pt-px text-[10.5px] font-bold">{oTrack?.name}</span>
+                        <span class="text-muted-foreground pt-px text-2xs font-bold">{oTrack?.name}</span>
                         <span class="truncate">
                           {#if other.character}<span class="font-semibold" style={`color:${oColor};`}>{other.character.name} </span>{/if}{other.content}
                         </span>
@@ -1294,10 +1294,10 @@
                   {#if trackCues.length === 0}
                     <span class="text-muted-foreground/50 text-xs">대기</span>
                   {:else}
-                    <span class="grid gap-1 text-[12.5px]">
+                    <span class="grid gap-1 text-xs">
                       {#each trackCues as cue (cue.id)}
                         <button type="button" class="hover:text-primary text-start transition-colors" onclick={() => (selectedCueId = cue.id)}>
-                          <span class="font-mono text-[10.5px] font-bold" style={`color:${color};`}>{cue.cueNumber}</span>
+                          <span class="font-mono text-2xs font-bold" style={`color:${color};`}>{cue.cueNumber}</span>
                           {cue.content}
                         </button>
                       {/each}
@@ -1333,14 +1333,14 @@
             <PlayIcon class="size-4" />
           {/if}
         </button>
-        <span class="font-mono text-[13px] tabular-nums">
+        <span class="font-mono text-sm tabular-nums">
           {fmt(time)} <span class="text-muted-foreground/60">/ {fmt(total)}</span>
         </span>
         <div class="bg-muted flex rounded-lg p-0.5" title={background ? "배경 영상을 연동하는 동안에는 실시간 재생만 지원해요" : undefined}>
           {#each [1, 20, 60] as s (s)}
             <button
               type="button"
-              class="rounded-md px-2 py-0.5 text-[11.5px] font-medium {speed === s
+              class="rounded-md px-2 py-0.5 text-2xs font-medium {speed === s
                 ? 'bg-background shadow-sm'
                 : 'text-muted-foreground hover:text-foreground'} {background && s !== 1 ? 'cursor-not-allowed opacity-35' : ''}"
               disabled={!!background && s !== 1}
@@ -1356,9 +1356,9 @@
             value={Math.round((Math.log(pxm / ZOOM_MIN) / Math.log(ZOOM_MAX / ZOOM_MIN)) * 100)}
             oninput={(event) => void setZoom(ZOOM_MIN * Math.pow(ZOOM_MAX / ZOOM_MIN, Number(event.currentTarget.value) / 100))} />
           <button type="button" class="hover:bg-muted flex size-11 items-center justify-center rounded-md border text-sm font-semibold" aria-label="확대" title="확대 (+)" onclick={() => zoomBy(1.4)}>+</button>
-          <button type="button" class="hover:bg-muted min-h-11 rounded-md border px-3 py-1 text-[11.5px] font-medium" title="전체 보기 (F)" onclick={fitAll}>전체 보기</button>
+          <button type="button" class="hover:bg-muted min-h-11 rounded-md border px-3 py-1 text-2xs font-medium" title="전체 보기 (F)" onclick={fitAll}>전체 보기</button>
         </div>
-        <span class="text-muted-foreground/60 hidden text-[11.5px] 2xl:block">
+        <span class="text-muted-foreground/60 hidden text-2xs 2xl:block">
           Ctrl+휠 확대 · 스페이스 재생 · ←→ 1초 이동 · 키보드로 큐를 추가하려면 목록 보기를 써요{background ? " · 배경 영상 연동 중" : ""}
         </span>
       </div>
@@ -1367,7 +1367,7 @@
         <div class="relative min-w-max pb-2.5" data-tl-inner>
           <!-- 눈금 -->
           <div class="grid" style={`grid-template-columns:${LABEL_W}px 1fr;`}>
-            <div class="bg-card text-muted-foreground/70 sticky left-0 z-10 flex items-center border-e px-2.5 text-[11px] font-semibold">
+            <div class="bg-card text-muted-foreground/70 sticky left-0 z-10 flex items-center border-e px-2.5 text-2xs font-semibold">
               분 (예상)
             </div>
             <div
@@ -1385,7 +1385,7 @@
             >
               {#each ticks as m (m)}
                 <div
-                  class="border-border text-muted-foreground/60 absolute inset-y-0 border-s ps-1 pt-0.5 font-mono text-[10px]"
+                  class="border-border text-muted-foreground/60 absolute inset-y-0 border-s ps-1 pt-0.5 font-mono text-2xs"
                   style={`left:${m * PXM}px;`}
                 >
                   {fmt(m)}
@@ -1396,7 +1396,7 @@
 
           <!-- 막 밴드 -->
           <div class="grid border-t" style={`grid-template-columns:${LABEL_W}px 1fr;`}>
-            <div class="bg-card text-muted-foreground sticky left-0 z-10 flex items-center border-e px-2.5 text-[11.5px] font-bold">
+            <div class="bg-card text-muted-foreground sticky left-0 z-10 flex items-center border-e px-2.5 text-2xs font-bold">
               막 · 장
             </div>
             <div
@@ -1415,7 +1415,7 @@
               {#each actBands as band (band.start)}
                 {@const on = Boolean(currentSeg && currentSeg.start >= band.start && currentSeg.start < band.end)}
                 <div
-                  class="absolute inset-y-[3px] flex items-center overflow-hidden rounded-md border px-2 text-[11px] font-bold whitespace-nowrap
+                  class="absolute inset-y-[3px] flex items-center overflow-hidden rounded-md border px-2 text-2xs font-bold whitespace-nowrap
                     {on ? 'border-primary/40 bg-primary/15 text-primary' : 'bg-muted/60 text-muted-foreground'}"
                   style={`left:${band.start * PXM}px;width:${(band.end - band.start) * PXM - 3}px;`}
                 >
@@ -1428,7 +1428,7 @@
           <!-- 배경 영상 레인 — 장·막 구성에서 장면에 연결한 영상이 그 장면의 시간 동안 깔린다(음악·큐와 무관). -->
           {#if !background && segments.some((seg) => sceneVisuals[seg.id])}
             <div class="grid border-t" style={`grid-template-columns:${LABEL_W}px 1fr;`}>
-              <div class="bg-card text-muted-foreground sticky left-0 z-10 flex items-center border-e px-2.5 text-[11.5px] font-bold" title="장면에 연결한 배경 영상">
+              <div class="bg-card text-muted-foreground sticky left-0 z-10 flex items-center border-e px-2.5 text-2xs font-bold" title="장면에 연결한 배경 영상">
                 배경 영상
               </div>
               <div class="relative h-[28px]" style={`width:${total * PXM}px;`}>
@@ -1436,7 +1436,7 @@
                   {@const visual = sceneVisuals[seg.id]}
                   {#if visual}
                     <div
-                      class="absolute inset-y-[3px] flex items-center gap-1 overflow-hidden rounded-md border border-pink-500/40 bg-pink-500/10 px-1.5 text-[10.5px] whitespace-nowrap text-pink-700 dark:text-pink-300"
+                      class="absolute inset-y-[3px] flex items-center gap-1 overflow-hidden rounded-md border border-pink-500/40 bg-pink-500/10 px-1.5 text-2xs whitespace-nowrap text-pink-700 dark:text-pink-300"
                       style={`left:${seg.start * PXM}px;width:${Math.max(4, seg.dur * PXM - 3)}px;`}
                       title={`${seg.title} · ${visual.label ?? "배경 영상"}${visual.loop ? " (장면이 끝날 때까지 반복)" : ""}`}
                     >
@@ -1451,7 +1451,7 @@
           <!-- 대본 블록 레인 — 대본이 타임라인에서 언제 보이는지. 끌어서 옮기고 끝을 끌어 길이 조절 -->
           {#if blockClips.length > 0}
             <div class="grid border-t" style={`grid-template-columns:${LABEL_W}px 1fr;`}>
-              <div class="bg-card text-muted-foreground sticky left-0 z-10 flex items-center border-e px-2.5 text-[11.5px] font-bold">
+              <div class="bg-card text-muted-foreground sticky left-0 z-10 flex items-center border-e px-2.5 text-2xs font-bold">
                 대본
               </div>
               <div class="relative h-[32px]" style={`width:${total * PXM}px;`}>
@@ -1462,7 +1462,7 @@
                   {@const onAir = time * 60000 >= clip.startMs && time * 60000 < clip.startMs + clip.durationMs}
                   <button
                     type="button"
-                    class="absolute inset-y-[3px] flex items-center gap-1 overflow-hidden rounded-md border px-1.5 text-[10.5px] whitespace-nowrap
+                    class="absolute inset-y-[3px] flex items-center gap-1 overflow-hidden rounded-md border px-1.5 text-2xs whitespace-nowrap
                       {canEditBlocks ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'}
                       {selected ? 'outline-2 outline-offset-1' : ''}
                       {clip.timed ? '' : 'border-dashed opacity-75'}"
@@ -1479,7 +1479,7 @@
                     onpointerup={canEditBlocks ? (e) => blockDragEnd(e, clip) : undefined}
                   >
                     {#if clip.block.character}
-                      <span class="shrink-0 text-[10px] font-bold" style={`color:${color};`}>{clip.block.character.name}</span>
+                      <span class="shrink-0 text-2xs font-bold" style={`color:${color};`}>{clip.block.character.name}</span>
                     {/if}
                     <span class="text-muted-foreground truncate">{clip.block.text}</span>
                     {#if canEditBlocks}
@@ -1514,11 +1514,11 @@
               <div class="bg-card sticky left-0 z-10 flex flex-col justify-center border-e px-2.5">
                 <span class="flex items-center gap-1">
                   <span class="size-2 shrink-0 rounded-[3px]" style={`background:${color};`}></span>
-                  <span class="text-muted-foreground truncate text-[11.5px] font-bold">{track.name}</span>
+                  <span class="text-muted-foreground truncate text-2xs font-bold">{track.name}</span>
                   {#if expandable}
                     <button
                       type="button"
-                      class="text-muted-foreground/70 hover:text-foreground ms-auto inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-0.5 text-[9.5px] font-semibold leading-none"
+                      class="text-muted-foreground/70 hover:text-foreground ms-auto inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-0.5 text-2xs font-semibold leading-none"
                       title={isExpanded ? "인물별 레인 접기" : "인물별 레인 펼치기"}
                       aria-label={isExpanded ? "인물별 레인 접기" : `인물 ${chars.list.length}명 레인 펼치기`}
                       aria-expanded={isExpanded}
@@ -1530,7 +1530,7 @@
                   {/if}
                 </span>
                 {#if track.ownerMembership}
-                  <span class="text-muted-foreground/60 truncate ps-3.5 text-[9.5px] leading-tight">
+                  <span class="text-muted-foreground/60 truncate ps-3.5 text-2xs leading-tight">
                     {track.ownerMembership.user.name}
                   </span>
                 {/if}
@@ -1551,7 +1551,7 @@
                       {@const dragging = clipDrag?.cueId === clip.cue.id}
                       <button
                         type="button"
-                        class="absolute inset-y-1 flex items-center gap-1 overflow-hidden rounded-md border px-1.5 text-[11px] whitespace-nowrap
+                        class="absolute inset-y-1 flex items-center gap-1 overflow-hidden rounded-md border px-1.5 text-2xs whitespace-nowrap
                           {canAdd && (onReorderCue || onMoveCue) ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'}
                           {selected ? 'outline-2 outline-offset-1' : ''}"
                         style={`left:${clip.left}px;width:${clip.width}px;--clip:${color};
@@ -1567,9 +1567,9 @@
                         onpointermove={canAdd && (onReorderCue || onMoveCue) ? clipDragMove : undefined}
                         onpointerup={canAdd && (onReorderCue || onMoveCue) ? (e) => clipDragEnd(e, clip.cue, seg) : undefined}
                       >
-                        <span class="shrink-0 font-mono text-[10.5px] font-bold" style={`color:${color};`}>{clip.cue.cueNumber}</span>
+                        <span class="shrink-0 font-mono text-2xs font-bold" style={`color:${color};`}>{clip.cue.cueNumber}</span>
                         {#if clip.cue.character}
-                          <span class="shrink-0 text-[10px] font-semibold" style={`color:${color};`}>{clip.cue.character.name}</span>
+                          <span class="shrink-0 text-2xs font-semibold" style={`color:${color};`}>{clip.cue.character.name}</span>
                         {/if}
                         <span class="text-muted-foreground truncate">{clip.cue.content}</span>
                         {#if canAdd && onResizeCue && !clip.cue.fromComposition}
@@ -1593,7 +1593,7 @@
               {#each subLanes as lane (lane.key)}
                 <div class="grid {dim ? 'opacity-30' : ''} transition-opacity" style={`grid-template-columns:${LABEL_W}px 1fr;`}>
                   <div class="bg-card sticky left-0 z-10 flex items-center border-e ps-5 pe-2.5">
-                    <span class="text-muted-foreground/80 truncate text-[10.5px] font-semibold">{lane.name}</span>
+                    <span class="text-muted-foreground/80 truncate text-2xs font-semibold">{lane.name}</span>
                   </div>
                   <!-- 빈 곳 클릭은 마우스 전용 보조 동작이에요. 키보드로는 목록 보기의 큐 추가 버튼을 써요 -->
               <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -1608,7 +1608,7 @@
                         {@const selected = selectedCueId === clip.cue.id}
                         <button
                           type="button"
-                          class="absolute inset-y-[3px] flex cursor-pointer items-center gap-1 overflow-hidden rounded-md border px-1.5 text-[10.5px] whitespace-nowrap
+                          class="absolute inset-y-[3px] flex cursor-pointer items-center gap-1 overflow-hidden rounded-md border px-1.5 text-2xs whitespace-nowrap
                             {selected ? 'outline-2 outline-offset-1' : ''}"
                           style={`left:${clip.left}px;width:${clip.width}px;
                             border-style:${clip.timed ? "solid" : "dashed"};
@@ -1618,7 +1618,7 @@
                           title={`${clip.cue.cueNumber} · ${lane.name} — ${clip.cue.content}`}
                           onclick={() => pickCue(clip.cue, seg)}
                         >
-                          <span class="shrink-0 font-mono text-[10px] font-bold" style={`color:${color};`}>{clip.cue.cueNumber}</span>
+                          <span class="shrink-0 font-mono text-2xs font-bold" style={`color:${color};`}>{clip.cue.cueNumber}</span>
                           <span class="text-muted-foreground truncate">{clip.cue.content}</span>
                         </button>
                       {/each}
@@ -1632,7 +1632,7 @@
           <!-- 자석 보조선 — 끌던 클립이 달라붙을 자리 -->
           {#if snapGuideMin !== null}
             <div class="pointer-events-none absolute top-0 bottom-0 z-30 w-0 border-s border-dashed border-pink-500" style={`left:${LABEL_W + snapGuideMin * PXM}px;`}>
-              <span class="absolute top-0.5 left-1 rounded bg-pink-500 px-1 py-px font-mono text-[10px] text-white">{fmt(snapGuideMin)}</span>
+              <span class="absolute top-0.5 left-1 rounded bg-pink-500 px-1 py-px font-mono text-2xs text-white">{fmt(snapGuideMin)}</span>
             </div>
           {/if}
 
@@ -1650,7 +1650,7 @@
       </div>
     </div>
 
-    <p class="text-muted-foreground/60 text-center text-[11.5px]">
+    <p class="text-muted-foreground/60 text-center text-2xs">
       실선 큐는 지정한 시각에, 점선 큐는 순서에 맞춰 자동으로 놓여요 · 큐를 끌어 옮기면 재생 위치·다른 클립에 자석처럼 붙고(Shift = 자석 끔), 오른쪽 끝을 끌어 길이를 조절할 수 있어요{onAddCue
         ? " · 빈 레인을 누르면 큐를 추가해요"
         : ""}{canEditBlocks ? " · 대본 블록도 같은 방식으로 옮길 수 있어요" : ""}
@@ -1700,7 +1700,7 @@
         >
           <XIcon class="size-4" />
           종료
-          <kbd class="rounded bg-zinc-800 px-1.5 text-[10px] text-zinc-400">ESC</kbd>
+          <kbd class="rounded bg-zinc-800 px-1.5 text-2xs text-zinc-400">ESC</kbd>
         </button>
         <span class="ms-auto font-mono text-lg tabular-nums">
           {fmt(time)} <span class="text-zinc-500">/ {fmt(total)}</span>
@@ -1775,7 +1775,7 @@
         </div>
 
         <div class="w-full self-center rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4">
-          <p class="mb-3 text-[11px] font-bold tracking-wider text-zinc-500 uppercase">현재 위치 — 트랙별 큐</p>
+          <p class="mb-3 text-2xs font-bold tracking-wider text-zinc-500 uppercase">현재 위치 — 트랙별 큐</p>
           <div class="grid gap-2.5">
             {#each tracks as track (track.id)}
               {@const color = trackColor.get(track.id)}
@@ -1787,7 +1787,7 @@
                 {#if trackCues.length === 0}
                   <span class="pt-0.5 text-sm text-zinc-600">대기</span>
                 {:else}
-                  <span class="grid gap-1 text-[15px] leading-snug">
+                  <span class="grid gap-1 text-base leading-snug">
                     {#each trackCues as cue (cue.id)}
                       <span>
                         <span class="font-mono text-xs font-bold" style={`color:${color};`}>{cue.cueNumber}</span>

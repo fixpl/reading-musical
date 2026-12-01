@@ -66,7 +66,7 @@
 
 <svelte:head><title>내 지원 현황 — 아트브릿지</title></svelte:head>
 <PageContainer class="min-w-0 max-w-4xl space-y-6">
-  <PageHeader title="내 지원 현황" description="보낸 지원서와 공연팀의 안내를 확인해요. 참여가 확정되면 내 공연에서 준비를 시작할 수 있어요.">{#snippet actions()}<Button href="/app/opportunities" variant="outline" class="min-h-11">참여할 공연 찾기</Button>{/snippet}</PageHeader>
+  <PageHeader title="내 지원 현황">{#snippet actions()}<Button href="/app/opportunities" variant="outline" class="min-h-11">참여할 공연 찾기</Button>{/snippet}</PageHeader>
   {#if announcement}<p role="status" class="rounded-lg border border-primary/25 bg-primary/5 p-4 text-sm leading-7">{announcement}</p>{/if}
   {#if needsRefresh && !selected}<div class="rounded-xl border p-4"><p class="text-sm leading-7">지원 상태가 바뀌었을 수 있어요. 최신 현황을 확인해 주세요.</p><Button variant="outline" class="mt-3 min-h-11" onclick={() => load()}>지원 현황 다시 확인</Button></div>{/if}
   {#if loading}<LoadingBlock lines={7} class="rounded-xl border bg-card p-5" />

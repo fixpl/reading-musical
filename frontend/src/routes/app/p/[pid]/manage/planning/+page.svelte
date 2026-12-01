@@ -155,7 +155,7 @@
 <ConfirmDialog bind:this={confirmation} />
 
 <div class="mx-auto grid w-full max-w-3xl gap-6">
-  <PageHeader title="기획 메모" description="공연 구성·인원·예산과 협의 내용을 기록해요. 공연 신청에서 옮긴 기획 내용도 여기에 모여요." />
+  <PageHeader title="기획 메모" />
 
   <!-- 새 메모 작성 -->
   {#if !loading && !forbidden && !loadError}
@@ -200,7 +200,7 @@
               </Button>
             </div>
           {:else}
-            <p class="text-[15px] leading-relaxed whitespace-pre-wrap">{memo.body}</p>
+            <p class="text-base leading-relaxed whitespace-pre-wrap">{memo.body}</p>
             <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
               {#if memo.inquiry}
                 <Badge variant="secondary" class="font-normal">공연 신청 · {memo.inquiry.orgName}</Badge>

@@ -167,7 +167,7 @@
     const status = myAttendance(event)?.status;
     if (status === "ACCEPTED") return "bg-primary/15 text-primary";
     if (status === "DECLINED") return "bg-muted text-muted-foreground line-through";
-    if (status === "TENTATIVE") return "bg-amber-500/15 text-amber-700 dark:text-amber-300";
+    if (status === "TENTATIVE") return "bg-warning/15 text-foreground";
     return "border-border text-muted-foreground border bg-transparent";
   }
 
@@ -594,7 +594,7 @@
     {@const groups = attendanceGroups(event)}
     <div class="bg-muted/50 mt-2 grid gap-1.5 rounded-xl px-4 py-3 text-sm">
       <p>
-        <span class="font-medium text-emerald-600">참석 {groups.ACCEPTED.length}</span>
+        <span class="text-success font-medium">참석 {groups.ACCEPTED.length}</span>
         <span class="text-muted-foreground"> — {groups.ACCEPTED.join(", ") || "아직 없어요"}</span>
       </p>
       <p>
@@ -618,7 +618,7 @@
 </svelte:head>
 
 <PageContainer class="min-w-0 space-y-4">
-  <PageHeader title="공연 일정" description={`${title} · 리딩과 연습 시간, 장소를 확인해요.`}>
+  <PageHeader title="공연 일정" description={title}>
     {#snippet actions()}
       {#if linkedEventId}
         <Button href={`/app/p/${pid}/schedule`} variant="outline" size="touch">전체 일정 보기</Button>
@@ -677,9 +677,9 @@
           </div>
         </div>
 
-        <div class="text-muted-foreground/70 mt-3 grid grid-cols-7 text-center text-[11px] font-semibold">
+        <div class="text-muted-foreground/70 mt-3 grid grid-cols-7 text-center text-2xs font-semibold">
           {#each ["일", "월", "화", "수", "목", "금", "토"] as weekday, i (weekday)}
-            <span class="py-1 {i === 0 ? 'text-red-400' : ''}">{weekday}</span>
+            <span class="py-1 {i === 0 ? 'text-destructive' : ''}">{weekday}</span>
           {/each}
         </div>
         <div class="border-border/60 grid min-w-0 grid-cols-7 overflow-hidden rounded-xl border">
@@ -694,19 +694,19 @@
               onclick={() => (selectedKey = cell.key)}
             >
               <span
-                class="flex size-5 items-center justify-center rounded-full text-[11px]
+                class="flex size-5 items-center justify-center rounded-full text-2xs
                   {cell.isToday ? 'bg-primary text-primary-foreground font-bold' : ''}"
               >
                 {cell.day}
               </span>
-              {#if cell.events.length}<span class="text-muted-foreground mt-1 text-[11px] sm:hidden">{cell.events.length}건</span>{/if}
+              {#if cell.events.length}<span class="text-muted-foreground mt-1 text-2xs sm:hidden">{cell.events.length}건</span>{/if}
               {#each cell.events.slice(0, 2) as event (event.id)}
-                <span class="hidden min-w-0 truncate rounded-sm sm:block px-1 text-[10px] font-medium {chipStyle(event)}">
+                <span class="hidden min-w-0 truncate rounded-sm sm:block px-1 text-2xs font-medium {chipStyle(event)}">
                   {event.title}
                 </span>
               {/each}
               {#if cell.events.length > 2}
-                <span class="text-muted-foreground hidden min-w-0 px-1 text-[10px] sm:block">+{cell.events.length - 2}</span>
+                <span class="text-muted-foreground hidden min-w-0 px-1 text-2xs sm:block">+{cell.events.length - 2}</span>
               {/if}
             </button>
           {/each}
@@ -715,7 +715,7 @@
         <div class="text-muted-foreground mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs">
           <span><span class="bg-primary/15 text-primary rounded-sm px-1.5 py-0.5 font-medium">일정</span> 참석</span>
           <span><span class="border-border rounded-sm border px-1.5 py-0.5">일정</span> 응답 대기</span>
-          <span><span class="rounded-sm bg-amber-500/15 px-1.5 py-0.5 text-amber-700 dark:text-amber-300">일정</span> 미정</span>
+          <span><span class="bg-warning/15 text-foreground rounded-sm px-1.5 py-0.5">일정</span> 미정</span>
           <span><span class="bg-muted text-muted-foreground rounded-sm px-1.5 py-0.5 line-through">일정</span> 불참</span>
         </div>
       </div>
@@ -744,7 +744,7 @@
                     {EVENT_TYPE_LABELS[event.type] ?? event.type}
                   </Badge>
                   <span class="min-w-0 break-words text-sm font-semibold">{event.title}</span>
-                  <Badge variant="secondary" class="whitespace-normal text-[10px]">{scheduleAttendanceSummary(event.attendances)}</Badge>
+                  <Badge variant="secondary" class="whitespace-normal text-2xs">{scheduleAttendanceSummary(event.attendances)}</Badge>
                 </div>
                 <p class="text-muted-foreground mt-1 text-xs">
                   {eventRangeText(event)}
@@ -779,7 +779,7 @@
             <div class="flex flex-wrap items-center gap-2">
               <Badge variant="outline">{EVENT_TYPE_LABELS[event.type] ?? event.type}</Badge>
               <span class="font-semibold">{event.title}</span>
-              <Badge variant="secondary" class="whitespace-normal text-[10px]">{scheduleAttendanceSummary(event.attendances)}</Badge>
+              <Badge variant="secondary" class="whitespace-normal text-2xs">{scheduleAttendanceSummary(event.attendances)}</Badge>
             </div>
             <p class="text-muted-foreground mt-1 text-sm">
               {eventRangeText(event)}
@@ -805,7 +805,7 @@
             <Badge variant="outline" class="shrink-0">{EVENT_TYPE_LABELS[event.type] ?? event.type}</Badge>
             <div class="min-w-0 flex-1">
               <p class="break-words text-sm font-medium">{event.title}</p>
-              <Badge variant="secondary" class="whitespace-normal text-[10px]">{scheduleAttendanceSummary(event.attendances)}</Badge>
+              <Badge variant="secondary" class="whitespace-normal text-2xs">{scheduleAttendanceSummary(event.attendances)}</Badge>
               {@render eventDetails(event)}
               <p class="text-muted-foreground text-xs">{eventRangeText(event)}</p>
             </div>
@@ -961,7 +961,7 @@
             {/each}
           </fieldset>
         {:else if !attendeeError}
-          <p class="text-muted-foreground text-sm">추가할 멤버이 없어요. 현재 멤버는 모두 이 일정에 배정됐어요.</p>
+          <p class="text-muted-foreground text-sm">추가할 멤버가 없어요. 현재 멤버는 모두 이 일정에 배정됐어요.</p>
         {/if}
         {#if attendeeError}<p role="alert" class="text-destructive text-sm">{attendeeError}</p>{/if}
       </div>

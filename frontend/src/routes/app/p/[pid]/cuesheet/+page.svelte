@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { NativeSelect } from "$lib/components/ui/native-select";
     import { cuesheetCsv, downloadText } from "$lib/domain/cuesheet-export";
   import ImportDialog from "$lib/components/app/cuesheet-import-dialog.svelte";
   import { goto } from "$app/navigation";
@@ -116,9 +117,9 @@
     "var(--chart-3)",
     "var(--chart-4)",
     "var(--chart-5)",
-    "oklch(0.606 0.25 292.717)",
-    "oklch(0.645 0.246 16.439)",
-    "oklch(0.6 0.118 184.704)"
+    "var(--cue-track-6)",
+    "var(--cue-track-7)",
+    "var(--cue-track-8)"
   ];
 
   let confirmation: { ask: ConfirmAsk };
@@ -902,7 +903,7 @@
   {/if}
   {#if loadError}<p role="alert" class="text-destructive mt-3 text-sm">{loadError} {board ? "현재 표시된 내용은 이전 조회 결과예요." : ""}<Button variant="outline" class="ms-2 min-h-11" onclick={() => load()}>다시 불러오기</Button></p>{/if}
   {#if !initialLoading && model.unplacedCues.length}
-    <details class="mt-3 rounded-xl border border-amber-400/40 bg-amber-400/5 p-3 text-sm">
+    <details class="border-warning/40 bg-warning/5 mt-3 rounded-xl border p-3 text-sm">
       <summary class="min-h-11 cursor-pointer font-medium">현재 공연 구성에 배치되지 않은 큐 {model.unplacedCues.length}개</summary>
       <p class="text-muted-foreground mb-2">연결 장면이 없거나 장면 시간 밖에 있는 큐예요. 장면 연결과 장면 길이를 확인해 주세요. 현재 타임라인과 내보내기에는 포함되지 않아요.</p>
       {#each model.unplacedCues as cue (cue.id)}<button type="button" class="block min-h-11 w-full rounded-lg px-2 text-start hover:bg-muted" disabled={!editableSet.has(cue.trackId)} onclick={() => openEditCue(cue)}>{trackName(cue.trackId)} · {cue.cueNumber} · {cue.content}</button>{/each}
@@ -1013,7 +1014,7 @@
       <p class="print-only mb-2 hidden px-1 text-sm font-semibold">{title} 큐시트 · {new Date().toLocaleDateString("ko-KR")} 출력</p>
       <table class="w-full min-w-[720px] text-sm">
         <thead>
-          <tr class="text-muted-foreground/80 border-b text-start text-[11px] font-bold tracking-wider uppercase">
+          <tr class="text-muted-foreground/80 border-b text-start text-2xs font-bold tracking-wider uppercase">
             <th class="px-4 py-2.5 text-start">큐</th>
             <th class="px-3 py-2.5 text-start">트랙</th>
             <th class="px-3 py-2.5 text-start">내용</th>
@@ -1024,7 +1025,7 @@
         <tbody>
           {#each sceneGroups as [sceneId, group] (sceneId)}
             <tr class="bg-muted/50">
-              <td colspan="5" class="text-muted-foreground px-4 py-1.5 text-[11px] font-bold tracking-wide uppercase">
+              <td colspan="5" class="text-muted-foreground px-4 py-1.5 text-2xs font-bold tracking-wide uppercase">
                 {group.label}
               </td>
             </tr>
@@ -1039,7 +1040,7 @@
                   {onlyMine && !mine ? 'opacity-35' : ''}"
                 onclick={() => mine && openEditCue(cue)}
               >
-                <td class="px-4 py-2.5 font-mono text-[13px] font-bold whitespace-nowrap tabular-nums" style={`color:${color};`}>
+                <td class="px-4 py-2.5 font-mono text-sm font-bold whitespace-nowrap tabular-nums" style={`color:${color};`}>
                   {#if mine}
                     <button type="button" class="focus-visible:ring-ring rounded font-bold focus-visible:ring-2 focus-visible:outline-none" aria-label={`${cue.cueNumber} 큐 수정`}>{cue.cueNumber}</button>
                   {:else}
@@ -1067,7 +1068,7 @@
           {/each}
         </tbody>
       </table>
-      <p class="text-muted-foreground/60 border-t px-4 py-2 text-[11.5px]">
+      <p class="text-muted-foreground/60 border-t px-4 py-2 text-2xs">
         {#if canEditSomething}
           {onlyMine ? "흐린 행은 맥락을 보여 주는 다른 사람의 큐예요 · " : ""}내 트랙 행만 눌러서 수정할 수 있어요
         {:else}
@@ -1311,8 +1312,8 @@
         <div class="border-border/60 flex items-center gap-3 rounded-xl border px-3 py-2.5">
           <span class="size-2.5 shrink-0 rounded-full" style={`background: ${PALETTE[index % PALETTE.length]};`}></span>
           <span class="min-w-0 flex-1 truncate text-sm font-medium">{track.name}</span>
-          <select
-            class="border-input bg-background min-h-11 max-w-36 rounded-md border px-2 text-xs"
+          <NativeSelect
+            class="max-w-36"
             aria-label={`${track.name} 담당자`}
             value={track.ownerMembership?.id ?? ""}
             onchange={(event) => setTrackOwner(track, event.currentTarget.value)}
@@ -1321,7 +1322,7 @@
             {#each people as person (person.id)}
               <option value={person.id}>{person.user.name}</option>
             {/each}
-          </select>
+          </NativeSelect>
           <Button
             variant="ghost"
             size="sm"
@@ -1337,8 +1338,8 @@
     <form class="border-border/60 grid gap-3 rounded-xl border border-dashed p-3" onsubmit={addTrack}>
       <div class="grid grid-cols-2 gap-2">
         <Input bind:value={newTrackName} maxlength={40} placeholder="새 트랙 이름" />
-        <select
-          class="border-input bg-background min-h-11 rounded-md border px-2 text-sm"
+        <NativeSelect
+         
           aria-label="새 트랙 담당자"
           bind:value={newTrackOwner}
           onchange={(event) => {
@@ -1350,7 +1351,7 @@
           {#each people as person (person.id)}
             <option value={person.id}>{person.user.name}</option>
           {/each}
-        </select>
+        </NativeSelect>
       </div>
       <div class="flex items-center justify-between gap-2">
         <Button

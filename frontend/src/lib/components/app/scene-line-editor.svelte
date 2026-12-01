@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { NativeSelect } from "$lib/components/ui/native-select";
   import { toast } from "svelte-sonner";
   import { ApiError, apiRequest } from "$lib/api/client";
   import { Button } from "$lib/components/ui/button";
@@ -20,7 +21,7 @@
     { value: "DIALOGUE", label: "대사" }, { value: "LYRIC", label: "가사" }, { value: "STAGE_DIRECTION", label: "지문" }, { value: "NOTE", label: "제작 메모" }
   ];
   const TYPE_STYLE: Record<LineType, string> = {
-    DIALOGUE: "border-s-primary", LYRIC: "border-s-violet-400", STAGE_DIRECTION: "border-s-zinc-400", NOTE: "border-s-amber-400 bg-amber-500/5"
+    DIALOGUE: "border-s-primary", LYRIC: "border-s-chart-3", STAGE_DIRECTION: "border-s-muted-foreground", NOTE: "border-s-warning bg-warning/5"
   };
 
   let lines = $state<Line[]>([]);
@@ -155,14 +156,14 @@
       {#if draft}
         <li class={["rounded-xl border border-s-4 p-3", TYPE_STYLE[draft.type]]}>
           <div class="flex flex-wrap items-center gap-2">
-            <select class="bg-background h-11 rounded-lg border px-2 text-sm" bind:value={draft.type} disabled={!canEdit || busyId === line.id} aria-label={`${index + 1}번째 줄 종류`}>
+            <NativeSelect bind:value={draft.type} disabled={!canEdit || busyId === line.id} aria-label={`${index + 1}번째 줄 종류`}>
               {#each TYPES as type (type.value)}<option value={type.value}>{type.label}</option>{/each}
-            </select>
+            </NativeSelect>
             {#if hasSpeaker(draft.type)}
-              <select class="bg-background h-11 min-w-0 flex-1 rounded-lg border px-2 text-sm" bind:value={draft.characterId} disabled={!canEdit || busyId === line.id} aria-label={`${index + 1}번째 줄 화자`}>
+              <NativeSelect class="min-w-0 flex-1" bind:value={draft.characterId} disabled={!canEdit || busyId === line.id} aria-label={`${index + 1}번째 줄 화자`}>
                 <option value="">화자 없음(해설)</option>
                 {#each roles as role (role.id)}<option value={role.id}>{role.name}</option>{/each}
-              </select>
+              </NativeSelect>
             {/if}
             {#if line.cueLabel && draft.characterId === (line.character?.id ?? "")}<span class="text-muted-foreground text-xs">{line.cueLabel}</span>{/if}
           </div>
@@ -190,14 +191,14 @@
     <form class="bg-muted/30 space-y-2 rounded-xl border border-dashed p-3" onsubmit={add}>
       <p class="text-sm font-semibold">줄 추가 (맨 끝)</p>
       <div class="flex flex-wrap gap-2">
-        <select class="bg-background h-11 rounded-lg border px-2 text-sm" bind:value={newType} aria-label="새 줄 종류">
+        <NativeSelect bind:value={newType} aria-label="새 줄 종류">
           {#each TYPES as type (type.value)}<option value={type.value}>{type.label}</option>{/each}
-        </select>
+        </NativeSelect>
         {#if hasSpeaker(newType)}
-          <select class="bg-background h-11 min-w-0 flex-1 rounded-lg border px-2 text-sm" bind:value={newRole} aria-label="새 줄 화자">
+          <NativeSelect class="min-w-0 flex-1" bind:value={newRole} aria-label="새 줄 화자">
             <option value="">화자 없음(해설)</option>
             {#each roles as role (role.id)}<option value={role.id}>{role.name}</option>{/each}
-          </select>
+          </NativeSelect>
         {/if}
       </div>
       <Textarea class="min-h-16 text-base" rows={2} placeholder="새 줄 내용" bind:value={newText} disabled={adding} />

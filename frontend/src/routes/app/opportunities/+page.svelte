@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { NativeSelect } from "$lib/components/ui/native-select";
   import { untrack } from "svelte";
   import { page } from "$app/state";
   import { goto } from "$app/navigation";
@@ -66,12 +67,12 @@
 
 <svelte:head><title>참여할 공연 찾기 — 아트브릿지</title></svelte:head>
 <PageContainer class="min-w-0 space-y-6">
-  <PageHeader title="참여할 공연 찾기" description="모집 내용을 살펴보고 배우나 스태프로 지원해요. 참여는 공연팀의 확인을 거쳐 확정돼요.">
+  <PageHeader title="참여할 공연 찾기" description="참여는 공연팀의 확인을 거쳐 확정돼요.">
     {#snippet actions()}<Button href="/app/applications" variant="outline" class="min-h-11">내 지원 현황</Button>{/snippet}
   </PageHeader>
   <form class="grid min-w-0 items-end gap-3 rounded-xl border bg-card p-4 sm:grid-cols-[minmax(0,1fr)_10rem_auto]" onsubmit={submitSearch}>
     <div class="min-w-0 space-y-2"><Label for="opportunity-search">공연·모집 이름</Label><Input id="opportunity-search" class="min-h-11" maxlength={120} placeholder="찾고 싶은 공연이나 모집 이름" bind:value={search} /></div>
-    <div class="space-y-2"><Label for="opportunity-role">참여 분야</Label><select id="opportunity-role" class="border-input bg-background focus-visible:outline-ring min-h-11 w-full rounded-lg border px-3 text-sm focus-visible:outline-2" bind:value={role}><option value="">전체</option><option value="ACTOR">배우</option><option value="STAFF">스태프</option></select></div>
+    <div class="space-y-2"><Label for="opportunity-role">참여 분야</Label><NativeSelect id="opportunity-role" class="w-full" bind:value={role}><option value="">전체</option><option value="ACTOR">배우</option><option value="STAFF">스태프</option></NativeSelect></div>
     <Button type="submit" class="min-h-11"><Search class="size-4" aria-hidden="true" />검색</Button>
   </form>
   <p class="text-muted-foreground text-xs leading-6">가입할 때 고른 활동 분야와 달라도 모집 조건을 확인하고 지원할 수 있어요.</p>

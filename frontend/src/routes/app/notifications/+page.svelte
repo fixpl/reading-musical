@@ -127,7 +127,7 @@
   </p>
 {/snippet}
 
-<PageHeader title="알림" description="공연의 변경 사항과 새 소식을 확인해요." />
+<PageHeader title="알림" />
 {#if actionError}<p role="alert" class="mb-3 text-sm leading-6 text-destructive">{actionError}</p>{/if}
 {#if resultMessage}<p role="status" class="mb-3 text-sm leading-6">{resultMessage}</p>{/if}
 

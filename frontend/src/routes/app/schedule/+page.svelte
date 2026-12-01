@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { NativeSelect } from "$lib/components/ui/native-select";
   import { onMount } from "svelte";
   import { toast } from "svelte-sonner";
   import * as Dialog from "$lib/components/ui/dialog";
@@ -206,7 +207,7 @@
   function chipStyle(status: MyAttendance["status"]) {
     if (status === "ACCEPTED") return "bg-primary/15 text-primary";
     if (status === "DECLINED") return "bg-muted text-muted-foreground line-through";
-    if (status === "TENTATIVE") return "bg-amber-500/15 text-amber-700 dark:text-amber-300";
+    if (status === "TENTATIVE") return "bg-warning/10 text-warning";
     return "border-border text-muted-foreground border bg-transparent";
   }
 
@@ -477,7 +478,7 @@
 </svelte:head>
 
 <PageContainer class="min-w-0 space-y-4">
-  <PageHeader title="내 일정" description="참여하는 공연 일정과 나만 보는 개인 일정을 확인해요.">
+  <PageHeader title="내 일정">
     {#snippet actions()}
       <div class="bg-muted flex rounded-lg p-0.5" role="group" aria-label="일정 보기 방식">
         <button type="button" class="min-h-11 rounded-md px-3 text-sm font-medium {view === 'list' ? 'bg-background shadow-sm' : 'text-muted-foreground'}" aria-pressed={view === "list"} onclick={() => view = "list"}>목록</button>
@@ -491,7 +492,7 @@
     <div class="flex flex-wrap gap-1" role="group" aria-label="일정 기간">
       {#each PERIODS as period (period.value)}<Button variant={view === "list" && listPeriod === period.value ? "secondary" : "ghost"} class="min-h-11" aria-pressed={view === "list" && listPeriod === period.value} onclick={() => { listPeriod = period.value; view = "list"; }}>{period.label}</Button>{/each}
     </div>
-    <label class="grid min-w-0 flex-1 basis-40 gap-1 text-xs sm:max-w-60">공연별로 보기<select class="bg-background min-h-11 min-w-0 w-full rounded-lg border px-3 text-sm" bind:value={productionFilter}><option value="">모든 공연</option>{#each myProductions as production (production.id)}<option value={production.id}>{production.title}</option>{/each}</select></label>
+    <label class="grid min-w-0 flex-1 basis-40 gap-1 text-xs sm:max-w-60">공연별로 보기<NativeSelect class="min-w-0 w-full" bind:value={productionFilter}><option value="">모든 공연</option>{#each myProductions as production (production.id)}<option value={production.id}>{production.title}</option>{/each}</NativeSelect></label>
   </div>
   {#if productionsError}<ErrorPanel class="[&_button]:min-h-11" message={productionsError} onRetry={() => load()} />{/if}
 
@@ -517,9 +518,9 @@
           </div>
         </div>
 
-        <div class="text-muted-foreground/70 mt-3 grid grid-cols-7 text-center text-[11px] font-semibold">
+        <div class="text-muted-foreground/70 mt-3 grid grid-cols-7 text-center text-2xs font-semibold">
           {#each ["일", "월", "화", "수", "목", "금", "토"] as weekday, i (weekday)}
-            <span class="py-1 {i === 0 ? 'text-red-700 dark:text-red-400' : ''}">{weekday}</span>
+            <span class="py-1 {i === 0 ? 'text-destructive' : ''}">{weekday}</span>
           {/each}
         </div>
         <div class="border-border/60 grid min-w-0 grid-cols-7 overflow-hidden rounded-xl border">
@@ -534,23 +535,23 @@
               onclick={() => (selectedKey = cell.key)}
             >
               <span
-                class="flex size-5 items-center justify-center rounded-full text-[11px]
+                class="flex size-5 items-center justify-center rounded-full text-2xs
                   {cell.isToday ? 'bg-primary text-primary-foreground font-bold' : ''}"
               >
                 {cell.day}
               </span>
-              <span class="text-muted-foreground mt-1 text-[11px] sm:hidden">{cell.events.length ? `공연 ${cell.events.length}` : ""}</span>
-              {#if cell.blocks.length}<span class="text-amber-700 text-[11px] dark:text-amber-300 sm:hidden">개인 {cell.blocks.length}</span>{/if}
+              <span class="text-muted-foreground mt-1 text-2xs sm:hidden">{cell.events.length ? `공연 ${cell.events.length}` : ""}</span>
+              {#if cell.blocks.length}<span class="text-warning text-2xs sm:hidden">개인 {cell.blocks.length}</span>{/if}
               {#each cell.blocks.slice(0, 1) as block (block.id)}
-                <span class="hidden min-w-0 truncate rounded-sm sm:block bg-red-500/15 px-1 text-[11px] font-semibold text-red-700 dark:text-red-300">{blockTitle(block)}</span>
+                <span class="hidden min-w-0 truncate rounded-sm sm:block bg-destructive/10 px-1 text-2xs font-semibold text-destructive">{blockTitle(block)}</span>
               {/each}
               {#each cell.events.slice(0, 2) as attendance (attendance.id)}
-                <span class="hidden min-w-0 truncate rounded-sm sm:block px-1 text-[11px] font-medium {chipStyle(attendance.status)}">
+                <span class="hidden min-w-0 truncate rounded-sm sm:block px-1 text-2xs font-medium {chipStyle(attendance.status)}">
                   {attendance.event.title}
                 </span>
               {/each}
               {#if cell.events.length > 2}
-                <span class="text-muted-foreground hidden min-w-0 px-1 text-[11px] sm:block">+{cell.events.length - 2}</span>
+                <span class="text-muted-foreground hidden min-w-0 px-1 text-2xs sm:block">+{cell.events.length - 2}</span>
               {/if}
             </button>
           {/each}
@@ -559,8 +560,8 @@
         <div class="text-muted-foreground mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs">
           <span><span class="bg-primary/15 text-primary rounded-sm px-1.5 py-0.5 font-medium">일정</span> 참석</span>
           <span><span class="border-border rounded-sm border px-1.5 py-0.5">일정</span> 응답 대기</span>
-          <span><span class="rounded-sm bg-amber-500/15 px-1.5 py-0.5 text-amber-700 dark:text-amber-300">일정</span> 미정</span>
-          <span><span class="rounded-sm bg-red-500/15 px-1.5 py-0.5 font-semibold text-red-700 dark:text-red-300">개인</span> 나만 보는 일정 · 배정 충돌에 반영</span>
+          <span><span class="rounded-sm bg-warning/10 px-1.5 py-0.5 text-warning">일정</span> 미정</span>
+          <span><span class="rounded-sm bg-destructive/10 px-1.5 py-0.5 font-semibold text-destructive">개인</span> 나만 보는 일정 · 배정 충돌에 반영</span>
         </div>
       </div>
 
@@ -585,7 +586,7 @@
                     {EVENT_TYPE_LABELS[attendance.event.type] ?? attendance.event.type}
                   </Badge>
                   <span class="min-w-0 break-words text-sm font-semibold">{attendance.event.title}</span>
-                  <Badge variant="secondary" class="whitespace-normal text-[11px]">{scheduleAttendanceSummary(attendance.event.attendances)}</Badge>
+                  <Badge variant="secondary" class="whitespace-normal text-2xs">{scheduleAttendanceSummary(attendance.event.attendances)}</Badge>
                 </div>
                 <p class="text-muted-foreground mt-1 text-xs">
                   {eventRangeText(attendance.event)}
@@ -611,7 +612,7 @@
             {#each selectedBlocks as block (block.id)}
               <div class="flex min-w-0 flex-wrap items-center gap-2 rounded-lg bg-muted px-3 py-2">
                 <span class="min-w-0 flex-1 basis-40 text-sm">
-                  <span class="block font-semibold text-red-700 dark:text-red-300">{blockTitle(block)}</span>
+                  <span class="block font-semibold text-destructive">{blockTitle(block)}</span>
                   <span class="text-muted-foreground">{timeText(block.startAt)}–{timeText(block.endAt)}</span>
                   {#if block.reason && block.title}
                     <span class="text-muted-foreground ms-1.5">{block.reason}</span>
@@ -642,7 +643,7 @@
               {#each myBlocks as block (block.id)}
                 <div class="flex min-w-0 flex-wrap items-start gap-2 rounded-lg bg-muted px-3 py-2">
                   <span class="min-w-0 flex-1 basis-40 text-sm">
-                    <span class="block font-semibold text-red-700 dark:text-red-300">{blockTitle(block)}</span>
+                    <span class="block font-semibold text-destructive">{blockTitle(block)}</span>
                     <span class="text-muted-foreground">{blockRangeText(block)}</span>
                     {#if block.reason && block.title}
                       <span class="text-muted-foreground block">{block.reason}</span>

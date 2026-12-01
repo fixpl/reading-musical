@@ -112,7 +112,7 @@
       </section>
 
       {#if errorMessage}<p role="alert" class="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm leading-6 text-destructive">{errorMessage}</p>{/if}
-      {#if acceptMessage}<p role="status" class="text-sm font-medium text-emerald-700 dark:text-emerald-400">{acceptMessage}</p>{/if}
+      {#if acceptMessage}<p role="status" class="text-sm font-medium text-success">{acceptMessage}</p>{/if}
 
       {#if invitation.status === "ACCEPTED"}
         <p class="text-muted-foreground text-sm">초대를 이미 수락했어요. 내 공연에서 일정과 대본을 확인해 주세요.</p>

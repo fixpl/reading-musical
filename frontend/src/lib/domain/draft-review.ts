@@ -40,10 +40,16 @@ export function speakers(draft: Draft): string[] {
   return [...names];
 }
 
+// 해설·전체 대사는 배역이 있는 대사로 세지 않는다. 소개문·기획서를 대본으로 잘못 올렸는지 알리는 데 쓴다.
+const NARRATION = new Set(["해설자", "해설", "내레이터", "모두"]);
+
 export function counts(draft: Draft) {
-  let scenes = 0, lines = 0, cues = 0;
-  for (const act of draft.acts) for (const scene of act.scenes) { scenes += 1; lines += scene.lines.length; cues += scene.cues.length; }
-  return { acts: draft.acts.length, scenes, lines, cues };
+  let scenes = 0, lines = 0, cues = 0, spoken = 0;
+  for (const act of draft.acts) for (const scene of act.scenes) {
+    scenes += 1; lines += scene.lines.length; cues += scene.cues.length;
+    spoken += scene.lines.filter((line) => Boolean(line.speaker) && !NARRATION.has(line.speaker as string)).length;
+  }
+  return { acts: draft.acts.length, scenes, lines, cues, spoken };
 }
 
 /** 빈 막은 서버가 거부하므로 장면이 없는 막은 제거한다. */

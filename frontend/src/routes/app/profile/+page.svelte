@@ -293,7 +293,7 @@
 </svelte:head>
 
 <PageContainer size="narrow">
-  <PageHeader title="내 프로필" description="이름과 활동 분야를 확인하고, 필요한 선택 정보를 저장해요." />
+  <PageHeader title="내 프로필" />
   {#if loading}
     <div class="space-y-3 py-2">
       <Skeleton class="h-80 w-full rounded-2xl" />

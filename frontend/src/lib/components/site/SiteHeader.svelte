@@ -10,6 +10,7 @@
   const onStories = $derived(page.url.pathname === "/stories" || page.url.pathname.startsWith("/stories/"));
   const onHome = $derived(page.url.pathname === "/");
   const onPerformances = $derived(page.url.pathname === "/performances" || page.url.pathname.startsWith("/performances/"));
+  const onInquiry = $derived(page.url.pathname.startsWith("/inquiries/"));
   let user = $state<CurrentUser | null>(null);
 
   onMount(() => {
@@ -42,6 +43,9 @@
       <a class="inline-flex min-h-11 items-center hover:text-foreground aria-[current=page]:font-semibold aria-[current=page]:text-foreground" href="/stories" aria-current={onStories ? "page" : undefined} data-sveltekit-preload-data="off">공연 이야기</a>
       <a class="inline-flex min-h-11 items-center hover:text-foreground" href={onHome ? "#inside" : "/#inside"}>사용 예시</a>
       <a class="inline-flex min-h-11 items-center hover:text-foreground" href={onHome ? "#join" : "/#join"}>참여 방법</a>
+      {#if page.data.site?.ready.inquiry}
+      <a class="inline-flex min-h-11 items-center hover:text-foreground aria-[current=page]:font-semibold aria-[current=page]:text-foreground" href="/inquiries/new" aria-current={onInquiry ? "page" : undefined}>공연 신청</a>
+      {/if}
     </nav>
     <div class="flex items-center gap-1 sm:gap-2">
       {#if user}

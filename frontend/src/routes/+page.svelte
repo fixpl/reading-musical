@@ -52,9 +52,10 @@
         <p class="text-muted-foreground mt-5 max-w-lg break-keep text-base leading-7">기획자는 대본·배역·일정을 준비하고, 배우와 스태프는 같은 자료로 연습해요.</p>
         <div class="mt-6 flex flex-wrap gap-2.5">
           <Button href="/app" class="min-h-12 px-4 sm:px-6">내 공연 열기</Button>
-          <Button href="/inquiries/new" variant="outline" class="min-h-12 px-4 sm:px-6">기관·단체 공연 신청</Button>
+          {#if data.site?.ready.inquiry}<Button href="/inquiries/new" variant="outline" class="min-h-12 px-4 sm:px-6">기관·단체 공연 신청</Button>{/if}
         </div>
-        {#if data.site?.ready.inquiry === false}<p class="text-muted-foreground mt-3 text-sm">현재 기관·단체 공연 신청을 준비 중이에요.</p>{/if}
+        {#if data.site?.ready.inquiry === false}<p class="text-muted-foreground mt-3 text-sm">현재 기관·단체 공연 신청을 준비 중이에요.</p>
+        {:else if !data.site}<p class="text-muted-foreground mt-3 text-sm">지금은 기관·단체 공연 신청 가능 여부를 확인할 수 없어요.</p>{/if}
       </div>
       <MyProductionsBoard />
     </section>

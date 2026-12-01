@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { NativeSelect } from "$lib/components/ui/native-select";
   import { beforeNavigate, goto } from "$app/navigation";
   import { page } from "$app/stores";
   import { ConfirmDialog, type ConfirmAsk } from "$lib/components/ui/confirm-dialog";
@@ -166,7 +167,7 @@
           <p class="text-muted-foreground text-xs leading-5">{channel === "ALL" ? "모든 채널의 최신 대화와 공유 시점 메모예요." : channel === "MINE" ? "연습 시점에 저장한 나만 보기 메모예요. 공유 여부는 메모의 답글 화면에서 바꿀 수 있어요." : channelInfo?.description}</p>
           <div class="flex gap-2">
             <label class="min-w-0 flex-1"><span class="sr-only">불러온 대화 검색</span><input class="bg-background min-h-11 w-full rounded-lg border px-3 text-sm" bind:value={search} placeholder="불러온 대화에서 내용·작성자 검색" /></label>
-            <label><span class="sr-only">처리 상태</span><select class="bg-background min-h-11 max-w-28 rounded-lg border px-2 text-sm" bind:value={status}><option value="ALL">모든 상태</option><option value="OPEN">미처리</option><option value="RESOLVED">처리 완료</option></select></label>
+            <label><span class="sr-only">처리 상태</span><NativeSelect class="max-w-28" bind:value={status}><option value="ALL">모든 상태</option><option value="OPEN">미처리</option><option value="RESOLVED">처리 완료</option></NativeSelect></label>
           </div>
         </header>
         {#if error}<div role="alert" class="space-y-2 border-b p-4 text-sm text-destructive"><p>{error}</p><Button variant="outline" class="min-h-11" onclick={retry}>다시 불러오기</Button></div>{/if}

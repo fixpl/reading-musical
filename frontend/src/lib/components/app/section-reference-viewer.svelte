@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { NativeSelect } from "$lib/components/ui/native-select";
   import { apiRequest } from "$lib/api/client";
   import { Button } from "$lib/components/ui/button";
   import { assetName, type MediaAsset } from "$lib/domain/composition";
@@ -45,7 +46,7 @@
     <iframe src={links.open} title={`${assetName(asset)} PDF 원본`} referrerpolicy="no-referrer" class="h-[60vh] min-h-80 w-full border-0 bg-white"></iframe>
     <p class="p-3 text-xs leading-relaxed text-muted-foreground">브라우저의 PDF 뷰어로 보여줘요. 모바일에서 보이지 않으면 ‘원본 열기’ 또는 ‘내려받기’를 이용해 주세요. 이미지로 된 악보도 텍스트를 추출하지 않고 원본 그대로 보관해요.</p>
   {:else if ['image/png', 'image/jpeg', 'image/webp'].includes(asset.mime)}
-    <label class="flex items-center gap-2 border-b p-3 text-xs">이미지 확대<select bind:value={zoom} class="rounded-md border bg-background p-2"><option value={100}>화면에 맞춤</option><option value={150}>150%</option><option value={200}>200%</option></select></label>
+    <label class="flex items-center gap-2 border-b p-3 text-xs">이미지 확대<NativeSelect bind:value={zoom}><option value={100}>화면에 맞춤</option><option value={150}>150%</option><option value={200}>200%</option></NativeSelect></label>
     <div class="max-h-[65vh] overflow-auto bg-muted/20 p-2"><img src={links.open} alt={assetName(asset)} referrerpolicy="no-referrer" style:width={`${zoom}%`} style:max-width="none" class="h-auto" onerror={() => error = '이미지를 읽지 못했어요. 업로드 상태를 확인하거나 원본을 다시 불러와 주세요.'} /></div>
   {:else if asset.mime === 'text/plain'}
     <iframe src={links.open} title={`${assetName(asset)} 텍스트 원본`} sandbox="" referrerpolicy="no-referrer" class="h-[45vh] min-h-64 w-full border-0 bg-white"></iframe>

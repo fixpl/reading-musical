@@ -110,7 +110,7 @@
               <div class="relative flex h-24 items-end bg-gradient-to-br from-slate-800 to-indigo-900 p-3 text-white">
                 {#if running}<span class="demo-shimmer absolute inset-0"></span>{/if}
                 <span class="relative text-xs">제1장 새벽의 우체국 · 00:{String(8 + activeLine * 6).padStart(2, "0")}</span>
-                <span class="bg-primary relative ms-auto rounded-md px-2 py-0.5 text-[10px] font-bold">장면 반복</span>
+                <span class="bg-primary relative ms-auto rounded-md px-2 py-0.5 text-2xs font-bold">장면 반복</span>
               </div>
               <div class="space-y-0.5 p-2">
                 {#each LINES as line, index (index)}
@@ -124,14 +124,14 @@
             <p class="text-muted-foreground mt-2 text-center text-xs">대사를 누르면 그 시점으로 이동 · 진행 바도 눌러서 이동</p>
           {:else if step === 1}
             <div class="bg-card rounded-2xl border p-3">
-              <div class="text-muted-foreground mb-1.5 flex justify-between ps-9 font-mono text-[10px]"><span>00:00</span><span>05:00</span><span>10:00</span><span>15:00</span></div>
+              <div class="text-muted-foreground mb-1.5 flex justify-between ps-9 font-mono text-2xs"><span>00:00</span><span>05:00</span><span>10:00</span><span>15:00</span></div>
               <div class="relative space-y-1.5">
                 {#each LANES as lane, laneIndex (lane.name)}
                   <div class="flex items-center gap-1.5">
-                    <span class="text-muted-foreground w-7 shrink-0 text-[10px]">{lane.name}</span>
+                    <span class="text-muted-foreground w-7 shrink-0 text-2xs">{lane.name}</span>
                     <div class="bg-muted/60 relative h-7 flex-1 overflow-hidden rounded-md">
                       {#each lane.clips as clip, clipIndex (clipIndex)}
-                        <div in:fly={{ x: -12, duration: dur(300), delay: dur(laneIndex * 160 + clipIndex * 90) }} class={["absolute inset-y-0.5 overflow-hidden truncate rounded px-1.5 text-[10px] leading-6 font-medium", lane.color]} style:left={`${clip[0]}%`} style:width={`${(clip[1] as number) - (clip[0] as number)}%`}>{clip[2]}</div>
+                        <div in:fly={{ x: -12, duration: dur(300), delay: dur(laneIndex * 160 + clipIndex * 90) }} class={["absolute inset-y-0.5 overflow-hidden truncate rounded px-1.5 text-2xs leading-6 font-medium", lane.color]} style:left={`${clip[0]}%`} style:width={`${(clip[1] as number) - (clip[0] as number)}%`}>{clip[2]}</div>
                       {/each}
                     </div>
                   </div>
@@ -149,7 +149,7 @@
               </div>
               {#each [{ who: "나", text: "여기서 숨을 길게 쉬고 시작하기", delay: 900 }, { who: "연출", text: "좋아요, 조명도 천천히 올릴게요", delay: 1800 }, { who: "조명", text: "조06 큐 여기에 맞춰 둘게요", delay: 2700 }] as memo (memo.text)}
                 <div in:fly={{ y: 12, duration: dur(320), delay: dur(memo.delay) }} class="bg-card flex items-start gap-2 rounded-xl border p-2.5 text-xs">
-                  <span class="bg-secondary flex size-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold">{memo.who}</span><span class="pt-0.5">{memo.text}</span>
+                  <span class="bg-secondary flex size-6 shrink-0 items-center justify-center rounded-full text-2xs font-bold">{memo.who}</span><span class="pt-0.5">{memo.text}</span>
                 </div>
               {/each}
             </div>

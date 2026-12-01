@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { NativeSelect } from "$lib/components/ui/native-select";
   import { goto } from "$app/navigation";
   import { koreanDate, policyHref } from "$lib/api/site";
   import type { PageData } from "./$types";
@@ -23,9 +24,9 @@
   {:else if !isPrivacy && history.length > 1}
     <label class="mt-6 grid gap-2 text-sm">
       이전 내용 보기
-      <select class="min-h-11 rounded-lg border bg-background px-3" value={doc.id} onchange={(event) => goto(policyHref({ kind: doc.kind, id: event.currentTarget.value }))}>
+      <NativeSelect value={doc.id} onchange={(event) => goto(policyHref({ kind: doc.kind, id: event.currentTarget.value }))}>
         {#each history as item (item.id)}<option value={item.id}>{koreanDate(item.effectiveAt)} 시행</option>{/each}
-      </select>
+      </NativeSelect>
     </label>
   {/if}
   {#if doc.purpose}<dl class="mt-8 grid gap-4 rounded-xl border bg-muted/30 p-5 text-sm leading-7">{#each [["목적", doc.purpose], ["항목", doc.items], ["보유·이용 기간", doc.retention], ["동의 거부권 및 영향", doc.refusal]] as [label, content] (label)}<div><dt class="text-muted-foreground">{label}</dt><dd class="whitespace-pre-wrap font-semibold">{content}</dd></div>{/each}</dl>{/if}

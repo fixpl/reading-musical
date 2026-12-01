@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { NativeSelect } from "$lib/components/ui/native-select";
   import { onDestroy, untrack } from "svelte";
   import { apiRequest } from "$lib/api/client";
   import * as Dialog from "$lib/components/ui/dialog";
@@ -450,10 +451,10 @@
           {/if}
         </fieldset>
         <label class="grid gap-1 font-semibold">화면 크기
-          <select class="bg-background min-h-11 rounded-lg border px-3 font-normal" bind:value={resolution}>
+          <NativeSelect bind:value={resolution}>
             <option value="720">{RESOLUTIONS["720"].label} (기본)</option>
             <option value="1080">{RESOLUTIONS["1080"].label}</option>
-          </select>
+          </NativeSelect>
         </label>
         <label class="flex min-h-11 items-center gap-2"><input type="checkbox" bind:checked={withCaptions} />자막(화자·대사) 넣기</label>
         {#if estimate}

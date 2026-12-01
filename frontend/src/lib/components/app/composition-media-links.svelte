@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { NativeSelect } from "$lib/components/ui/native-select";
   import { onMount, onDestroy } from "svelte";
   import { apiRequest } from "$lib/api/client";
   import { Button } from "$lib/components/ui/button";
@@ -71,8 +72,8 @@
     <form onsubmit={save} class="rounded-xl border bg-muted/20 p-4">
       <fieldset disabled={busy || loading} class="space-y-3" oninput={() => dirty = true}>
         <h3 class="text-sm font-semibold">{editing ? '자료 연결 설정' : '등록된 파일 연결'}</h3>
-        <label class="grid gap-1 text-sm">자료 종류<select bind:value={slot} disabled={!!editing || busy || loading} onchange={(event) => { slot = event.currentTarget.value as MediaSlot; assetId = ''; volume = slot === 'BACKGROUND' ? '0' : '100'; dirty = true; }} class="h-11 rounded-md border bg-background px-2">{#each Object.entries(SLOT_LABELS).filter(([key]) => key !== 'SOURCE') as [value, text]}<option value={value as MediaSlot}>{text}</option>{/each}</select></label>
-        <label class="grid gap-1 text-sm">파일<select bind:value={assetId} class="h-11 min-w-0 rounded-md border bg-background px-2"><option value="">등록 파일 선택</option>{#each assets.filter((a) => acceptsAsset(a, slot)) as asset (asset.id)}<option value={asset.id}>{assetName(asset)}</option>{/each}</select></label>
+        <label class="grid gap-1 text-sm">자료 종류<NativeSelect bind:value={slot} disabled={!!editing || busy || loading} onchange={(event) => { slot = event.currentTarget.value as MediaSlot; assetId = ''; volume = slot === 'BACKGROUND' ? '0' : '100'; dirty = true; }} class="h-11 rounded-md border bg-background px-2">{#each Object.entries(SLOT_LABELS).filter(([key]) => key !== 'SOURCE') as [value, text]}<option value={value as MediaSlot}>{text}</option>{/each}</NativeSelect></label>
+        <label class="grid gap-1 text-sm">파일<NativeSelect bind:value={assetId} class="min-w-0"><option value="">등록 파일 선택</option>{#each assets.filter((a) => acceptsAsset(a, slot)) as asset (asset.id)}<option value={asset.id}>{assetName(asset)}</option>{/each}</NativeSelect></label>
         <label class="grid gap-1 text-sm">표시 이름<Input bind:value={label} maxlength={255} placeholder="비워 두면 파일명을 사용해요" /></label>
         <div class="grid gap-3 sm:grid-cols-2"><label class="grid gap-1 text-sm">구간 시작 후 (초)<Input bind:value={offset} inputmode="decimal" /></label><label class="grid gap-1 text-sm">표시·재생 길이 (초)<Input bind:value={duration} inputmode="decimal" placeholder="비워 두면 구간 끝까지" /></label></div>
         {#if slot === 'BACKGROUND' || slot === 'MUSIC'}<div class="grid gap-3 sm:grid-cols-2"><label class="grid gap-1 text-sm">원본 시작 (초)<Input bind:value={sourceStart} inputmode="decimal" /></label><label class="grid gap-1 text-sm">음량 (%)<Input bind:value={volume} inputmode="decimal" /></label></div><label class="flex items-center gap-2 text-sm"><input type="checkbox" bind:checked={loop} />구간 내 반복 재생</label>{/if}

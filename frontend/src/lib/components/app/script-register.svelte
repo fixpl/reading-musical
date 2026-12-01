@@ -1,25 +1,25 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import { toast } from "svelte-sonner";
-  import { apiRequest, streamNdjson, uploadForm, type StreamEvent } from "$lib/api/client";
+  import { ApiError, apiRequest, streamNdjson, uploadForm, type StreamEvent } from "$lib/api/client";
+  import { captureSession, isCurrentSession } from "$lib/api/session";
   import { Button } from "$lib/components/ui/button";
   import { Input } from "$lib/components/ui/input";
   import { Textarea } from "$lib/components/ui/textarea";
   import { FormField } from "$lib/components/ui/form-field";
-  import type { ImportPreview } from "$lib/domain/composition";
   import { outlineOf } from "$lib/domain/script-outline";
   import { counts, formatMmSs, parseMmSs, pruned, sceneMs, setSceneMs, speakers, totalMs, type Draft } from "$lib/domain/draft-review";
   import { formatTimelineTime } from "$lib/domain/performance-timeline";
   import type { CueReview, DirectorCue } from "$lib/domain/director-cues";
   import DirectorCueReview from "./director-cue-review.svelte";
 
-  let { pid, busy, hasSections, dirty = $bindable(false), onPreview, onCompose, onManual, onVideos }: {
+  let { pid, busy, hasSections, revision, dirty = $bindable(false), onRegistered, onOffline, onManual, onVideos }: {
     pid: string;
     busy: boolean;
     hasSections: boolean;
     dirty?: boolean;
-    onPreview: (source: { scriptId: string }) => Promise<ImportPreview>;
-    onCompose: (preview: ImportPreview) => Promise<boolean>;
+    revision: number;
+    onRegistered: (id?: string) => Promise<number>;
+    onOffline: (text: string) => void;
     onManual: () => void;
     onVideos: () => void;
   } = $props();
@@ -44,23 +44,29 @@
   let working = $state(false);
   let error = $state("");
   let timeError = $state("");
+  const viewSession = captureSession();
+  let disposed = false;
   let controller: AbortController | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
   let limit: ReturnType<typeof setTimeout> | null = null;
-  type Applied = { scriptId: string; newRoles: number; cues: number; scenes: number };
+  type Applied = { scriptId: string; newRoles: number; cues: number; scenes: number; ids: string[] };
   let applied = $state<Applied | null>(null);
+  let pending = $state<{ body: string; revision: number } | null>(null);
+  let conflicted = $state(false);
+  let aiCheck = $state(0);
   function clearAnalysisTimers() {
     if (timer !== null) clearInterval(timer);
     if (limit !== null) clearTimeout(limit);
     timer = null; limit = null;
   }
-  onDestroy(() => { controller?.abort(); clearAnalysisTimers(); });
+  onDestroy(() => { disposed = true; controller?.abort(); clearAnalysisTimers(); });
   type AiStatus = { available: boolean; slow?: boolean; reason: string | null };
   let ai = $state<AiStatus | null>(null);
   $effect(() => {
+    void aiCheck;
     const check = new AbortController();
     ai = null;
-    void apiRequest<AiStatus>(`/productions/${pid}/ai/status`, { signal: check.signal })
+    void apiRequest<AiStatus>(`/productions/${pid}/ai/status`, { signal: check.signal, session: viewSession })
       .then((value) => { if (!check.signal.aborted) ai = value; })
       .catch(() => {
         if (!check.signal.aborted) ai = { available: false, reason: "AI 연결 상태를 확인하지 못했어요." };
@@ -82,10 +88,10 @@
   $effect(() => { dirty = step === "analyzing" || step === "review" || (step === "input" && Boolean(text.trim() || cueFileName)); });
 
   async function readFile(file: File) {
-    if (reading || busy || working) return;
+    if (disposed || !isCurrentSession(viewSession) || reading || busy || working) return;
     error = "";
     const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
-    if (!["docx", "pdf", "txt"].includes(extension)) { error = "docx, pdf, txt 파일만 올릴 수 있어요."; return; }
+    if (!["docx", "pdf", "md", "txt"].includes(extension)) { error = "Word(.docx), PDF, Markdown(.md), 텍스트(.txt)만 올릴 수 있어요."; return; }
     if (file.size > 15 * 1024 * 1024) { error = "파일은 15MB 이하여야 해요."; return; }
     reading = true;
     try {
@@ -116,7 +122,7 @@
     const input = event.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
     input.value = "";
-    if (!file || busy || working || cueReading) return;
+    if (disposed || !isCurrentSession(viewSession) || !file || busy || working || cueReading) return;
     error = "";
     if (!file.name.toLowerCase().endsWith(".docx") || file.size > 2 * 1024 * 1024) {
       error = "큐시트는 2MB 이하의 Word(.docx) 파일을 올려 주세요.";
@@ -135,7 +141,7 @@
   }
 
   async function analyze() {
-    if (!ready || reading || cueReading || busy || working) return;
+    if (disposed || !isCurrentSession(viewSession) || !ai?.available || !ready || reading || cueReading || busy || working) return;
     error = ""; timeError = ""; working = true; step = "analyzing"; progress = null; elapsed = 0;
     cueReview = null; includedCues = {}; linkedScenes = {};
     timer = setInterval(() => { elapsed += 1; }, 1000);
@@ -162,7 +168,7 @@
           }
           draft = incoming;
           finished = true;
-          if (Number(event.truncatedChunks) > 0) toast.warning("대본이 매우 길어 앞부분만 처리했어요. 나머지는 이어서 한 번 더 등록해 주세요.");
+          if (Number(event.truncatedChunks) > 0) analysisError = "일부만 분석되어 초안을 반영할 수 없어요. 막이나 장면별로 나눠 주세요.";
         }
       }, { signal: controller.signal });
       if (analysisError) throw new Error(analysisError);
@@ -202,7 +208,7 @@
   }
 
   function reviewedCuePayload() {
-    if (!draft || !cueReview || applied) return [];
+    if (!draft || !cueReview) return [];
     const sceneIndexById = new Map(pruned(draft).acts.flatMap((act, actIndex) => act.scenes.flatMap((scene, sceneIndex) =>
       scene.reviewId ? [[scene.reviewId, { actIndex, sceneIndex }] as const] : []
     )));
@@ -214,24 +220,39 @@
   }
 
   async function register(directorCues: ReturnType<typeof reviewedCuePayload> = []) {
-    if (!draft || busy || working) return;
+    if (disposed || !isCurrentSession(viewSession) || step !== "review" || !draft || busy || working) return;
     const finalDraft = pruned(draft);
-    if (!applied && !finalDraft.acts.length) { error = "등록할 장면이 없어요."; return; }
+    if (!finalDraft.acts.length) { error = "등록할 장면이 없어요."; return; }
     working = true; error = "";
     try {
-      // 대본 저장이 끝났다면 구성 반영만 재시도해 같은 대본을 중복 생성하지 않는다.
-      applied ??= await apiRequest<Applied>(`/productions/${pid}/ai/cue-draft/apply`, {
-        method: "POST", body: JSON.stringify({ scriptTitle: title.trim() || "AI 구성 대본", draft: finalDraft, ...(directorCues.length ? { directorCues } : {}) })
+      pending ??= { revision, body: JSON.stringify({ registrationId: crypto.randomUUID(),
+        scriptTitle: title.trim() || "AI 구성 대본", draft: finalDraft, ...(directorCues.length ? { directorCues } : {}) }) };
+      const current = pending;
+      applied = await apiRequest<Applied>(`/productions/${pid}/ai/cue-draft/apply`, {
+        method: "POST", session: viewSession, body: JSON.stringify({ ...JSON.parse(current.body), compositionRevision: current.revision })
       });
-      const preview = await onPreview({ scriptId: applied.scriptId });
-      if (!(await onCompose(preview))) throw new Error("대본·역할·큐는 등록했지만 장·막 구성에 반영하지 못했어요. ‘구성 반영 다시 시도’를 누르면 등록한 대본을 그대로 사용해요.");
+      if (disposed || !isCurrentSession(viewSession)) return;
       result = { scenes: applied.scenes, roles: applied.newRoles, cues: applied.cues };
       step = "done";
+      await onRegistered(applied.ids[1] ?? applied.ids[0]);
     } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 409) conflicted = true;
+      else if (failure instanceof ApiError && failure.status === 400) pending = null;
       error = failure instanceof Error ? failure.message : "등록하지 못했어요.";
     } finally { working = false; }
   }
+  async function refreshRevision() {
+    if (disposed || !isCurrentSession(viewSession) || !pending || working || busy) return;
+    working = true;
+    error = "";
+    try {
+      pending.revision = await onRegistered();
+      conflicted = false;
+    } catch { error = "최신 구성을 불러오지 못했어요. 초안은 그대로 있으니 다시 시도해 주세요."; }
+    finally { working = false; }
+  }
   function reset() {
+    pending = null; conflicted = false;
     step = "input"; draft = null; applied = null; text = ""; fileName = ""; title = ""; result = null; error = ""; timeError = "";
     cueFileName = ""; cueSheet = []; cueReview = null; includedCues = {}; linkedScenes = {};
   }
@@ -268,7 +289,7 @@
           ondragleave={() => (dragging = false)}
           ondrop={drop}
         >
-          <input type="file" class="sr-only" accept=".docx,.pdf,.txt,text/plain,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onchange={pick} disabled={reading || busy} />
+          <input type="file" class="sr-only" accept=".docx,.pdf,.md,.txt,text/markdown,text/plain,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onchange={pick} disabled={reading || busy} />
           {#if reading}
             <span class="text-sm font-medium">파일에서 글을 읽는 중…</span>
           {:else if fileName}
@@ -276,14 +297,14 @@
             <span class="text-muted-foreground text-xs">{text.length.toLocaleString()}자를 읽었어요 · 다른 파일을 올리려면 누르거나 끌어다 놓아 주세요</span>
           {:else}
             <span class="text-sm font-semibold">대본 파일을 끌어다 놓거나 눌러서 선택해 주세요</span>
-            <span class="text-muted-foreground text-xs">Word(.docx) · PDF · 텍스트(.txt) · 15MB 이하</span>
+            <span class="text-muted-foreground text-xs">Word(.docx) · PDF · Markdown(.md) · 텍스트(.txt) · 15MB 이하</span>
           {/if}
         </label>
       {/if}
 
       <div class="grid gap-2 rounded-xl border p-4">
         <label for="director-cue-file" class="text-sm font-semibold">큐시트 함께 올리기 <span class="text-muted-foreground font-normal">(선택)</span></label>
-        <p id="director-cue-hint" class="text-muted-foreground text-sm">큐 번호·장면·부서별 지시가 표로 정리된 Word 파일을 올리면 대본과 비교해요.</p>
+        <p id="director-cue-hint" class="text-muted-foreground text-sm">큐 번호·장면·부서별 지시가 표로 정리된 Word 파일을 올리면 대본과 비교해요. 공연 소개문은 대본이나 큐시트 대신 넣지 않아요.</p>
         <input id="director-cue-file" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" class="text-muted-foreground min-h-11 max-w-full text-sm file:me-2 file:min-h-11 file:rounded-md file:border file:bg-background file:px-3 file:text-foreground" onchange={pickCueSheet} disabled={busy || working || cueReading} aria-describedby="director-cue-hint" />
         {#if cueReading}<p role="status" class="text-sm">큐시트에서 표를 읽고 있어요.</p>{/if}
         {#if cueFileName}
@@ -302,7 +323,7 @@
             <ul class="max-h-48 space-y-0.5 overflow-y-auto text-sm">
               {#each outline.items as item (item.line)}
                 <li class={["flex items-baseline gap-2", item.level === 1 && "ps-4", item.level === 2 && "ps-8"]}>
-                  <span class={["rounded px-1.5 py-px text-[11px] font-semibold", item.kind === "곡" ? "bg-violet-500/15 text-violet-700 dark:text-violet-300" : item.kind === "메모" ? "bg-amber-500/15 text-amber-700 dark:text-amber-300" : "bg-primary/15 text-primary"]}>{item.kind}</span>
+                  <span class={["rounded px-1.5 py-px text-2xs font-semibold", item.kind === "곡" ? "bg-chart-3/15 text-chart-3" : item.kind === "메모" ? "bg-warning/10 text-warning" : "bg-primary/15 text-primary"]}>{item.kind}</span>
                   <span class="min-w-0 break-words">{item.title}</span>
                 </li>
               {/each}
@@ -322,7 +343,7 @@
         <details class="rounded-xl border p-3">
           <summary class="cursor-pointer text-sm font-medium">읽어 온 내용 보기 · 고치기</summary>
           <Textarea class="mt-3" bind:value={text} rows={12} maxlength={MAX_TEXT_CHARS} aria-label="읽어 온 내용" disabled={reading || busy} />
-          <p class="text-muted-foreground mt-1 text-xs">글자가 잘못 읽혔을 때만 고치면 돼요. 서식(굵게·크기)은 반영되지 않아요.</p>
+          <p class="text-muted-foreground mt-1 text-xs">글자가 잘못 읽혔을 때만 고치면 돼요. Word·PDF의 원래 서식은 반영되지 않아요. 스캔 PDF는 글자 인식(OCR)이 필요해요.</p>
         </details>
       {/if}
       {#if tooLong}
@@ -338,7 +359,7 @@
       <div class="bg-muted/40 grid gap-1 rounded-xl border p-3">
         <p class="text-sm leading-6" role="status">
           {#if !ai}AI 연결을 확인하고 있어요.
-          {:else if !ai.available}{ai.reason ?? "AI가 지금 응답하지 않아요."} 장면을 직접 작성할 수 있어요.
+          {:else if !ai.available}{ai.reason ?? "AI가 지금 응답하지 않아요."} 읽은 대본을 제목으로 먼저 나눌 수 있어요.
           {:else if ai.slow}AI 응답이 느려요. 긴 대본은 분석에 몇 분 걸릴 수 있어요.
           {:else}AI를 사용할 수 있어요.
           {/if}
@@ -347,7 +368,13 @@
       </div>
 
       <div class="grid gap-2 sm:flex sm:flex-wrap sm:items-center">
-        <Button size="touch" disabled={!ready || reading || cueReading || busy} onclick={analyze}>AI로 장면 초안 만들기</Button>
+        <Button size="touch" disabled={!ai?.available || !ready || reading || cueReading || busy} onclick={analyze}>AI로 장면 초안 만들기</Button>
+        {#if ai && !ai.available}
+          <Button variant="outline" size="touch" disabled={busy} onclick={() => aiCheck++}>AI 연결 다시 확인</Button>
+        {/if}
+        {#if text.trim()}
+          <Button variant="outline" size="touch" disabled={busy || reading || cueReading} onclick={() => onOffline(text)}>AI 없이 제목 기준으로 나누기</Button>
+        {/if}
         <Button variant="outline" size="touch" disabled={busy || cueReading} onclick={onManual}>직접 장면 작성하기</Button>
       </div>
     </div>
@@ -371,6 +398,9 @@
         <span>막 <strong>{summary.acts}</strong></span><span>장면 <strong>{summary.scenes}</strong></span><span>대사·지문 <strong>{summary.lines}</strong>줄</span><span>큐 <strong>{summary.cues}</strong>개</span>
         <span>총 예상 시간 <strong class="font-mono tabular-nums">{formatMmSs(summary.ms)}</strong></span>
       </div>
+      {#if summary.lines > 0 && summary.spoken === 0}
+        <p role="status" class="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-sm">해설을 뺀 배역 대사가 한 줄도 없어요. 소개문이나 기획서를 대본으로 올리지 않았는지 확인해 주세요.</p>
+      {/if}
       {#if summary.roles.length}
         <p class="text-sm"><span class="text-muted-foreground">만들어질 배역</span> {#each summary.roles as role (role)}<span class="bg-secondary ms-1 inline-block rounded-full px-2.5 py-0.5 text-xs font-medium">{role}</span>{/each}</p>
       {/if}
@@ -387,35 +417,42 @@
           <div class="rounded-xl border">
             <div class="bg-muted/40 flex items-center gap-2 border-b px-3 py-2">
               <span class="text-primary text-xs font-bold">막·장</span>
-              <Input class="h-9 flex-1 font-semibold" bind:value={act.title} maxlength={120} aria-label="막 제목" disabled={working || applied !== null} />
+              <Input class="h-9 flex-1 font-semibold" bind:value={act.title} maxlength={120} aria-label="막 제목" disabled={working || pending !== null} />
             </div>
             <ul class="divide-y">
               {#each act.scenes as scene, sceneIndex (sceneIndex)}
                 {@const timedLines = scene.lines.filter((line) => line.startMs != null)}
                 <li class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-3 py-2.5 sm:grid-cols-[minmax(0,1fr)_5.5rem_auto]">
-                  <Input class="col-span-full h-11 sm:col-span-1 sm:h-9" bind:value={scene.title} maxlength={120} aria-label="장면 제목" disabled={working || applied !== null} />
+                  <Input class="col-span-full h-11 sm:col-span-1 sm:h-9" bind:value={scene.title} maxlength={120} aria-label="장면 제목" disabled={working || pending !== null} />
                   <input
                     class="bg-background h-11 w-22 rounded-md border px-2 text-center font-mono text-sm tabular-nums sm:h-9"
                     value={formatMmSs(sceneMs(scene))}
                     aria-label={`${scene.title} 시간`}
-                    disabled={working || applied !== null}
+                    disabled={working || pending !== null}
                     onchange={(event) => editTime(scene, event.currentTarget.value, event.currentTarget)}
                   />
-                  <Button variant="ghost" size="sm" class="min-h-11 justify-self-end sm:min-h-9" onclick={() => removeScene(actIndex, sceneIndex)} aria-label={`${scene.title} 제외`} disabled={working || applied !== null}>제외</Button>
+                  <Button variant="ghost" size="sm" class="min-h-11 justify-self-end sm:min-h-9" onclick={() => removeScene(actIndex, sceneIndex)} aria-label={`${scene.title} 제외`} disabled={working || pending !== null}>제외</Button>
                   <p class="text-muted-foreground col-span-full text-xs">{scene.lines.length}줄 · 큐 {scene.cues.length}개{scene.summary ? ` · ${scene.summary}` : ""}</p>
-                  {#if timedLines.length}
-                    <details class="col-span-full mt-1 rounded-lg border px-3 text-sm">
-                      <summary class="min-h-11 cursor-pointer py-3">원문 타임코드 <span class="text-muted-foreground ms-1 text-xs">{timedLines.length}줄</span></summary>
-                      <ul class="divide-y">
-                        {#each timedLines as line (line)}
-                          <li class="grid gap-0.5 py-2 sm:grid-cols-[max-content_minmax(0,1fr)] sm:gap-3">
-                            <span class="text-muted-foreground font-mono text-xs leading-6 tabular-nums">{formatTimelineTime(line.startMs ?? 0)}</span>
-                            <span class="min-w-0 [overflow-wrap:anywhere]">{line.speaker ? `${line.speaker} · ` : ""}{line.text}</span>
-                          </li>
+                  <details class="col-span-full mt-1 rounded-lg border px-3 text-sm">
+                    <summary class="min-h-11 cursor-pointer py-3">대본·큐 미리보기 <span class="text-muted-foreground ms-1 text-xs">원문 시간 {timedLines.length}줄</span></summary>
+                    <ul class="divide-y">
+                      {#each scene.lines as line, index (index)}
+                        <li class="grid gap-1 py-2 sm:grid-cols-[8rem_minmax(0,1fr)]">
+                          <span class="text-muted-foreground text-xs leading-6">{line.kind}{typeof line.sourceLine === "number" ? ` · 원문 ${line.sourceLine}행` : ""}{line.startMs != null ? ` · ${formatTimelineTime(line.startMs)}` : ""}</span>
+                          <div class="min-w-0">
+                            <p class="whitespace-pre-wrap [overflow-wrap:anywhere]">{line.speaker ? `${line.speaker} · ` : ""}{line.text}</p>
+                          </div>
+                        </li>
+                      {/each}
+                    </ul>
+                    {#if scene.cues.length}
+                      <ul class="text-muted-foreground grid gap-1 border-t py-2 text-xs">
+                        {#each scene.cues as cue, index (index)}
+                          <li class="[overflow-wrap:anywhere]">{cue.track} · {typeof cue.content === "string" ? cue.content : ""} <span>({typeof cue.sourceLine === "number" ? `원문 ${cue.sourceLine}행` : "AI 제안"})</span></li>
                         {/each}
                       </ul>
-                    </details>
-                  {/if}
+                    {/if}
+                  </details>
                 </li>
               {/each}
             </ul>
@@ -424,12 +461,13 @@
       </div>
 
       {#if cueReview}
-        <DirectorCueReview review={cueReview} scenes={reviewScenes} bind:selected={includedCues} bind:links={linkedScenes} disabled={busy || working || applied !== null} />
+        <DirectorCueReview review={cueReview} scenes={reviewScenes} bind:selected={includedCues} bind:links={linkedScenes} disabled={busy || working || pending !== null} />
       {/if}
 
       <div class="flex flex-wrap items-center gap-2">
-        <Button class="min-h-11" disabled={busy || working} onclick={() => register(reviewedCuePayload())}>{working ? "반영 중…" : applied ? "구성 반영 다시 시도" : "검토한 초안 반영하기"}</Button>
-        <Button variant="outline" class="min-h-11" disabled={busy || working || applied !== null} onclick={() => { step = "input"; }}>대본으로 돌아가기</Button>
+        <Button class="min-h-11" disabled={busy || working || conflicted} onclick={() => register(reviewedCuePayload())}>{working ? "반영 중…" : pending ? "같은 초안 다시 반영" : "검토한 초안 반영하기"}</Button>
+        {#if conflicted}<Button variant="outline" disabled={busy || working} onclick={refreshRevision}>최신 구성 불러오기</Button>{/if}
+        <Button variant="outline" class="min-h-11" disabled={busy || working || pending !== null} onclick={() => { step = "input"; }}>대본으로 돌아가기</Button>
       </div>
     </div>
 
@@ -438,9 +476,10 @@
       <p class="font-semibold">대본과 장면을 등록했어요</p>
       <p class="text-sm leading-relaxed">장면 {result.scenes}개 · 큐 {result.cues}개 · 새 배역 {result.roles}개를 공연에 반영했어요.</p>
       <div class="flex flex-wrap gap-2">
-        <Button href={`/app/p/${pid}/live?source=${encodeURIComponent(applied.scriptId)}`} class="min-h-11">원문 시간으로 연습</Button>
+        {#if applied.ids[1] ?? applied.ids[0]}<Button href={`/app/p/${pid}/live?section=${encodeURIComponent(applied.ids[1] ?? applied.ids[0])}`} class="min-h-11">장면·자료로 미리보기</Button>{/if}
+        <Button variant="outline" href={`/app/p/${pid}/live?source=${encodeURIComponent(applied.scriptId)}`} class="min-h-11">원문 시간으로 연습</Button>
         <Button href={`/app/p/${pid}`} variant="outline" class="min-h-11">공연 홈에서 다음 할 일 보기</Button>
-        <Button variant="ghost" class="min-h-11" onclick={onVideos}>자료 연결 (선택)</Button>
+        <Button variant="ghost" class="min-h-11" onclick={onVideos}>영상·음향 연결 (선택)</Button>
         <Button variant="ghost" class="min-h-11" onclick={reset}>다른 대본 등록</Button>
       </div>
     </div>

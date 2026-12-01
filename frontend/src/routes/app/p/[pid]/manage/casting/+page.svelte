@@ -302,7 +302,7 @@
 <ConfirmDialog bind:this={confirmation} />
 
 <div class="mx-auto w-full max-w-5xl">
-  <PageHeader title={access.canEditCasting ? "배역 배정" : "배역"} description={access.canEditCasting ? "한 배역에 여러 배우를 배정할 수 있어요." : "공연의 배역과 배정된 배우를 확인해요. 배역 변경은 기획·연출 담당자가 해요."} />
+  <PageHeader title={access.canEditCasting ? "배역 배정" : "배역"} description={access.canEditCasting ? undefined : "배역 변경은 기획·연출 담당자가 해요."} />
 
   {#if forbidden}
     <ForbiddenPanel class="mt-2" />
@@ -334,7 +334,7 @@
               aria-pressed={picked}
               onclick={() => (selectedMembershipId = picked ? null : member.id)}
             >
-              <span class="bg-primary/15 text-primary flex size-7 shrink-0 items-center justify-center rounded-full text-[11px] font-bold">
+              <span class="bg-primary/15 text-primary flex size-7 shrink-0 items-center justify-center rounded-full text-2xs font-bold">
                 {member.user.name.slice(0, 2)}
               </span>
               <span class="flex-1 truncate text-sm font-medium">{member.user.name}</span>
@@ -429,7 +429,7 @@
                 <Badge variant="secondary" class="gap-1 py-1 ps-2.5 pe-1">
                   {assignment.membership.user.name}
                   {#if assignment.kind && assignment.kind !== "MAIN"}
-                    <span class="text-muted-foreground text-[10px]">({CAST_ASSIGNMENT_KIND_LABELS[assignment.kind] ?? assignment.kind})</span>
+                    <span class="text-muted-foreground text-2xs">({CAST_ASSIGNMENT_KIND_LABELS[assignment.kind] ?? assignment.kind})</span>
                   {/if}
                   {#if access.canEditCasting}<button type="button" class="hover:bg-background/80 flex size-11 items-center justify-center rounded-full" aria-label={`${assignment.membership.user.name} · ${role.name} 배정 해제`} disabled={saving} onclick={() => unassign(role, assignment)}>
                     <XIcon class="size-3" />

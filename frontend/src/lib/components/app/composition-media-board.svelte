@@ -52,12 +52,12 @@
             <tr class="block md:table-row">
               <td class="block px-3 pt-3 md:table-cell md:py-2.5 md:align-top">
                 <p class="break-words font-medium">{section.title}</p>
-                <p class="text-muted-foreground text-[11px] tabular-nums">{#if parentTitle(section)}{parentTitle(section)} · {/if}{formatTime(section.timing.startMs)}–{formatTime(section.timing.startMs + section.timing.durationMs)}</p>
+                <p class="text-muted-foreground text-2xs tabular-nums">{#if parentTitle(section)}{parentTitle(section)} · {/if}{formatTime(section.timing.startMs)}–{formatTime(section.timing.startMs + section.timing.durationMs)}</p>
               </td>
               {#each SLOTS as entry (entry.slot)}
                 {@const c = cell(section, entry.slot)}
                 <td class="block px-3 py-1.5 md:table-cell md:py-2.5 md:align-top">
-                  <span class="text-muted-foreground me-1 text-[11px] md:hidden">{entry.label}</span>
+                  <span class="text-muted-foreground me-1 text-2xs md:hidden">{entry.label}</span>
                   {#if c.items.length}
                     <span class="inline-flex max-w-full flex-col gap-1 align-top">
                       {#each c.items as media (media.id)}
@@ -65,7 +65,7 @@
                           <span aria-hidden="true" class="text-primary">{entry.icon}</span><span class="truncate">{media.label}</span>
                         </button>
                       {/each}
-                      {#if c.owner && c.owner.id !== section.id}<span class="text-muted-foreground text-[11px]">상위 “{c.owner.title}” 자료</span>{/if}
+                      {#if c.owner && c.owner.id !== section.id}<span class="text-muted-foreground text-2xs">상위 “{c.owner.title}” 자료</span>{/if}
                     </span>
                   {:else if c.off}<span class="text-muted-foreground/70 text-xs">사용 안 함</span>
                   {:else}<span class="text-muted-foreground/70 text-xs">없음</span>{/if}

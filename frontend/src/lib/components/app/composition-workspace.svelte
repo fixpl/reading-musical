@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { NativeSelect } from "$lib/components/ui/native-select";
   import { onMount, onDestroy } from "svelte";
   import { beforeNavigate } from "$app/navigation";
   import { toast } from "svelte-sonner";
@@ -26,6 +27,7 @@
   let board = $state<CompositionBoard | null>(null);
   let selectedId = $state("");
   let tab = $state<Tab>("section");
+  let importText = $state("");
   let importMode = $state<"text" | "script">("text");
   let showMore = $state(false);
   let confirmation: { ask: ConfirmAsk };
@@ -210,9 +212,9 @@
       <!-- 좁은 화면: 긴 목록 대신 구간 선택 상자를 위에 둔다(편집 영역이 바로 보이도록). -->
       <div class="rounded-2xl border bg-card p-3 lg:hidden">
         <label class="grid gap-1 text-xs font-medium text-muted-foreground">고칠 장면 고르기
-          <select class="bg-background h-12 w-full rounded-lg border px-3 text-base text-foreground" value={selectedId} disabled={locked} onchange={(event) => choose(event.currentTarget.value)}>
+          <NativeSelect class="h-12 w-full text-base" value={selectedId} disabled={locked} onchange={(event) => choose(event.currentTarget.value)}>
             {#each sectionOrder(board.sections) as section (section.id)}<option value={section.id}>{section.parentId ? '↳ ' : ''}{section.title} · {formatTime(section.timing.startMs)}</option>{/each}
-          </select>
+          </NativeSelect>
         </label>
         {#if board.canEdit}<div class="mt-2 flex flex-wrap gap-2"><Button size="sm" variant="outline" class="min-h-10" disabled={locked} onclick={() => void create(null)}>막·장 추가</Button><Button size="sm" variant="outline" class="min-h-10" disabled={locked || !selected || !!selected.parentId} onclick={() => void create(selectedId)}>이 막에 장면 추가</Button></div>{/if}
       </div>
@@ -236,7 +238,11 @@
         <div class="p-4 sm:p-6">
           {#if tab === 'register' && board.canEdit}
             <!-- 등록 마법사는 저장 뒤 화면이 새로고침되어도 '완료' 안내가 남도록 키 블록 밖에 둔다. -->
-            <ScriptRegister {pid} {busy} hasSections={board.sections.length > 0} bind:dirty={registerDirty} onPreview={preview} onCompose={(draft) => mutate('/imports/apply', { sections: draft.sections }, 'POST', undefined, 'register')} onManual={() => { if (canLeaveDraft()) { tab = 'section'; if (!board?.sections.length) void create(null); } }} onVideos={() => { if (canLeaveDraft()) tab = 'videos'; }} />
+            <ScriptRegister {pid} {busy} hasSections={board.sections.length > 0} bind:dirty={registerDirty} revision={board.revision} onRegistered={async (id) => {
+              try { await fetchBoard(id); }
+              catch (failure) { if (!id) throw failure; stale = true; error = "저장은 마쳤지만 최신 구성을 불러오지 못했어요. 새로고침해 주세요."; }
+              return board?.revision ?? 0;
+            }} onOffline={(text) => { importMode = 'text'; importText = text; registerDirty = false; tab = 'import'; }} onManual={() => { if (canLeaveDraft()) { tab = 'section'; if (!board?.sections.length) void create(null); } }} onVideos={() => { if (canLeaveDraft()) tab = 'videos'; }} />
             {#if firstRun && board.scripts.length}<p class="mt-5 rounded-xl border border-dashed p-3 text-sm leading-relaxed">이미 등록된 대본이 {board.scripts.length}개 있어요. <button type="button" class="text-primary font-semibold underline underline-offset-4" onclick={() => { importMode = 'script'; changeTab('import'); }}>등록된 대본으로 장면 나누기</button></p>{/if}
           {:else if tab === 'lines' && board.canEdit}
             {#if selected?.sourceSceneId && selected.sourceScriptId}
@@ -254,7 +260,7 @@
           {:else}
           {#key `${selectedId}-${board.revision}-${resetKey}-${tab}`}
             {#if blankStart && tab === 'section'}<div class="mb-4 space-y-2 rounded-xl border border-primary/30 bg-primary/5 p-3 text-sm leading-relaxed"><p><strong>첫 장면에 대본을 작성해 주세요.</strong> 파일이나 글이 있다면 AI로 장면·배역·큐 초안을 만들고 검토한 뒤 반영할 수 있어요.</p><Button size="sm" disabled={locked} onclick={() => void backToRegister()}>대본으로 초안 만들기</Button></div>{/if}
-            {#if tab === 'import' && board.canEdit}<ImportForm scripts={board.scripts} {busy} initialMode={importMode} bind:dirty={importDirty} onPreview={preview} onApply={async (draft) => { const done = await mutate('/imports/apply', { sections: draft.sections, sourceAssetId: draft.sourceAssetId }, 'POST', undefined, 'import'); if (done) tab = 'section'; return done; }} />
+            {#if tab === 'import' && board.canEdit}<ImportForm scripts={board.scripts} {busy} initialMode={importMode} initialText={importText} onInitialTextTaken={() => importText = ""} bind:dirty={importDirty} onPreview={preview} onApply={async (draft) => { const done = await mutate('/imports/apply', { sections: draft.sections, sourceAssetId: draft.sourceAssetId }, 'POST', undefined, 'import'); if (done) { importText = ''; tab = 'section'; } return done; }} />
             {:else if selected}
               <div class="mb-5"><p class="text-xs text-muted-foreground">{selected.parentId ? `${board.sections.find((s) => s.id === selected.parentId)?.title ?? ''} / ` : ''}선택한 구간</p><h2 class="mt-1 break-words text-lg font-semibold">{selected.title}</h2>{#if selected.syncState === 'SYNCED'}<p class="mt-1 text-xs text-success">큐시트·대본과 같은 내용이에요. 어느 화면에서 편집해도 서로 함께 반영돼요.</p>
                 {:else if selected.syncState === 'DIVERGED'}<div class="mt-2 space-y-2 rounded-xl border border-warning/40 bg-warning/10 p-3 text-xs leading-relaxed"><p><strong>원본 대본(큐시트)과 내용이 달라요.</strong> 유지할 내용을 선택해 주세요. 내용을 맞추기 전에는 서로 자동 반영되지 않아요.</p><div class="flex flex-wrap gap-2"><Button size="sm" variant="outline" disabled={locked || !board.canEdit} onclick={() => void syncFrom('PULL')}>원본 대본의 내용 사용</Button><Button size="sm" variant="outline" disabled={locked || !board.canEdit} onclick={() => void syncFrom('PUSH')}>이 내용으로 원본 대본 변경</Button></div></div>

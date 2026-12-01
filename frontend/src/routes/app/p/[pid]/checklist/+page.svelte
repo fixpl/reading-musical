@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { NativeSelect } from "$lib/components/ui/native-select";
   import { untrack } from "svelte";
   import { page } from "$app/stores";
   import { toast } from "svelte-sonner";
@@ -30,8 +31,8 @@
   const pid = $derived($page.params.pid ?? "");
   const STATUS_LABEL: Record<Status, string> = { TODO: "해야 해요", IN_PROGRESS: "진행 중", WAITING_APPROVAL: "승인 대기", DONE: "완료", BLOCKED: "도움 필요" };
   const STATUS_STYLE: Record<Status, string> = {
-    TODO: "bg-muted text-muted-foreground", IN_PROGRESS: "bg-sky-500/15 text-sky-700 dark:text-sky-300", WAITING_APPROVAL: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
-    DONE: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300", BLOCKED: "bg-red-500/15 text-red-700 dark:text-red-300"
+    TODO: "bg-muted text-muted-foreground", IN_PROGRESS: "bg-primary/10 text-primary", WAITING_APPROVAL: "bg-warning/10 text-warning",
+    DONE: "bg-success/10 text-success", BLOCKED: "bg-destructive/10 text-destructive"
   };
 
   let data = $state<Workspace | null>(null);
@@ -141,14 +142,14 @@
 
 <svelte:head><title>준비 체크리스트 — {data?.production.title ?? "공연"}</title></svelte:head>
 <PageContainer class="space-y-6">
-  <PageHeader title="준비 체크리스트" description="해야 할 일과 담당자, 마감일을 함께 확인해요. 내 담당 항목은 끝낸 뒤 완료로 표시해 주세요." />
+  <PageHeader title="준비 체크리스트" />
 
   {#if error}<ErrorPanel title="체크리스트를 불러오지 못했어요" message={error + (data ? " 현재 표시된 내용은 이전 조회 결과예요." : "")} onRetry={load} />{/if}
   {#if loading && !data}<LoadingBlock lines={5} />
   {:else if data}
     <div class="bg-card rounded-xl border p-4">
       <div class="flex flex-wrap items-baseline justify-between gap-2"><p class="text-sm font-semibold">전체 진행 <span class="text-muted-foreground font-normal tabular-nums">{data.totals.done} / {data.totals.items} 완료</span></p>
-        {#if data.totals.waitingApproval}<p class="text-xs text-amber-700 dark:text-amber-300">승인 기다리는 항목 {data.totals.waitingApproval}개</p>{/if}</div>
+        {#if data.totals.waitingApproval}<p class="text-xs text-warning">승인 기다리는 항목 {data.totals.waitingApproval}개</p>{/if}</div>
       <div class="bg-muted mt-2 h-2 overflow-hidden rounded-full" role="img" aria-label={`전체 ${data.totals.items}개 중 ${data.totals.done}개 완료`}><div class="bg-primary h-full rounded-full transition-all" style={`width:${data.totals.items ? Math.round((data.totals.done / data.totals.items) * 100) : 0}%`}></div></div>
     </div>
 
@@ -167,23 +168,23 @@
             {#each items as item (item.id)}
               {@const can = data.canEdit || mine(item)}
               <li class="flex flex-wrap items-start gap-x-3 gap-y-2 p-3.5 {item.status === 'DONE' ? 'opacity-70' : ''}">
-                <button type="button" class={["mt-0.5 flex size-11 shrink-0 items-center justify-center rounded-full border-2 text-xs font-bold transition-colors", item.status === "DONE" ? "border-emerald-500 bg-emerald-500 text-white" : item.status === "WAITING_APPROVAL" ? "border-amber-500 text-amber-600" : "border-muted-foreground/40 hover:border-primary"]} disabled={!can || busyId === item.id} aria-label={item.status === "DONE" ? `${item.label} 완료 취소` : item.status === "WAITING_APPROVAL" ? `${item.label} 승인 요청 취소` : `${item.label} 완료로 표시`} onclick={() => quickToggle(item)}>{item.status === "DONE" ? "✓" : item.status === "WAITING_APPROVAL" ? "…" : ""}</button>
+                <button type="button" class={["mt-0.5 flex size-11 shrink-0 items-center justify-center rounded-full border-2 text-xs font-bold transition-colors", item.status === "DONE" ? "border-success bg-success text-white" : item.status === "WAITING_APPROVAL" ? "border-warning text-warning" : "border-muted-foreground/40 hover:border-primary"]} disabled={!can || busyId === item.id} aria-label={item.status === "DONE" ? `${item.label} 완료 취소` : item.status === "WAITING_APPROVAL" ? `${item.label} 승인 요청 취소` : `${item.label} 완료로 표시`} onclick={() => quickToggle(item)}>{item.status === "DONE" ? "✓" : item.status === "WAITING_APPROVAL" ? "…" : ""}</button>
                 <div class="min-w-0 flex-1">
                   <p class={["break-words text-sm font-medium", item.status === "DONE" && "line-through"]}>{item.label}</p>
                   {#if item.description}<p class="text-muted-foreground mt-0.5 text-xs leading-5">{item.description}</p>{/if}
                   <p class="text-muted-foreground mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                    {#if item.dueAt}<span class={late(item) ? "font-semibold text-red-600 dark:text-red-400" : ""}>마감 {dueText(item.dueAt)}{late(item) ? " · 지났어요" : ""}</span>{/if}
+                    {#if item.dueAt}<span class={late(item) ? "font-semibold text-destructive" : ""}>마감 {dueText(item.dueAt)}{late(item) ? " · 지났어요" : ""}</span>{/if}
                     {#if item.event}<span>일정 · {item.event.title}</span>{/if}
                     {#if item.assignments.length}<span>담당 {item.assignments.map((assignment) => assignment.membership.user.name).join(", ")}</span>{:else}<span>담당 미정</span>{/if}
                     {#if item.requiresApproval}<span>승인 필요</span>{/if}
                   </p>
-                  {#if item.reviewNote && item.status !== "DONE"}<p class="mt-1 rounded bg-red-500/10 px-2 py-1 text-xs">반려 사유: {item.reviewNote}</p>{/if}
+                  {#if item.reviewNote && item.status !== "DONE"}<p class="mt-1 rounded bg-destructive/10 px-2 py-1 text-xs">반려 사유: {item.reviewNote}</p>{/if}
                 </div>
                 <div class="flex flex-wrap items-center gap-1.5">
                   {#if can && item.status !== "WAITING_APPROVAL"}
-                    <select class={["min-h-11 rounded-md border px-2 text-xs font-medium", STATUS_STYLE[item.status]]} value={item.status} disabled={busyId === item.id} aria-label={`${item.label} 상태`} onchange={(event) => setStatus(item, event.currentTarget.value as Status)}>
+                    <NativeSelect class={["min-h-11 rounded-md border px-2 text-xs font-medium", STATUS_STYLE[item.status]]} value={item.status} disabled={busyId === item.id} aria-label={`${item.label} 상태`} onchange={(event) => setStatus(item, event.currentTarget.value as Status)}>
                       {#each Object.entries(STATUS_LABEL).filter(([value]) => value !== "WAITING_APPROVAL") as [value, label] (value)}<option {value}>{label}</option>{/each}
-                    </select>
+                    </NativeSelect>
                   {:else}<span class={["rounded-md px-2 py-1 text-xs font-medium", STATUS_STYLE[item.status]]}>{STATUS_LABEL[item.status]}</span>{/if}
                   {#if item.status === "WAITING_APPROVAL" && data.canEdit}
                     <Button size="sm" class="min-h-11" disabled={busyId === item.id} onclick={() => decide(item, "APPROVED")}>승인</Button>
