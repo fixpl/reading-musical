@@ -349,6 +349,60 @@
     }
   }
 
+  // 이메일 변경 — 스스로 바꿀 수 없는 회원을 위한 마지막 수단. 본인 확인 방법을 사유로 남기고, 모든 로그인이 종료돼요.
+  let emailOpen = $state(false);
+  let newEmail = $state("");
+  let emailReason = $state("");
+  let emailSaving = $state(false);
+  let emailDone = $state<{ pendingInvitations: number } | null>(null);
+  let emailVersion = 0;
+
+  function resetEmail() {
+    emailVersion += 1;
+    emailOpen = false;
+    emailSaving = false;
+    newEmail = "";
+    emailReason = "";
+    emailDone = null;
+  }
+
+  function currentEmailRequest(id: string, version: number, session: ClientSession) {
+    return !disposed && id === memberId && overview?.user.id === id && version === emailVersion && isCurrentSession(session);
+  }
+
+  function openEmail() {
+    if (emailSaving || !overview || overview.user.id !== memberId) return;
+    resetEmail();
+    emailOpen = true;
+  }
+
+  async function submitEmail(event: SubmitEvent) {
+    event.preventDefault();
+    if (!overview || overview.user.id !== memberId || emailSaving || !emailOpen || emailDone) return;
+    const answer = await confirmation.ask({
+      title: "이 회원의 이메일을 바꿀까요?",
+      description: "바꾸면 이 회원의 모든 기기 로그인이 종료되고, 예전 주소와 새 주소로 변경 알림이 가요. 본인 확인을 마친 뒤에만 진행해 주세요.",
+      confirmLabel: "이메일 변경",
+      destructive: true
+    });
+    if (!answer.confirmed) return;
+    const id = memberId, version = ++emailVersion, session = captureSession();
+    emailSaving = true;
+    try {
+      const result = await apiRequest<{ ok: boolean; pendingInvitations: number }>(`/admin/users/${id}/email`, {
+        method: "POST", session, body: JSON.stringify({ email: newEmail.trim(), reason: emailReason.trim() })
+      });
+      if (!currentEmailRequest(id, version, session)) return;
+      emailDone = { pendingInvitations: result.pendingInvitations };
+      toast.success("이메일을 바꿨어요. 이 회원의 기존 로그인은 모두 종료돼요.");
+      void load();
+    } catch (error) {
+      if (currentEmailRequest(id, version, session)) toast.error(error instanceof Error ? error.message : "이메일을 바꾸지 못했어요. 다시 시도해 주세요.");
+    } finally {
+      if (currentEmailRequest(id, version, session)) emailSaving = false;
+    }
+  }
+
   async function copyPassword() {
     if (!passwordOpen || !issuedPassword || overview?.user.id !== memberId) return;
     try {
@@ -530,7 +584,7 @@
     <Card.Root>
       <Card.Header>
         <Card.Title>계정 · 보안</Card.Title>
-        <Card.Description>회원이 비밀번호를 잊었거나 로그인할 수 없을 때 운영자가 직접 재설정할 수 있어요.</Card.Description>
+        <Card.Description>회원이 비밀번호를 잊었거나 로그인할 수 없을 때 운영자가 직접 재설정할 수 있어요. 이메일은 회원이 내 정보에서 직접 바꿀 수 있고, 로그인할 수 없을 때만 여기서 대신 바꿔요.</Card.Description>
       </Card.Header>
       <Card.Content class="flex flex-wrap gap-2">
         <Button variant="outline" size="touch" onclick={() => openPassword("generate")}>
@@ -538,6 +592,7 @@
           임시 비밀번호 발급
         </Button>
         <Button variant="outline" size="touch" onclick={() => openPassword("manual")}>비밀번호 변경</Button>
+        <Button variant="outline" size="touch" onclick={openEmail}>이메일 변경</Button>
       </Card.Content>
     </Card.Root>
 
@@ -766,6 +821,36 @@
             <Button size="touch" type="submit" disabled={passwordSaving || (passwordMode === "manual" && !manualPassword.trim())}>
               {passwordSaving ? "처리 중…" : passwordMode === "generate" ? "발급" : "변경"}
             </Button>
+          </Dialog.Footer>
+        </form>
+      {/if}
+    </Dialog.Content>
+  </Dialog.Root>
+  <Dialog.Root open={emailOpen} onOpenChange={(open) => { if (!open && !emailSaving) resetEmail(); }}>
+    <Dialog.Content class="sm:max-w-md" showCloseButton={!emailSaving}>
+      <Dialog.Header>
+        <Dialog.Title>{user.name} 이메일 변경</Dialog.Title>
+        <Dialog.Description>로그인 이메일을 대신 바꿔요. 전화나 이메일로 요청한 사람이 본인인지 확인한 뒤에만 진행해 주세요.</Dialog.Description>
+      </Dialog.Header>
+      {#if emailDone}
+        <div class="grid gap-2 text-sm leading-6">
+          <p role="status">이메일을 바꿨어요. 예전 주소와 새 주소로 알림을 보냈어요. 회원에게 새 이메일로 다시 로그인하라고 알려 주세요. 비밀번호는 그대로예요.</p>
+          {#if emailDone.pendingInvitations > 0}
+            <p class="text-warning">예전 이메일로 보낸 공연 초대가 {emailDone.pendingInvitations}건 남아 있어요. 새 이메일로는 받을 수 없으니 해당 공연에서 다시 초대해 주세요.</p>
+          {/if}
+        </div>
+        <Dialog.Footer><Button size="touch" onclick={resetEmail}>닫기</Button></Dialog.Footer>
+      {:else}
+        <form class="grid gap-4" onsubmit={submitEmail} aria-busy={emailSaving}>
+          <FormField label="새 이메일" for="adminNewEmail">
+            <Input id="adminNewEmail" type="email" bind:value={newEmail} required maxlength={254} autocomplete="off" placeholder="name@example.com" disabled={emailSaving} class="min-h-11" />
+          </FormField>
+          <FormField label="본인 확인 방법과 변경 사유" for="adminEmailReason" hint="활동 기록에 남아요. 예: 전화로 가입자 이름·연락처 확인, 기존 메일함 접근 불가">
+            <Input id="adminEmailReason" bind:value={emailReason} required minlength={5} maxlength={200} autocomplete="off" disabled={emailSaving} class="min-h-11" />
+          </FormField>
+          <Dialog.Footer class="gap-2">
+            <Button size="touch" type="button" variant="ghost" onclick={resetEmail} disabled={emailSaving}>취소</Button>
+            <Button size="touch" type="submit" disabled={emailSaving || !newEmail.trim() || emailReason.trim().length < 5}>{emailSaving ? "처리 중…" : "이메일 변경"}</Button>
           </Dialog.Footer>
         </form>
       {/if}
