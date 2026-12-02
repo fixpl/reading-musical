@@ -141,7 +141,7 @@ describe("가입 전 이메일 인증 발급", () => {
     expect(result).toEqual({ challengeId: stored.id, expiresAt: stored.expiresAt, retryAfterSeconds: 60 });
     expect(mail).toMatchObject({ toEmail: EMAIL, templateKey: "auth.registration_code", status: "QUEUED",
       metadata: { challengeId: stored.id, transactional: true, expiresAt: result.expiresAt.toISOString() } });
-    expect(Object.keys(mail.metadata).sort()).toEqual(["challengeId", "expiresAt", "transactional"]);
+    expect(Object.keys(mail.metadata).sort()).toEqual(["challengeId", "expiresAt", "purpose", "transactional"]);
     expect(JSON.stringify(result)).not.toContain(sentCode); expect(JSON.stringify(mail.metadata)).not.toContain(sentCode);
     expect(f.db.user.create).not.toHaveBeenCalled();
   });

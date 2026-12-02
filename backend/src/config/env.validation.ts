@@ -75,7 +75,7 @@ export function validateEnvironment(config: EnvConfig) {
   next.RESEND_REPLY_TO = config.RESEND_REPLY_TO?.trim();
   next.MAIL_HOST = (config.MAIL_HOST || DEFAULT_MAIL_HOST).trim();
   next.MAIL_PORT = normalizePort(config.MAIL_PORT || DEFAULT_MAIL_PORT);
-  next.MAIL_FROM = (next.MAIL_TRANSPORT === "resend" ? next.RESEND_FROM_EMAIL || (!mailEnabled ? DEFAULT_MAIL_FROM : undefined) : config.MAIL_FROM || DEFAULT_MAIL_FROM)?.trim();
+  next.MAIL_FROM = (next.MAIL_TRANSPORT === "resend" ? next.RESEND_FROM_EMAIL || DEFAULT_MAIL_FROM : config.MAIL_FROM || DEFAULT_MAIL_FROM)?.trim();
   next.MAIL_SECURE = normalizeBoolean(config.MAIL_SECURE || "false", "MAIL_SECURE");
   next.MAIL_WORKER_BATCH_SIZE = normalizeInteger(config.MAIL_WORKER_BATCH_SIZE || "25", "MAIL_WORKER_BATCH_SIZE", 1, 100);
   next.MAIL_WORKER_INTERVAL_MS = normalizeInteger(config.MAIL_WORKER_INTERVAL_MS || "30000", "MAIL_WORKER_INTERVAL_MS", 1000, 86400000);
@@ -124,12 +124,8 @@ export function validateEnvironment(config: EnvConfig) {
     requireEnv(next, "MAIL_HOST");
   }
   if (next.MAIL_TRANSPORT === "resend") {
-    if (mailEnabled && !next.RESEND_API_KEY) {
-      throw new Error("RESEND_API_KEY is required when MAIL_TRANSPORT=resend.");
-    }
-    if (mailEnabled && !next.RESEND_FROM_EMAIL) {
-      throw new Error("RESEND_FROM_EMAIL is required when MAIL_TRANSPORT=resend.");
-    }
+    // 보내는 주소와 API Key는 관리자 화면(메일 설정)에서 저장할 수 있으므로 환경변수가 없어도 서버는 시작한다.
+    // 둘 다 없으면 메일은 "설정 필요"로 보류되고 시스템 점검에 표시된다.
     if (next.RESEND_FROM_EMAIL) assertEmailAddress("RESEND_FROM_EMAIL", next.RESEND_FROM_EMAIL);
     if (next.RESEND_REPLY_TO) {
       assertEmailAddress("RESEND_REPLY_TO", next.RESEND_REPLY_TO);

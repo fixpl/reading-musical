@@ -5,7 +5,7 @@
   import { ApiError, apiRequest } from "$lib/api/client";
   import { captureSession, isCurrentSession } from "$lib/api/session";
   import AdminPage from "$lib/components/admin/AdminPage.svelte";
-  import AiSettingsNav from "$lib/components/admin/ai-settings-nav.svelte";
+  import SettingsNav from "$lib/components/admin/settings-nav.svelte";
   import SettingsSection from "$lib/components/admin/settings-section.svelte";
   import { Button } from "$lib/components/ui/button";
   import { ConfirmDialog } from "$lib/components/ui/confirm-dialog";
@@ -125,7 +125,7 @@
 </script>
 
 <AdminPage narrow>
-  <AiSettingsNav />
+  <SettingsNav />
   <PageHeader title="AI 작업 지침" />
 
   {#if !snapshot}

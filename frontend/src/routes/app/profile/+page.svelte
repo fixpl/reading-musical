@@ -4,6 +4,7 @@
   import { invalidate } from "$app/navigation";
   import PerformanceCreditSettings from "$lib/components/showcase/PerformanceCreditSettings.svelte";
   import PolicyConsent from "$lib/components/site/PolicyConsent.svelte";
+  import EmailChangeCard from "$lib/components/app/email-change-card.svelte";
   import { toast } from "svelte-sonner";
   import * as Card from "$lib/components/ui/card";
   import * as Select from "$lib/components/ui/select";
@@ -394,6 +395,8 @@
     </Card.Root>
 
     <PerformanceCreditSettings profileRevision={creditProfileRevision} />
+
+    <EmailChangeCard currentEmail={me.email} />
 
     <Card.Root class="mt-4">
       <Card.Header>

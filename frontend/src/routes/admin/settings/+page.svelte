@@ -7,6 +7,7 @@
   import { apiRequest } from "$lib/api/client";
   import { POLICY_LABELS, koreanDate, type LegalDocument, type LegalKind, type PolicySummary, type SiteInfo, type PublicSite } from "$lib/api/site";
   import AdminPage from "$lib/components/admin/AdminPage.svelte";
+  import SettingsNav from "$lib/components/admin/settings-nav.svelte";
   import { ConfirmDialog, type ConfirmAsk } from "$lib/components/ui/confirm-dialog";
   import FieldHelp from "$lib/components/site/FieldHelp.svelte";
   import * as Tabs from "$lib/components/ui/tabs";
@@ -224,6 +225,7 @@
 
 <ConfirmDialog bind:this={confirmation} />
 <AdminPage>
+  <SettingsNav />
   <PageHeader title="사이트·약관 설정" />
   <Tabs.Root bind:value={() => tab, changeTab}>
     <Tabs.List aria-label="사이트 설정 항목" class="h-auto flex-wrap">

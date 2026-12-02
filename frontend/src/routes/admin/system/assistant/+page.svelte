@@ -8,7 +8,7 @@
   import { captureSession, isCurrentSession } from "$lib/api/session";
   import { loadAssistantSettings, saveAssistantSettings, publishAssistantSettings, type AssistantSettings } from "$lib/api/assistant-settings";
   import AdminPage from "$lib/components/admin/AdminPage.svelte";
-  import AiSettingsNav from "$lib/components/admin/ai-settings-nav.svelte";
+  import SettingsNav from "$lib/components/admin/settings-nav.svelte";
   import AssistantArticleEditor from "$lib/components/admin/assistant-article-editor.svelte";
   import SettingsSection from "$lib/components/admin/settings-section.svelte";
   import { Button } from "$lib/components/ui/button";
@@ -113,7 +113,7 @@
 </script>
 
 <AdminPage class="max-w-4xl">
-  <AiSettingsNav />
+  <SettingsNav />
   <PageHeader title="도우미 안내·설정" />
 
   {#if !record}

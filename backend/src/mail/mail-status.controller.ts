@@ -16,7 +16,7 @@ export class MailStatusController {
       this.prisma.emailDelivery.groupBy({ by: ["status"], _count: { _all: true } }),
       this.prisma.emailDelivery.findFirst({ where: { status: "QUEUED" }, orderBy: { createdAt: "asc" }, select: { createdAt: true } })
     ]);
-    return { ...this.mail.deliveryReadiness(), configurationOnly: true,
+    return { ...(await this.mail.deliveryReadiness()), configurationOnly: true,
       counts: Object.fromEntries(counts.map((item) => [item.status, item._count._all])), oldestQueuedAt: oldest?.createdAt ?? null };
   }
 }

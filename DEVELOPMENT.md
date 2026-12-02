@@ -132,7 +132,7 @@ sh dev.sh
 
 ## 6. AI와 별도 worker
 
-AI 연결(서비스 주소, 모델 ID, API Key)은 관리자 화면 **AI 설정 → 연결**에 입력한 값만 사용합니다. `LLM_BASE_URL`·`LLM_MODEL`·`LLM_API_KEY`·`NVIDIA_API_KEY` 같은 서버 환경변수는 읽지 않으며, 저장한 설정이 없으면 AI 기능은 "연결 정보 없음"으로 멈춥니다. API Key는 `LLM_CONFIG_ENCRYPTION_KEY`(생략 시 `JWT_ACCESS_SECRET`에서 파생)로 암호화해 저장하고 조회 응답에 싣지 않습니다. 모든 환경(개발·운영)이 같은 방식이므로 로컬 `backend/.env`에 LLM 값을 넣을 필요가 없습니다.
+AI 연결(서비스 주소, 모델 ID, API Key)은 관리자 화면 **설정 → AI 연결**에 입력한 값만 사용합니다. `LLM_BASE_URL`·`LLM_MODEL`·`LLM_API_KEY`·`NVIDIA_API_KEY` 같은 서버 환경변수는 읽지 않으며, 저장한 설정이 없으면 AI 기능은 "연결 정보 없음"으로 멈춥니다. API Key는 `LLM_CONFIG_ENCRYPTION_KEY`(생략 시 `JWT_ACCESS_SECRET`에서 파생)로 암호화해 저장하고 조회 응답에 싣지 않습니다. 모든 환경(개발·운영)이 같은 방식이므로 로컬 `backend/.env`에 LLM 값을 넣을 필요가 없습니다.
 
 공급자별 요청 방식은 코드가 흡수합니다. 예를 들어 K-EXAONE는 `https://api.exaone.ai/v1`과 모델 `k-exaone_v2.5`를 입력하면 `seed`를 생략하고 한 번에 하나씩 호출합니다.
 
