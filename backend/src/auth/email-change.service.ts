@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import * as bcrypt from "bcryptjs";
+import { maskEmail } from "../common/email-mask";
 import { PrismaService } from "../prisma/prisma.service";
 import type { ConfirmEmailChangeDto, RequestEmailChangeDto } from "./email-change.dto";
 import { RegistrationEmailService } from "./registration-email.service";
@@ -52,8 +53,4 @@ export class EmailChangeService {
   }
 }
 
-/** 알림 메일에 새 주소 전체를 싣지 않는다. */
-export function maskEmail(value: string) {
-  const [local, domain = ""] = value.split("@");
-  return `${local.slice(0, 2)}***@${domain}`;
-}
+export { maskEmail };

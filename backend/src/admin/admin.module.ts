@@ -1,3 +1,4 @@
+import { AdminUserEmailService } from "./admin-user-email.service";
 import { AssistantConversationsController } from "./assistant-conversations.controller";
 import { AssistantConversationsService } from "./assistant-conversations.service";
 import { AssistantWorkDraftsController } from "./assistant-work-drafts.controller";
@@ -25,6 +26,6 @@ import { AssistantSettingsService } from "./assistant-settings.service";
 @Module({
   imports: [InquiriesModule, PrismaModule, JwtModule.register({}), NotificationsModule, MailModule, ScheduleModule, AiModule],
   controllers: [AssistantSettingsController, AssistantConversationsController, AssistantWorkDraftsController, AssistantSavedTasksController, AdminController, OrgController],
-  providers: [AssistantSettingsService, AssistantConversationsService, AssistantSavedTasksService, AssistantWorkReadService, AssistantWorkDraftsService, AdminService, AdminOpsService, AssistantScheduleService, ProductionAssistantService, RolesGuard]
+  providers: [AssistantSettingsService, AssistantConversationsService, AssistantSavedTasksService, AssistantWorkReadService, AssistantWorkDraftsService, AdminService, AdminUserEmailService, AdminOpsService, AssistantScheduleService, ProductionAssistantService, RolesGuard]
 })
 export class AdminModule {}

@@ -12,7 +12,9 @@ import { LlmConfigDto } from "../ai/llm-config.dto";
 import { LlmConfigService } from "../ai/llm-config.service";
 import { PromptRevisionDto, SavePromptDto } from "../ai/prompt-config.dto";
 import { PromptConfigService } from "../ai/prompt-config.service";
+import { AdminChangeUserEmailDto } from "./admin-email-change.dto";
 import { AdminOpsService } from "./admin-ops.service";
+import { AdminUserEmailService } from "./admin-user-email.service";
 import { AdminService } from "./admin.service";
 import { AssistantScheduleService } from "./assistant-schedule.service";
 import { ProductionAssistantService } from "./production-assistant.service";
@@ -40,6 +42,7 @@ import {
 export class AdminController {
   constructor(
     private readonly adminService: AdminService,
+    private readonly userEmail: AdminUserEmailService,
     private readonly ops: AdminOpsService,
     private readonly assistant: ProductionAssistantService,
     private readonly assistantSchedule: AssistantScheduleService,
@@ -216,6 +219,11 @@ export class AdminController {
   @Post("users/:userId/password")
   setUserPassword(@Param("userId") userId: string, @Body() dto: SetUserPasswordDto, @CurrentUser() user: RequestUser) {
     return this.adminService.setUserPassword(userId, dto, user);
+  }
+
+  @Post("users/:userId/email")
+  changeUserEmail(@Param("userId") userId: string, @Body() dto: AdminChangeUserEmailDto, @CurrentUser() user: RequestUser) {
+    return this.userEmail.change(userId, dto, user);
   }
 
   @Post("users/:userId/profile-request")
