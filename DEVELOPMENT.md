@@ -46,7 +46,7 @@ DEV_BACKEND_PORT=3001 DEV_FRONTEND_PORT=5180 sh dev.sh
 | `PUBLIC_API_BASE_URL` | 통합 실행에서 로컬 API origin + prefix로 지정 |
 | `PUBLIC_WS_URL` | 통합 실행에서 로컬 API origin + `/ws`로 지정 |
 | `APP_PUBLIC_URL`, `API_EXTERNAL_URL`, `CORS_ORIGINS` | 통합 실행에서 두 포트에 맞춰 지정 |
-| `NVIDIA_API_KEY` 등 | AI를 사용할 때만 서버에 설정. 프론트 전달 금지 |
+| `LLM_CONFIG_ENCRYPTION_KEY` | 관리자 AI 설정의 API Key 암호화용 서버 Secret. 프론트 전달 금지 (AI 연결 자체는 관리자 화면에서 입력) |
 | `ASSET_STORAGE`, `R2_*` | R2 파일 저장 설정. 아래 저장 경로와 [운영 가이드](SITE_OPERATIONS.md#r2-파일-저장과-키-교체) 참고 |
 
 통합 실행은 두 서버를 `127.0.0.1`에 바인딩하며 주소·CORS·HTTP 개발용 쿠키 설정을 맞춥니다. `MAIL_TRANSPORT=json`, `RATE_LIMIT_TRUST_PROXY=false`를 사용하고 로컬 파일 디렉터리를 지정합니다. R2 설정이 완전하면 파일은 R2에 저장하므로 개발 화면의 업로드도 실제 버킷에 반영됩니다. 프론트 자식 프로세스에는 필요한 OS 변수와 프론트의 `PUBLIC_` 설정만 전달하며 백엔드 환경 전체를 넘기지 않습니다. **`PUBLIC_` 변수는 공개 정보이므로 어떤 비밀값도 넣지 마세요.**
@@ -132,35 +132,11 @@ sh dev.sh
 
 ## 6. AI와 별도 worker
 
-이 저장소의 NVIDIA 기본 설정은 아래와 같습니다. 공급자의 현재 모델 제공 여부를 검증한 목록이 아니라 프로젝트 설정값입니다. 공급자 키는 서버 Secret/Env에만 등록합니다.
+AI 연결(서비스 주소, 모델 ID, API Key)은 관리자 화면 **AI 설정 → 연결**에 입력한 값만 사용합니다. `LLM_BASE_URL`·`LLM_MODEL`·`LLM_API_KEY`·`NVIDIA_API_KEY` 같은 서버 환경변수는 읽지 않으며, 저장한 설정이 없으면 AI 기능은 "연결 정보 없음"으로 멈춥니다. API Key는 `LLM_CONFIG_ENCRYPTION_KEY`(생략 시 `JWT_ACCESS_SECRET`에서 파생)로 암호화해 저장하고 조회 응답에 싣지 않습니다. 모든 환경(개발·운영)이 같은 방식이므로 로컬 `backend/.env`에 LLM 값을 넣을 필요가 없습니다.
 
-```dotenv
-NVIDIA_API_KEY=<서버 전용 키>
-LLM_BASE_URL=https://integrate.api.nvidia.com/v1
-LLM_MODEL=deepseek-ai/deepseek-v4-pro-0813
-LLM_TEMPERATURE=1
-LLM_TOP_P=0.95
-LLM_MAX_TOKENS=16384
-LLM_SEED=42
-LLM_TIMEOUT_MS=180000
-LLM_MAX_RETRIES=2
-LLM_JSON_MODE=false
-LLM_EXTRA_BODY_JSON={"chat_template_kwargs":{"thinking":false}}
-```
+공급자별 요청 방식은 코드가 흡수합니다. 예를 들어 K-EXAONE는 `https://api.exaone.ai/v1`과 모델 `k-exaone_v2.5`를 입력하면 `seed`를 생략하고 한 번에 하나씩 호출합니다.
 
-모델별 지원 옵션을 확인하고 불필요한 추가 옵션은 `{}`로 비웁니다. JavaScript SDK에서는 추가 객체를 요청 최상위에 펼치므로 Python의 `extra_body` 래퍼를 그대로 중첩하지 않습니다. 다른 공급자를 사용할 때는 `NVIDIA_API_KEY`를 제거하고 `LLM_API_KEY` 및 맞는 `LLM_BASE_URL`을 설정합니다. 키가 다른 공급자로 전달되는 조합은 거부합니다.
-
-K-EXAONE 2.5는 `backend/.env`의 공통 `LLM_API_KEY`에 EXAONE에서 발급받은 키를 넣어 사용합니다. `NVIDIA_API_KEY`는 환경과 파일에서 비우거나 주석 처리하세요.
-
-```dotenv
-LLM_API_KEY=""
-LLM_BASE_URL=https://api.exaone.ai/v1
-LLM_MODEL=k-exaone_v2.5
-LLM_JSON_MODE=false
-LLM_EXTRA_BODY_JSON={"reasoning_effort":"low"}
-```
-
-저장 후 기존 실행 명령으로 서버를 재시작합니다. 이 설정은 대본 초안과 영상 매칭에 함께 적용됩니다. `api.exaone.ai`에 보내는 요청에서는 `LLM_SEED`를 생략합니다. 연결은 관리자 시스템 점검에서 확인하고, 가상 대본의 초안과 원문 시간표시는 대본 등록 화면에서 검토합니다.
+저장하면 다음 AI 작업부터 적용되고 서버를 다시 시작할 필요가 없습니다. 이 설정은 대본 초안과 영상 매칭에 함께 적용됩니다. 연결은 관리자 시스템 점검에서 확인하고, 가상 대본의 초안과 원문 시간표시는 대본 등록 화면에서 검토합니다.
 
 EXAONE 호출은 API 프로세스에서 한 번에 하나씩 처리하고, 새 호출은 최소 1초 간격으로 시작합니다. 분석이 진행 중이면 연결 점검은 새 요청을 보내지 않습니다. 공급자가 `429`를 반환하면 `Retry-After`와 설정된 재시도 횟수를 따릅니다. 전송 오류나 타임아웃이 난 호출은 공급자에서 아직 진행 중일 수 있어 자동 재전송하지 않습니다.
 
@@ -170,7 +146,7 @@ EXAONE 호출은 API 프로세스에서 한 번에 하나씩 처리하고, 새 �
 
 대본 분석은 `backend/src/ai/harness/skills/script-analysis/SKILL.md`를 읽어 기존 초안을 생성합니다. Word 큐시트는 서버에서 표로 읽고, 표와 대본이 명확히 일치하지 않는 항목에는 `cue-sheet-match` 스킬을 적용합니다. 운영 관리자 메뉴의 공연 도우미는 `production-operations` 스킬로 공연 준비 현황, 새 공연 초안, 기존 일정 변경을 다룹니다.
 
-큐시트 추가 대조와 공연 도우미는 관리자 AI 연결 설정 또는 서버의 `LLM_*` 설정을 사용합니다. 공급자에 맞는 Responses API 또는 Chat Completions API를 공통 실행기 `backend/src/ai/harness/responses-harness.ts`가 선택합니다. 도구를 추가할 때 업무별 서비스에 입출력 범위와 설명을 등록하고, 기존 권한 검사를 거친 데이터만 반환합니다. 모델 호출은 요청마다 최대 네 번, 그중 도구 실행은 최대 세 번입니다. 대본·큐와 공연 등록은 검토 화면에서 사용자가 실행하는 기존 저장 경로를 사용합니다.
+큐시트 추가 대조와 공연 도우미도 같은 관리자 AI 연결 설정을 사용합니다. 공급자에 맞는 Responses API 또는 Chat Completions API를 공통 실행기 `backend/src/ai/harness/responses-harness.ts`가 선택합니다. 도구를 추가할 때 업무별 서비스에 입출력 범위와 설명을 등록하고, 기존 권한 검사를 거친 데이터만 반환합니다. 모델 호출은 요청마다 최대 네 번, 그중 도구 실행은 최대 세 번입니다. 대본·큐와 공연 등록은 검토 화면에서 사용자가 실행하는 기존 저장 경로를 사용합니다.
 
 서버의 `ResponsesHarness` 로그에는 실행 ID, 모델, 스킬 원본과 전달 지침의 해시, 도구 이름·결과·소요 시간, 종료 사유를 기록합니다. 스킬 해시는 사용한 버전을 확인하는 값입니다. 분석 정확도는 합성 원문과 결과를 대조해 확인합니다.
 

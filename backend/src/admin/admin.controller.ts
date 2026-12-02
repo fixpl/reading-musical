@@ -8,7 +8,7 @@ import { RolesGuard } from "../common/guards/roles.guard";
 import { RateLimitGuard } from "../common/guards/rate-limit.guard";
 import { RateLimit } from "../common/decorators/rate-limit.decorator";
 import type { RequestUser } from "../common/types/request-user";
-import { LlmConfigDto, LlmConfigRevisionDto } from "../ai/llm-config.dto";
+import { LlmConfigDto } from "../ai/llm-config.dto";
 import { LlmConfigService } from "../ai/llm-config.service";
 import { PromptRevisionDto, SavePromptDto } from "../ai/prompt-config.dto";
 import { PromptConfigService } from "../ai/prompt-config.service";
@@ -113,13 +113,6 @@ export class AdminController {
   @RateLimit({ name: "admin.ai-connection.test", defaultLimit: 5, defaultWindowMs: 60_000, keyMode: "user-or-ip" })
   testAiConnection(@Body() dto: LlmConfigDto) {
     return this.llmConfig.test(dto);
-  }
-
-  @Post("ai-connection/restore")
-  @Header("Cache-Control", "no-store")
-  @HttpCode(200)
-  restoreAiConnection(@Body() dto: LlmConfigRevisionDto) {
-    return this.llmConfig.restoreEnvironment(dto.revision);
   }
 
   // 대본 분석·영상 연결·큐시트 대조에 쓰는 AI 작업 지침을 보고 고친다. 연결(모델) 설정과는 따로 저장한다.

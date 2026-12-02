@@ -1012,12 +1012,13 @@ async function configureAiOnMobile(adminToken, memberToken) {
   check("Word·PDF·TXT·Markdown 읽기, 원문 복원, 원자적 등록·재시도, 배경·음향 추천 확인");
 
   await page.goto(webOrigin + "/admin/system/ai");
-  await page.getByRole("button", { name: "서버 기본 설정으로 되돌리기" }).click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "설정 되돌리기" }).click();
+  assert.equal(await page.getByRole("button", { name: "서버 기본 설정으로 되돌리기" }).count(), 0);
+  // AI 연결은 관리자 설정만 쓴다. 저장한 설정이 없으면 서버 환경변수가 아니라 "연결 정보 없음"이 보여야 한다.
+  await prisma.llmConfiguration.deleteMany();
+  await page.reload();
   await page.getByText("연결 정보 없음", { exact: true }).waitFor();
-  assert.equal(await prisma.llmConfiguration.count(), 0);
   await page.close();
-  check("320px 관리자 AI 설정에서 권한, 연결 성공·실패, 키 비노출·암호화, 재조회, 도우미 사용, 설정 복구 확인");
+  check("320px 관리자 AI 설정에서 권한, 연결 성공·실패, 키 비노출·암호화, 재조회, 도우미 사용, 저장 설정이 없으면 연결 정보 없음 확인");
 }
 
 async function main() {

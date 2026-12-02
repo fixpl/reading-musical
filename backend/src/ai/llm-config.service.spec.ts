@@ -52,9 +52,12 @@ test("keeps the key on model-only edits, requires a new key for a changed addres
   await expect(config.save({ revision: edited.revision, baseUrl: baseUrl + "/different", model: "other" }, "admin"))
     .rejects.toThrow(/API Key/);
   await expect(config.save({ ...initial, revision: saved.revision }, "admin")).rejects.toThrow(/다른 관리자/);
-  await expect(config.restoreEnvironment(saved.revision)).rejects.toThrow(/다른 관리자/);
-  expect(await config.restoreEnvironment(edited.revision)).toMatchObject({ source: "environment", model: "env-model" });
-  expect(await config.resolve()).toMatchObject({ apiKey: "synthetic-env-key" });
+});
+
+test("ignores the server LLM_* environment: without a saved admin setting there is no connection", async () => {
+  const { config } = fixture();
+  expect(await config.describe()).toMatchObject({ source: "none", baseUrl: "", model: "", hasApiKey: false });
+  await expect(config.resolve()).rejects.toThrow(/AI 연결 설정/);
 });
 
 test("이미 …/chat/completions로 저장된 설정도 키를 다시 넣지 않고 쓰고, 다시 저장하면 기본 주소로 정리한다", async () => {

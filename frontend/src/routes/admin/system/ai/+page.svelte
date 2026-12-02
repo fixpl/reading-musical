@@ -18,7 +18,7 @@
   import { formatDateTime } from "$lib/domain/labels";
 
   type Connection = {
-    source: "admin" | "environment" | "none";
+    source: "admin" | "none";
     baseUrl: string;
     model: string;
     hasApiKey: boolean;
@@ -34,7 +34,7 @@
   let baseUrl = $state("");
   let model = $state("");
   let apiKey = $state("");
-  let busy = $state<"load" | "save" | "test" | "restore" | null>("load");
+  let busy = $state<"load" | "save" | "test" | null>("load");
   let feedback = $state("");
   let error = $state("");
   let conflict = $state(false);
@@ -46,7 +46,7 @@
   const ready = $derived(Boolean(connection && baseUrl.trim() && model.trim() && (!needsApiKey || apiKey.trim())));
 
   beforeNavigate(({ cancel, willUnload }) => {
-    if (busy === "save" || busy === "restore") { cancel(); return; }
+    if (busy === "save") { cancel(); return; }
     if (dirty && (willUnload || !window.confirm("저장하지 않은 내용이 있어요. 이동할까요?"))) cancel();
   });
 
@@ -116,30 +116,6 @@
     }
   }
 
-  async function restore() {
-    if (!connection?.revision || busy || conflict || !confirm) return;
-    const revision = connection.revision;
-    const result = await confirm.ask({
-      title: "서버 기본 설정으로 되돌릴까요?",
-      description: "관리자 화면에 저장된 API 키가 삭제돼요. 서버 기본 설정에 연결 정보가 없으면 AI 기능이 중지돼요.",
-      confirmLabel: "설정 되돌리기",
-      destructive: true
-    });
-    if (!result.confirmed || !isCurrentSession(session)) return;
-    clearResult();
-    busy = "restore";
-    try {
-      sync(await apiRequest<Connection>(`${path}/restore`, { method: "POST", body: JSON.stringify({ revision }), session }));
-      feedback = connection?.source === "environment"
-        ? "서버 기본 설정의 연결로 돌아왔어요."
-        : "저장한 관리자 설정을 삭제했어요. 현재 사용할 연결이 없어요.";
-    } catch (cause) {
-      showError(cause);
-    } finally {
-      busy = null;
-    }
-  }
-
   onMount(() => { void load(); });
 </script>
 
@@ -155,7 +131,7 @@
     <SettingsSection id="current-ai" title="현재 사용 중인 연결">
       {#snippet status()}
         <StatusBadge tone={current.source === "none" ? "warning" : "neutral"}>
-          {current.source === "admin" ? "관리자 설정 사용 중" : current.source === "environment" ? "서버 기본 설정 사용 중" : "연결 정보 없음"}
+          {current.source === "admin" ? "관리자 설정 사용 중" : "연결 정보 없음"}
         </StatusBadge>
       {/snippet}
       {#if connection.hasApiKey}
@@ -240,15 +216,6 @@
       </SettingsSection>
     </form>
 
-    {#if connection.source === "admin"}
-      <SettingsSection id="restore" title="서버 기본 설정" description="서버 기본 설정의 연결을 다시 쓰려면 저장한 관리자 설정을 삭제할 수 있어요.">
-        <div>
-          <Button type="button" variant="outline" size="touch" disabled={busy !== null || conflict} onclick={restore}>
-            {busy === "restore" ? "되돌리는 중…" : "서버 기본 설정으로 되돌리기"}
-          </Button>
-        </div>
-      </SettingsSection>
-    {/if}
   {/if}
 </AdminPage>
 

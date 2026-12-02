@@ -3,7 +3,7 @@ import { Logger, ServiceUnavailableException } from "@nestjs/common";
 import OpenAI from "openai";
 import type { ChatCompletionMessageParam, ChatCompletionTool } from "openai/resources/chat/completions";
 import type { FunctionTool, ResponseInput } from "openai/resources/responses/responses";
-import { readLlmSettings, type LlmSettings } from "../ai-contract";
+import type { LlmSettings } from "../ai-contract";
 import { requestChatCompletion } from "../llm-request";
 import { loadSkill, type Skill } from "./skill";
 
@@ -49,14 +49,6 @@ function parseArgs(raw: string, tool: AgentTool): Record<string, string> | null 
 
 const FINAL_TURN_NOTICE = "[도구 호출 종료] 더 이상 도구를 호출하지 말고, 지금까지 확인한 도구 결과만으로 지정한 JSON 형식의 최종 답을 작성하세요.";
 
-function terraSettings() {
-  let settings: LlmSettings;
-  try { settings = readLlmSettings(process.env); }
-  catch { throw new ServiceUnavailableException("서버의 Terra 연결 설정을 확인해 주세요."); }
-  if (!settings.isOpenAiTerra) throw new ServiceUnavailableException("이 기능은 서버에 Terra를 연결하면 사용할 수 있어요.");
-  return settings;
-}
-
 /** A request owns its context, tools, deadline and receipts. Results carry no authority to write. */
 export async function runResponses<T>(options: {
   skill: Skill;
@@ -74,7 +66,9 @@ export async function runResponses<T>(options: {
   parse: (text: string) => T;
   signal?: AbortSignal;
 }): Promise<{ value: T; run: AgentRun }> {
-  const settings = options.settings ?? terraSettings();
+  // 연결 정보는 호출하는 쪽이 관리자 설정에서 읽어 넘긴다. 서버 환경변수는 쓰지 않는다.
+  const settings = options.settings;
+  if (!settings) throw new ServiceUnavailableException("운영 관리자에게 AI 연결 설정을 요청해 주세요.");
   const nativeResponses = settings.isOpenAiTerra;
   const maxCallsPerTurn = nativeResponses ? 1 : 6;
   const id = randomUUID();
