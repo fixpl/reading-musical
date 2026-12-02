@@ -13,7 +13,7 @@ import { PlatformRole, Prisma, ProductionRole, SceneBlockType } from "@prisma/cl
 import { PrismaService } from "../prisma/prisma.service";
 import type { RequestUser } from "../common/types/request-user";
 import { ApplyCueDraftDto, GenerateCueDraftDto } from "./dto";
-import { bindSourceTimes, milliseconds, readLlmSettings, scriptSource, type LlmSettings } from "./ai-contract";
+import { bindSourceTimes, milliseconds, scriptSource, type LlmSettings } from "./ai-contract";
 import { LlmConfigService } from "./llm-config.service";
 import { llmConnectionIssue, LlmBusyError, probeLlmConnection, requestChatCompletion } from "./llm-request";
 import { estimateLineMs, MAX_LINE_MS } from "../scripts/duration-estimate";
@@ -90,8 +90,10 @@ export class AiService {
   private statusProbe: { revision: string | null; promise: Promise<NonNullable<AiService["statusCache"]>["value"]> } | null = null;
 
   private async resolveSettings(): Promise<LlmSettings> {
-    try { return this.llmConfig ? await this.llmConfig.resolve() : readLlmSettings(process.env); }
-    catch { throw new ServiceUnavailableException("운영 관리자에게 AI 연결 설정을 확인해 달라고 요청해 주세요."); }
+    try {
+      if (!this.llmConfig) throw new Error("AI 연결 설정 서비스가 없어요");
+      return await this.llmConfig.resolve();
+    } catch { throw new ServiceUnavailableException("운영 관리자에게 AI 연결 설정을 확인해 달라고 요청해 주세요."); }
   }
 
   /** 모델에 아주 짧은 요청을 보내 응답 여부를 확인한다. 25초 안에 답이 없으면 쓸 수 없음, 12초 넘으면 느림. 결과는 1분 재사용. */

@@ -24,20 +24,13 @@ export class LlmConfigService {
       where: active, select: { baseUrl: true, model: true, revision: true, updatedAt: true }
     });
     if (saved) return { ...saved, source: "admin" as const, hasApiKey: true };
-    try {
-      const settings = readLlmSettings(process.env);
-      return { source: "environment" as const, baseUrl: settings.baseURL, model: settings.model, hasApiKey: true, revision: null, updatedAt: null };
-    } catch {
-      return { source: "none" as const, baseUrl: "", model: "", hasApiKey: false, revision: null, updatedAt: null };
-    }
+    return { source: "none" as const, baseUrl: "", model: "", hasApiKey: false, revision: null, updatedAt: null };
   }
 
   async resolve(): Promise<LlmSettings> {
     const saved = await this.prisma.llmConfiguration.findUnique({ where: active });
-    if (!saved) {
-      try { return readLlmSettings(process.env); }
-      catch { throw new ServiceUnavailableException("운영 관리자에게 AI 연결 설정을 요청해 주세요."); }
-    }
+    // AI 연결은 관리자 화면에 저장한 설정만 쓴다. 서버 환경변수의 LLM_* 값은 읽지 않는다.
+    if (!saved) throw new ServiceUnavailableException("운영 관리자에게 AI 연결 설정을 요청해 주세요.");
     return this.managedSettings(saved.baseUrl, saved.model, this.decrypt(saved));
   }
 
@@ -59,13 +52,6 @@ export class LlmConfigService {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") throw changed();
       throw error;
     }
-    return this.describe();
-  }
-
-  async restoreEnvironment(revision: string | null) {
-    if (revision === null) throw changed();
-    const result = await this.prisma.llmConfiguration.deleteMany({ where: { ...active, revision } });
-    if (result.count !== 1) throw changed();
     return this.describe();
   }
 

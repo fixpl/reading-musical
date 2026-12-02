@@ -94,16 +94,14 @@ function testTool() {
 }
 
 describe("Terra Responses harness", () => {
-  beforeEach(() => jest.replaceProperty(process, "env", {
-    LLM_BASE_URL: "https://api.openai.com/v1", LLM_MODEL: "gpt-6.1-terra", LLM_API_KEY: "synthetic"
-  }));
+  const settings = readLlmSettings({ LLM_BASE_URL: "https://api.openai.com/v1", LLM_MODEL: "gpt-6.1-terra", LLM_API_KEY: "synthetic" });
   afterEach(() => jest.restoreAllMocks());
 
   test("loads a shipped skill and returns the local tool result to Terra in the next turn", async () => {
     const { requests } = mockResponses(toolCall("call_1"), answer);
     const tool = testTool();
     const result = await runResponses({
-      skill: "cue-sheet-match", input: { cues: [] }, tools: [tool], firstTool: tool.name, parse, schema: textSchema
+      settings, skill: "cue-sheet-match", input: { cues: [] }, tools: [tool], firstTool: tool.name, parse, schema: textSchema
     });
     expect(result).toMatchObject({ value: "found", run: { model: "gpt-6.1-terra", calls: ["find_candidate"] } });
     expect(tool.execute).toHaveBeenCalledWith({ cueId: "C1" }, expect.any(AbortSignal));
@@ -116,7 +114,7 @@ describe("Terra Responses harness", () => {
     const { requests } = mockResponses(toolCall("review_1"));
     const tool = testTool();
     const result = await runResponses({
-      skill: "cue-sheet-match", input: {}, tools: [tool], parse, schema: textSchema,
+      settings, skill: "cue-sheet-match", input: {}, tools: [tool], parse, schema: textSchema,
       resultAfterTool: () => tool.execute.mock.calls.length ? "server review" : undefined
     });
     expect(result).toMatchObject({ value: "server review", run: { calls: [tool.name] } });
@@ -126,7 +124,7 @@ describe("Terra Responses harness", () => {
   test("rejects extra arguments, skips duplicate work, and withdraws tools on the last turn", async () => {
     const { requests } = mockResponses(toolCall("call_1", '{"cueId":"C1","file":"another-show"}'), toolCall("call_2"), toolCall("call_3"), answer);
     const tool = testTool();
-    await runResponses({ skill: "cue-sheet-match", input: {}, tools: [tool], parse, schema: textSchema });
+    await runResponses({ settings, skill: "cue-sheet-match", input: {}, tools: [tool], parse, schema: textSchema });
     expect(tool.execute).toHaveBeenCalledTimes(1);
     expect(requests.at(-1)?.tools).toEqual([]);
     expect(requests.at(-1)?.input).toEqual(expect.arrayContaining([
@@ -138,7 +136,7 @@ describe("Terra Responses harness", () => {
   test("stops before executing a tool outside the run's allowed list", async () => {
     mockResponses(toolCall("call_1", "{}", "publish_production"));
     const tool = testTool();
-    await expect(runResponses({ skill: "production-operations", input: {}, tools: [tool], parse, schema: textSchema })).rejects.toThrow("AI 확인을 마치지 못했어요");
+    await expect(runResponses({ settings, skill: "production-operations", input: {}, tools: [tool], parse, schema: textSchema })).rejects.toThrow("AI 확인을 마치지 못했어요");
     expect(tool.execute).not.toHaveBeenCalled();
   });
 });

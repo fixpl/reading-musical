@@ -1,3 +1,4 @@
+import { readLlmSettings } from "./ai-contract";
 import { PlatformRole } from "@prisma/client";
 import { AdminOpsService } from "../admin/admin-ops.service";
 import { AiService } from "./ai.service";
@@ -27,6 +28,9 @@ const exaoneEnv = {
   LLM_SEED: "42"
 };
 
+// 운영 코드는 관리자 설정만 읽는다. 공급자별 요청 모양을 시험하려고 환경값을 설정처럼 넘기는 시험용 대역이다.
+const envConfig = { resolve: async () => readLlmSettings(process.env), revision: async () => null };
+
 describe("AiService provider requests", () => {
   afterEach(() => jest.restoreAllMocks());
 
@@ -40,7 +44,7 @@ describe("AiService provider requests", () => {
     jest.replaceProperty(process, "env", exaoneEnv);
     const fetch = mockCompletion();
 
-    const result = await new AiService({} as never).generateCueDraft("production", { text: script }, admin);
+    const result = await new AiService({} as never, envConfig as never).generateCueDraft("production", { text: script }, admin);
 
     expect(fetch).toHaveBeenCalledTimes(1);
     const [url, request] = fetch.mock.calls[0];
@@ -70,8 +74,8 @@ describe("AiService provider requests", () => {
       signalStarted();
       return reply;
     });
-    const service = new AiService({} as never);
-    const adminOps = new AdminOpsService({ $queryRaw: jest.fn().mockResolvedValue([]) } as never);
+    const service = new AiService({} as never, envConfig as never);
+    const adminOps = new AdminOpsService({ $queryRaw: jest.fn().mockResolvedValue([]) } as never, envConfig as never);
     const draft = service.generateCueDraft("production", { text: script }, admin);
     await started;
     try {
@@ -88,7 +92,7 @@ describe("AiService provider requests", () => {
     jest.replaceProperty(process, "env", { NVIDIA_API_KEY: "synthetic-nvidia-key", LLM_SEED: "123" });
     const fetch = mockCompletion();
 
-    await new AiService({} as never).generateCueDraft("production", { text: script }, admin);
+    await new AiService({} as never, envConfig as never).generateCueDraft("production", { text: script }, admin);
 
     expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toMatchObject({ seed: 123 });
   });
@@ -103,7 +107,7 @@ describe("AiService provider requests", () => {
     });
     const fetch = mockCompletion();
 
-    const result = await new AiService({} as never).generateCueDraft("production", { text: script }, admin);
+    const result = await new AiService({} as never, envConfig as never).generateCueDraft("production", { text: script }, admin);
 
     const [url, init] = fetch.mock.calls[0];
     expect(String(url)).toBe("https://api.openai.com/v1/chat/completions");

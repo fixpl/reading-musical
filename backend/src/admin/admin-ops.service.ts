@@ -1,5 +1,4 @@
 import { Injectable } from "@nestjs/common";
-import { readLlmSettings } from "../ai/ai-contract";
 import { llmConnectionIssue, probeLlmConnection } from "../ai/llm-request";
 import { LlmConfigService } from "../ai/llm-config.service";
 import { R2Storage, readR2Settings } from "../assets/r2-storage";
@@ -152,8 +151,11 @@ export class AdminOpsService {
   }
 
   private async checkAi() {
-    let settings: ReturnType<typeof readLlmSettings>;
-    try { settings = this.llmConfig ? await this.llmConfig.resolve() : readLlmSettings(process.env); }
+    let settings: Awaited<ReturnType<LlmConfigService["resolve"]>>;
+    try {
+      if (!this.llmConfig) throw new Error("AI 연결 설정 서비스가 없어요");
+      settings = await this.llmConfig.resolve();
+    }
     catch { return { ok: false, configured: false, model: null as string | null, host: null as string | null, latencyMs: null as number | null, error: "AI 연결 설정을 확인해 주세요." }; }
     const host = new URL(settings.baseURL).hostname;
     const started = Date.now();
