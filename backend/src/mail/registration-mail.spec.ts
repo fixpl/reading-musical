@@ -47,7 +47,7 @@ describe("registration verification mail", () => {
       where: { id: "challenge" }, select: { email: true, expiresAt: true, attempts: true, verifiedAt: true, consumedAt: true }
     });
     expect(db.inquiryAccess.findUnique).not.toHaveBeenCalled();
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ toEmail: recipient, bodyText: codeBody }));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ toEmail: recipient, bodyText: codeBody }), expect.anything());
     const claim = db.emailDelivery.updateMany.mock.calls.find(([call]) => call.data.status === "PROCESSING")![0];
     expect(claim.where).toEqual({ id: "mail", status: "QUEUED", attempts: 0, updatedAt: new Date(1000) });
     expect(db.emailDelivery.updateMany).toHaveBeenCalledWith(expect.objectContaining({
@@ -63,7 +63,7 @@ describe("registration verification mail", () => {
 
     expect(await service.processQueuedEmails()).toMatchObject({ sent: 1, skipped: 0 });
 
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ toEmail: email, templateKey: "auth.registration_code" }));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ toEmail: email, templateKey: "auth.registration_code" }), expect.anything());
     expect(db.emailDelivery.updateMany).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ status: "SENT", bodyText: "인증번호 안내 발송 완료" })
     }));

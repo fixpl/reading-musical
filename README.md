@@ -17,7 +17,7 @@
 | 큐시트 | `/app/p/[pid]/cuesheet` | 담당 트랙·큐·미디어, 목록/타임라인, 인쇄·CSV·MP4 내보내기 |
 | 공연 관리 | `/app/p/[pid]/manage/*` | 멤버·역할·직무, 캐스팅, 기획 메모, 공연 설정·관객 소개, 모집 회차·지원 검토 |
 | 운영 콘솔 | `/admin`, `/admin/productions`, `/admin/members` | 운영 현황 대시보드, 공연 등록·준비 상태, 회원·신청·문의·사이트 관리 |
-| AI 설정 | `/admin/system/ai`, `/admin/system/prompts`, `/admin/system/assistant` | 연결(모델 응답·도구 호출·답변 형식 점검), 작업 추가 지침(내장 지침은 비공개), 도우미 운영 안내 초안·게시·버전 |
+| 설정 | `/admin/settings`(사이트·약관), `/admin/system/ai`, `/admin/system/prompts`, `/admin/system/assistant`, `/admin/system/mail`(메일 발송) | AI 연결(모델 응답·도구 호출·답변 형식 점검), 작업 추가 지침(내장 지침은 비공개), 도우미 운영 안내 초안·게시·버전 |
 | 관객용 공연 소개 | `/`, `/performances`, `/performances/[slug]` | 게시된 공연 소식·관람 안내·동의한 출연진 |
 | 프로필·동의·지원 | `/app/profile`, `/app/privacy`, `/support`, `/faq` | 본인 프로필·공개/수신 동의, 운영 문의·도움말 |
 

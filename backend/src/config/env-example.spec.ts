@@ -73,7 +73,7 @@ describe(".env examples", () => {
     expect(mailDeployment.RESEND_FROM_EMAIL).toBe("");
     const env = { ...activeValues(example), ...mailDeployment };
     expect(() => validateEnvironment(env)).not.toThrow();
-    expect(() => validateEnvironment({ ...env, MAIL_SENDING_ENABLED: "true" })).toThrow("RESEND_API_KEY");
+    expect(() => validateEnvironment({ ...env, MAIL_SENDING_ENABLED: "true" })).not.toThrow();
   });
 
   test("development example passes validation as written", () => {

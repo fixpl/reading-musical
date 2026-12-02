@@ -1,10 +1,11 @@
-import { BadRequestException, Injectable, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
+import { BadRequestException, Injectable, Optional, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Prisma } from "@prisma/client";
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { PrismaService } from "../prisma/prisma.service";
 import { APPLICANT_STATUS_LABELS } from "./inquiry-domain";
 import { inquiryRetentionCutoff } from "./inquiry-retention";
+import { MailConfigService } from "../mail/mail-config.service";
 import { mailReadiness } from "../mail/mail-dispatch-policy";
 import type { ApplicantMessageDto, RequestInquiryAccessDto, VerifyInquiryAccessDto } from "./inquiry-access.dto";
 
@@ -15,7 +16,7 @@ const lookupIdentity = { email: true, lookupReceiptPrivate: true, createdAt: tru
 
 @Injectable()
 export class InquiryAccessService {
-  constructor(private readonly prisma: PrismaService, private readonly config: ConfigService) {}
+  constructor(private readonly prisma: PrismaService, private readonly config: ConfigService, @Optional() private readonly mailConfig?: MailConfigService) {}
   private codeHash(id: string, code: string) {
     const secret = this.config.get<string>("JWT_ACCESS_SECRET");
     if (!secret) throw new ServiceUnavailableException("현재 인증을 처리할 수 없습니다.");
@@ -23,7 +24,7 @@ export class InquiryAccessService {
   }
 
   async request(dto: RequestInquiryAccessDto) {
-    if (!mailReadiness(this.config).ready) throw new ServiceUnavailableException("현재 이메일 인증을 이용할 수 없습니다. 잠시 후 다시 시도해 주세요.");
+    if (!(this.mailConfig ? await this.mailConfig.readiness() : mailReadiness(this.config)).ready) throw new ServiceUnavailableException("현재 이메일 인증을 이용할 수 없습니다. 잠시 후 다시 시도해 주세요.");
     const fallbackId = randomUUID();
     const result = await this.prisma.$transaction(async (tx) => {
       const inquiry = await tx.inquiry.findFirst({

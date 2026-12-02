@@ -45,16 +45,9 @@ describe("validateEnvironment Resend configuration", () => {
     expect(config.MAIL_FROM).toBe("Art Bridge <mail@example.com>");
   });
 
-  it("requires a Resend API key when Resend transport is selected", () => {
-    expect(() => validateEnvironment(productionEnvironment({ RESEND_API_KEY: "" }))).toThrow(
-      "RESEND_API_KEY is required when MAIL_TRANSPORT=resend."
-    );
-  });
-
-  it("requires a Resend sender when Resend transport is selected", () => {
-    expect(() => validateEnvironment(productionEnvironment({ RESEND_FROM_EMAIL: "" }))).toThrow(
-      "RESEND_FROM_EMAIL is required when MAIL_TRANSPORT=resend."
-    );
+  it("starts without Resend environment values because the admin mail settings can supply them", () => {
+    expect(() => validateEnvironment(productionEnvironment({ RESEND_API_KEY: "" }))).not.toThrow();
+    expect(() => validateEnvironment(productionEnvironment({ RESEND_FROM_EMAIL: "" }))).not.toThrow();
   });
 
   it("rejects a placeholder Resend credential in production", () => {
@@ -80,7 +73,8 @@ describe("deployment configuration boundaries", () => {
     expect(() => validateEnvironment(productionEnvironment({ MAIL_SENDING_ENABLED: "false", JWT_ACCESS_SECRET: "weak" }))).toThrow("JWT_ACCESS_SECRET");
   });
   it("requires credentials as soon as sending is enabled", () => {
-    expect(() => validateEnvironment(productionEnvironment({ MAIL_SENDING_ENABLED: "true", RESEND_API_KEY: "" }))).toThrow("RESEND_API_KEY");
+    // 키는 관리자 화면(메일 설정)에서도 저장할 수 있어 환경변수가 없어도 시작한다. 없으면 발송이 "설정 필요"로 보류된다.
+    expect(() => validateEnvironment(productionEnvironment({ MAIL_SENDING_ENABLED: "true", RESEND_API_KEY: "" }))).not.toThrow();
     expect(() => validateEnvironment(productionEnvironment({ MAIL_SENDING_ENABLED: "yes" }))).toThrow("MAIL_SENDING_ENABLED");
   });
   it.each(["https://user:pass@example.com", "https://example.com?token=secret", "https://example.com#fragment"])("rejects unsafe public base URL %s", (APP_PUBLIC_URL) => {

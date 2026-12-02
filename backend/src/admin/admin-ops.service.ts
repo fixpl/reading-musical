@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { llmConnectionIssue, probeLlmConnection } from "../ai/llm-request";
 import { LlmConfigService } from "../ai/llm-config.service";
+import { MailConfigService } from "../mail/mail-config.service";
 import { R2Storage, readR2Settings } from "../assets/r2-storage";
 import { mailReadiness } from "../mail/mail-dispatch-policy";
 import { PrismaService } from "../prisma/prisma.service";
@@ -8,10 +9,12 @@ import { PrismaService } from "../prisma/prisma.service";
 export type ReadinessStep = { key: string; label: string; done: boolean; detail: string };
 
 /** 발송 설정의 준비 여부. 실제 worker 실행·수신 성공은 별도로 확인한다. */
-export function mailConfiguration(env: Record<string, string | undefined>) {
-  const { ready, transport, reason } = mailReadiness({ get: <T = string>(key: string) => env[key] as T | undefined });
-  const from = (transport === "resend" ? env.RESEND_FROM_EMAIL : env.MAIL_FROM)?.trim() || null;
-  const host = env.MAIL_HOST?.trim();
+export function mailConfiguration(source: Record<string, string | undefined> | { get<T = string>(key: string): T | undefined }) {
+  const read = (key: string): string | undefined => typeof (source as { get?: unknown }).get === "function"
+    ? (source as { get<T = string>(key: string): T | undefined }).get<string>(key) : (source as Record<string, string | undefined>)[key];
+  const { ready, transport, reason } = mailReadiness({ get: <T = string>(key: string) => read(key) as T | undefined });
+  const from = (transport === "resend" ? read("RESEND_FROM_EMAIL") : read("MAIL_FROM"))?.trim() || null;
+  const host = read("MAIL_HOST")?.trim();
   const real = ready && (transport === "resend" ||
     transport === "smtp" && Boolean(host && !/^(localhost|127\.0\.0\.1|::1)$/.test(host)));
   return { transport, from, real, ...(reason ? { reason } : {}) };
@@ -25,7 +28,7 @@ export function mailConfiguration(env: Record<string, string | undefined>) {
 export class AdminOpsService {
   private healthCache: { at: number; value: unknown; aiRevision: string | null } | null = null;
 
-  constructor(private readonly prisma: PrismaService, private readonly llmConfig?: LlmConfigService) {}
+  constructor(private readonly prisma: PrismaService, private readonly llmConfig?: LlmConfigService, private readonly mailConfig?: MailConfigService) {}
 
   async overview(productionId?: string) {
     const productions = await this.prisma.production.findMany({
@@ -126,14 +129,16 @@ export class AdminOpsService {
   /** 서버가 쓰는 외부 서비스가 지금 정상인지 점검한다(느린 점검이 있어 1분 동안 결과를 재사용). */
   async health(force = false) {
     const aiRevision = this.llmConfig ? await this.llmConfig.revision().catch(() => undefined) : null;
+    // 메일 설정은 저장하자마자 반영돼야 해서 캐시하지 않고 매번 읽는다.
+    const mail = mailConfiguration(this.mailConfig ? await this.mailConfig.effective() : process.env);
     if (!force && aiRevision !== undefined && this.healthCache?.aiRevision === aiRevision &&
-        Date.now() - this.healthCache.at < 60_000) return this.healthCache.value;
+        Date.now() - this.healthCache.at < 60_000) return { ...(this.healthCache.value as object), mail };
     const [db, ai, storage] = await Promise.all([this.checkDb(), this.checkAi(), this.checkStorage()]);
     const value = {
       checkedAt: new Date().toISOString(),
       env: process.env.NODE_ENV ?? "development",
       db, ai, storage,
-      mail: mailConfiguration(process.env),
+      mail,
       swagger: process.env.SWAGGER_ENABLED === "true" || process.env.NODE_ENV !== "production"
     };
     if (aiRevision !== undefined) this.healthCache = { at: Date.now(), value, aiRevision };

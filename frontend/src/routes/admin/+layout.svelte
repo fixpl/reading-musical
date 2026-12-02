@@ -28,16 +28,17 @@
   const pageTitles: Array<[string, string]> = [
     ["/admin/inquiries", "공연 신청"],
     ["/admin/support", "고객센터 문의"],
-    ["/admin/settings", "사이트·약관 설정"],
+    ["/admin/settings", "설정"],
     ["/admin/stories", "공연 이야기"],
     ["/admin/faq", "자주 묻는 질문 관리"],
     ["/admin/members", "회원"],
     ["/admin/productions", "공연 관리"],
     ["/admin/activity", "활동 기록"],
     ["/admin/assistant", "AI 도우미"],
-    ["/admin/system/assistant", "AI 설정"],
-    ["/admin/system/ai", "AI 설정"],
-    ["/admin/system/prompts", "AI 설정"],
+    ["/admin/system/assistant", "설정"],
+    ["/admin/system/ai", "설정"],
+    ["/admin/system/prompts", "설정"],
+    ["/admin/system/mail", "설정"],
     ["/admin/system", "시스템 점검"]
   ];
 

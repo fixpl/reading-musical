@@ -4,7 +4,7 @@
   import * as Sidebar from "$lib/components/ui/sidebar";
   import AdminUserMenu from "./admin-user-menu.svelte";
   import BrandMark from "$lib/components/ui/brand-mark.svelte";
-  import { ADMIN_PRODUCTIONS, ADMIN_PRODUCTION_TRASH, AI_SETTINGS_TABS, isAdminPath, isAdminProductionTrash, isAiSettingsPath } from "$lib/domain/admin-navigation";
+  import { ADMIN_PRODUCTIONS, ADMIN_PRODUCTION_TRASH, isAdminPath, isAdminProductionTrash, isSettingsPath } from "$lib/domain/admin-navigation";
   import type { CurrentUser } from "$lib/api/auth";
   import LayoutDashboardIcon from "@lucide/svelte/icons/layout-dashboard";
   import InboxIcon from "@lucide/svelte/icons/inbox";
@@ -17,12 +17,11 @@
   import CircleHelpIcon from "@lucide/svelte/icons/circle-help";
   import MessagesSquareIcon from "@lucide/svelte/icons/messages-square";
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
-  import CpuIcon from "@lucide/svelte/icons/cpu";
 
   let { user, inquiryBadge = 0 }: { user: CurrentUser | null; inquiryBadge?: number } = $props();
   const sidebar = Sidebar.useSidebar();
   afterNavigate(() => { sidebar.setOpenMobile(false); });
-  // 메뉴는 하는 일별로 묶어요. AI 관련 세 화면은 "AI 설정" 하나로 두고 화면 위 탭으로 오가요.
+  // 메뉴는 하는 일별로 묶어요. 사이트·약관, AI, 메일 설정은 "설정" 하나로 두고 화면 위 탭으로 오가요.
   const groups = [
     { title: "공연 운영", items: [
       { title: "운영 현황", url: "/admin", icon: LayoutDashboardIcon, exact: true },
@@ -36,18 +35,17 @@
     ] },
     { title: "사이트·콘텐츠", items: [
       { title: "공연 이야기", url: "/admin/stories", icon: ImagesIcon, exact: false },
-      { title: "자주 묻는 질문 관리", url: "/admin/faq", icon: CircleHelpIcon, exact: false },
-      { title: "사이트·약관 설정", url: "/admin/settings", icon: SettingsIcon, exact: false }
+      { title: "자주 묻는 질문 관리", url: "/admin/faq", icon: CircleHelpIcon, exact: false }
     ] },
     { title: "시스템", items: [
-      { title: "AI 설정", url: AI_SETTINGS_TABS[0].href, icon: CpuIcon, exact: false },
+      { title: "설정", url: "/admin/settings", icon: SettingsIcon, exact: false },
       { title: "활동 기록", url: "/admin/activity", icon: HistoryIcon, exact: false },
       { title: "시스템 점검", url: "/admin/system", icon: HeartPulseIcon, exact: true }
     ] }
   ];
   function isActive(item: { url: string; exact: boolean }, url: URL) {
     if (item.url === ADMIN_PRODUCTION_TRASH) return isAdminProductionTrash(url);
-    if (item.url === AI_SETTINGS_TABS[0].href) return isAiSettingsPath(url.pathname);
+    if (item.url === "/admin/settings") return isSettingsPath(url.pathname);
     return isAdminPath(url.pathname, item.url, item.exact) && (item.url !== ADMIN_PRODUCTIONS || !isAdminProductionTrash(url));
   }
 </script>

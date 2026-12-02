@@ -1,4 +1,4 @@
-import { BadRequestException, Inject, Injectable } from "@nestjs/common";
+import { BadRequestException, Inject, Injectable, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { EmailDeliveryStatus, Prisma } from "@prisma/client";
 import { randomUUID } from "node:crypto";
@@ -7,6 +7,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { INQUIRY_MAIL_TEMPLATES, inquiryRetentionCutoff } from "../inquiries/inquiry-retention";
 import { sendResendEmail } from "./resend-mail.transport";
 import { mailReadiness, prepareResendDispatch, retryDecision } from "./mail-dispatch-policy";
+import type { ConfigReader, MailConfigService } from "./mail-config.service";
 
 export type QueueEmailInput = {
   toEmail: string;
@@ -69,13 +70,17 @@ export class MailService {
   private transporter: Transporter | null = null;
   private cooldownUntil = 0;
 
-  deliveryReadiness() { return mailReadiness(this.config); }
+  /** 관리자 화면에서 저장한 Resend 설정이 있으면 그것을, 없으면 환경변수를 기준으로 발송 준비 여부를 판단한다. */
+  private settings(): Promise<ConfigReader> { return this.mailConfig ? this.mailConfig.effective() : Promise.resolve(this.config); }
+  async deliveryReadiness() { return mailReadiness(await this.settings()); }
 
   constructor(
     @Inject(PrismaService)
     private readonly prisma: PrismaService,
     @Inject(ConfigService)
-    private readonly config: ConfigService
+    private readonly config: ConfigService,
+    @Optional()
+    private readonly mailConfig?: MailConfigService
   ) {}
 
   // 같은 틱에 몰려 들어온 queueEmail 호출은 모아서 수신 설정 조회 1회 + 삽입 1회로 처리한다(수신자 N명 -> 2N 쿼리 방지).
@@ -240,7 +245,8 @@ export class MailService {
   }
 
   async processQueuedEmails(options: ProcessQueuedEmailsOptions = {}) {
-    const readiness = this.deliveryReadiness();
+    const settings = await this.settings();
+    const readiness = mailReadiness(settings);
     const result = { picked: 0, sent: 0, failed: 0, retried: 0, skipped: 0, heldReason: readiness.reason as string | null };
     // Paused mail must not consume retries or falsely mark messages as sent.
     if (!readiness.ready) return result;
@@ -274,7 +280,7 @@ export class MailService {
       let preparationError: unknown;
       if (readiness.transport === "resend") {
         try {
-          metadata = prepareResendDispatch(delivery, { from: this.requiredConfig("RESEND_FROM_EMAIL"), replyTo: this.config.get<string>("RESEND_REPLY_TO")?.trim() }).metadata as Prisma.InputJsonValue;
+          metadata = prepareResendDispatch(delivery, { from: this.requiredConfig("RESEND_FROM_EMAIL", settings), replyTo: settings.get<string>("RESEND_REPLY_TO")?.trim() }).metadata as Prisma.InputJsonValue;
         } catch (error) { preparationError = error; }
       }
       const claimedAt = new Date();
@@ -305,7 +311,7 @@ export class MailService {
           result.skipped += 1; continue;
         }
         if (preparationError) throw preparationError;
-        info = await this.sendDelivery({ ...delivery, metadata });
+        info = await this.sendDelivery({ ...delivery, metadata }, settings);
       } catch (error) {
         const decision = retryDecision(error, delivery.attempts + 1, maxAttempts, retryDelayMs);
         const changed = await this.prisma.emailDelivery.updateMany({ where: owned, data: {
@@ -344,13 +350,13 @@ export class MailService {
       || challenge.expiresAt.getTime() <= Date.now() || challenge.email !== delivery.toEmail;
   }
 
-  private async sendDelivery(delivery: Omit<QueuedEmailDelivery, "metadata"> & { metadata: Prisma.JsonValue | Prisma.InputJsonValue }) {
-    const transport = (this.config.get<string>("MAIL_TRANSPORT") || "smtp").trim().toLowerCase();
+  private async sendDelivery(delivery: Omit<QueuedEmailDelivery, "metadata"> & { metadata: Prisma.JsonValue | Prisma.InputJsonValue }, settings: ConfigReader) {
+    const transport = (settings.get<string>("MAIL_TRANSPORT") || "smtp").trim().toLowerCase();
     if (transport === "resend") {
       return sendResendEmail({
-        credential: this.requiredConfig("RESEND_API_KEY"),
+        credential: this.requiredConfig("RESEND_API_KEY", settings),
         idempotencyKey: `email-delivery/${delivery.id}`,
-        from: String(this.metadataObject(this.metadataObject(delivery.metadata).mailDispatch).from || this.requiredConfig("RESEND_FROM_EMAIL")),
+        from: String(this.metadataObject(this.metadataObject(delivery.metadata).mailDispatch).from || this.requiredConfig("RESEND_FROM_EMAIL", settings)),
         replyTo: (this.metadataObject(this.metadataObject(delivery.metadata).mailDispatch).replyTo as string | null) || undefined,
         to: delivery.toEmail,
         subject: delivery.subject,
@@ -417,8 +423,8 @@ export class MailService {
     return String(value).toLowerCase() === "true";
   }
 
-  private requiredConfig(key: string) {
-    const value = this.config.get<string>(key)?.trim();
+  private requiredConfig(key: string, source: ConfigReader = this.config) {
+    const value = source.get<string>(key)?.trim();
     if (!value) throw new Error(`${key} is required.`);
     return value;
   }

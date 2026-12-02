@@ -13,6 +13,10 @@ function inspect(env, validate) {
     problems.push(error instanceof Error ? error.message : 'CONFIGURATION_INVALID');
   }
   if (normalized && normalized.MAIL_TRANSPORT !== 'resend') problems.push('MAIL_TRANSPORT must be resend for this release.');
+  // 보내는 주소와 API Key는 관리자 화면(메일 설정)에서도 저장할 수 있다. 이 점검은 환경변수만 보므로 없으면 알려 주고, 시험 준비 완료로 보지 않는다.
+  if (normalized && normalized.MAIL_SENDING_ENABLED !== 'false' && (!normalized.RESEND_API_KEY || !normalized.RESEND_FROM_EMAIL)) {
+    problems.push('RESEND_API_KEY / RESEND_FROM_EMAIL not set in the environment: save them in the admin mail settings before testing mail.');
+  }
   const paused = normalized?.MAIL_SENDING_ENABLED === 'false';
   if (paused) problems.push('MAIL_SENDING_ENABLED=false: sending and new email verification requests are paused.');
   return { configurationValid: Boolean(normalized), readyForMailTest: problems.length === 0,

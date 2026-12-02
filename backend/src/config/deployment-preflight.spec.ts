@@ -10,9 +10,10 @@ describe("offline deployment preflight", () => {
     const result = inspect(production(), validateEnvironment);
     expect(result).toMatchObject({ configurationValid: true, readyForMailTest: false, mailPaused: true, externalServicesVerified: false });
   });
-  it("blocks enabling send without credentials", () => {
+  it("does not treat enabling send without environment credentials as ready for a mail test", () => {
+    // 키는 관리자 화면(메일 설정)에서 저장할 수 있어 환경변수가 없어도 설정 자체는 유효하다. 메일 시험 준비는 되지 않은 것으로 본다.
     const result = inspect({ ...production(), MAIL_SENDING_ENABLED: "true" }, validateEnvironment);
-    expect(result.configurationValid).toBe(false); expect(result.problems.join()).toContain("RESEND_API_KEY");
+    expect(result.readyForMailTest).toBe(false);
   });
   it("never treats valid config as verified provider or database availability", () => {
     const env = { ...production(), MAIL_SENDING_ENABLED: "true", RESEND_API_KEY: `re_${"x".repeat(24)}`, RESEND_FROM_EMAIL: "mail@example.invalid" };
